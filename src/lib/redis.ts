@@ -18,6 +18,34 @@ function getRedisClient(): Redis | null {
   return new Redis({ url: env.UPSTASH_REDIS_REST_URL, token: env.UPSTASH_REDIS_REST_TOKEN });
 }
 
+// Hard ceiling on a single Redis round trip from getOrSetJsonCache below.
+// @upstash/redis is a plain REST client (fetch() under the hood) with no
+// built-in request timeout, so a configured-but-unreachable/slow endpoint
+// (wrong URL, Upstash-side outage, blocked egress from Vercel) can leave
+// `redis.get()`/`redis.set()` pending forever. This is what actually hit
+// production on 2026-11-28: GET /api/v1/worlds timed out after Vercel's own
+// 300s function limit instead of falling through to a fresh S3 sign - see
+// docs/STATUS.md. The existing try/catch around each call doesn't help
+// against this failure mode: it only catches a rejection, never an
+// unresolved promise that's just sitting there.
+const CACHE_OP_TIMEOUT_MS = 300;
+
+function withTimeout<T>(promise: PromiseLike<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    Promise.resolve(promise).then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 // Generic raw read, used by src/server/trading/relay-price.ts to read the
 // relay's live tick (`px:<SYMBOL>:NSE`, docs/ARCHITECTURE.md D40) - a plain
 // pass-through with no caching/TTL logic of its own (unlike
@@ -223,7 +251,7 @@ export async function getOrSetJsonCache<T>(
   if (!redis) return compute();
 
   try {
-    const cached = await redis.get<T>(key);
+    const cached = await withTimeout(redis.get<T>(key), CACHE_OP_TIMEOUT_MS, "redis.get");
     if (cached !== null && cached !== undefined) return cached;
   } catch (err) {
     logInternalError("redis.cache_read_failed", err);
@@ -232,7 +260,7 @@ export async function getOrSetJsonCache<T>(
   const value = await compute();
 
   try {
-    await redis.set(key, value, { ex: ttlSeconds });
+    await withTimeout(redis.set(key, value, { ex: ttlSeconds }), CACHE_OP_TIMEOUT_MS, "redis.set");
   } catch (err) {
     logInternalError("redis.cache_write_failed", err);
   }

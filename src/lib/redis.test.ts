@@ -7,12 +7,16 @@ const mockEnv = vi.hoisted(() => ({
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
 
 const mockPing = vi.hoisted(() => vi.fn());
+const mockGet = vi.hoisted(() => vi.fn());
+const mockSet = vi.hoisted(() => vi.fn());
 vi.mock("@upstash/redis", () => ({
   // Real class (not an arrow function) so `new Redis(...)` works under the
   // mock the same way it does against the real package - same trick as the
   // S3Client mock in s3.test.ts.
   Redis: class {
     ping = mockPing;
+    get = mockGet;
+    set = mockSet;
   },
 }));
 
@@ -26,7 +30,7 @@ vi.mock("@upstash/ratelimit", () => ({
   ),
 }));
 
-import { checkRateLimit, checkRedisReachable, type RateLimitConfig } from "./redis";
+import { checkRateLimit, checkRedisReachable, getOrSetJsonCache, type RateLimitConfig } from "./redis";
 
 const CONFIG: RateLimitConfig = { requests: 30, window: "10 s", prefix: "ratelimit:test" };
 
@@ -35,10 +39,20 @@ function resetEnv() {
   mockEnv.UPSTASH_REDIS_REST_TOKEN = "test-token";
 }
 
+// Never resolves - simulates @upstash/redis's fetch() hanging against an
+// unreachable/misconfigured endpoint (no built-in request timeout of its
+// own), which is the exact failure mode getOrSetJsonCache's hard timeout
+// exists to catch.
+function hang() {
+  return new Promise(() => {});
+}
+
 beforeEach(() => {
   resetEnv();
   mockPing.mockReset();
   mockLimit.mockReset();
+  mockGet.mockReset();
+  mockSet.mockReset();
 });
 
 describe("checkRateLimit", () => {
@@ -127,5 +141,63 @@ describe("checkRedisReachable", () => {
     mockPing.mockRejectedValueOnce(new Error("connection refused"));
 
     expect(await checkRedisReachable()).toBe("unreachable");
+  });
+});
+
+describe("getOrSetJsonCache", () => {
+  it("returns the cached value on a hit, without calling compute", async () => {
+    mockGet.mockResolvedValueOnce({ cached: true });
+    const compute = vi.fn();
+
+    const result = await getOrSetJsonCache("k1", 60, compute);
+
+    expect(result).toEqual({ cached: true });
+    expect(compute).not.toHaveBeenCalled();
+  });
+
+  it("computes and writes through to Redis on a miss", async () => {
+    mockGet.mockResolvedValueOnce(null);
+    const compute = vi.fn().mockResolvedValueOnce({ fresh: true });
+
+    const result = await getOrSetJsonCache("k1", 60, compute);
+
+    expect(result).toEqual({ fresh: true });
+    expect(mockSet).toHaveBeenCalledWith("k1", { fresh: true }, { ex: 60 });
+  });
+
+  it("still computes and returns within the hard timeout when redis.get hangs, never blocking on it", async () => {
+    mockGet.mockImplementationOnce(hang);
+    const compute = vi.fn().mockResolvedValueOnce({ fresh: true });
+
+    const start = Date.now();
+    const result = await getOrSetJsonCache("k1", 60, compute);
+    const elapsed = Date.now() - start;
+
+    expect(result).toEqual({ fresh: true });
+    expect(elapsed).toBeLessThan(1000);
+  }, 2000);
+
+  it("still returns compute's value within the hard timeout when redis.set hangs, never blocking the response on it", async () => {
+    mockGet.mockResolvedValueOnce(null);
+    mockSet.mockImplementationOnce(hang);
+    const compute = vi.fn().mockResolvedValueOnce({ fresh: true });
+
+    const start = Date.now();
+    const result = await getOrSetJsonCache("k1", 60, compute);
+    const elapsed = Date.now() - start;
+
+    expect(result).toEqual({ fresh: true });
+    expect(elapsed).toBeLessThan(1000);
+  }, 2000);
+
+  it("computes without ever attempting a connection when Redis is unconfigured", async () => {
+    mockEnv.UPSTASH_REDIS_REST_URL = undefined;
+    const compute = vi.fn().mockResolvedValueOnce({ fresh: true });
+
+    const result = await getOrSetJsonCache("k1", 60, compute);
+
+    expect(result).toEqual({ fresh: true });
+    expect(mockGet).not.toHaveBeenCalled();
+    expect(mockSet).not.toHaveBeenCalled();
   });
 });
