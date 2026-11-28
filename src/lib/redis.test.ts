@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockEnv = vi.hoisted(() => ({
   UPSTASH_REDIS_REST_URL: "https://example.upstash.io" as string | undefined,
@@ -199,5 +199,61 @@ describe("getOrSetJsonCache", () => {
     expect(result).toEqual({ fresh: true });
     expect(mockGet).not.toHaveBeenCalled();
     expect(mockSet).not.toHaveBeenCalled();
+  });
+
+  describe("[redis-cache] warn logging", () => {
+    let warnSpy: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      warnSpy.mockRestore();
+    });
+
+    it("logs one line tagged 'timeout' with the key's namespace prefix and elapsed ms when redis.get hangs", async () => {
+      mockGet.mockImplementationOnce(hang);
+      const compute = vi.fn().mockResolvedValueOnce({ fresh: true });
+
+      await getOrSetJsonCache("s3:signed-url:worlds/w1/secret-art.webp", 60, compute);
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const line = warnSpy.mock.calls[0]![0] as string;
+      expect(line).toMatch(/^\[redis-cache\] s3:signed-url timeout after \d+ms$/);
+      // Never leaks the S3 key, world id, or any value past the fixed namespace prefix.
+      expect(line).not.toContain("worlds/w1");
+      expect(line).not.toContain("secret-art");
+    });
+
+    it("logs one line tagged 'error' (not 'timeout') when redis.get rejects immediately", async () => {
+      mockGet.mockRejectedValueOnce(new Error("ECONNREFUSED"));
+      const compute = vi.fn().mockResolvedValueOnce({ fresh: true });
+
+      await getOrSetJsonCache("ops:kpis", 60, compute);
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy.mock.calls[0]![0]).toMatch(/^\[redis-cache\] ops:kpis error after \d+ms$/);
+    });
+
+    it("logs one line tagged 'timeout' for a redis.set hang on the write path", async () => {
+      mockGet.mockResolvedValueOnce(null);
+      mockSet.mockImplementationOnce(hang);
+      const compute = vi.fn().mockResolvedValueOnce({ fresh: true });
+
+      await getOrSetJsonCache("market:quote:NSE:RELIANCE", 10, compute);
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy.mock.calls[0]![0]).toMatch(/^\[redis-cache\] market:quote timeout after \d+ms$/);
+    });
+
+    it("never logs when Redis is configured and responds normally", async () => {
+      mockGet.mockResolvedValueOnce(null);
+      const compute = vi.fn().mockResolvedValueOnce({ fresh: true });
+
+      await getOrSetJsonCache("ops:kpis", 60, compute);
+
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
   });
 });

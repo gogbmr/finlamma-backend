@@ -46,6 +46,27 @@ function withTimeout<T>(promise: PromiseLike<T>, ms: number, label: string): Pro
   });
 }
 
+// The first two ":"-separated segments of a cache key (e.g.
+// "s3:signed-url:worlds/w1/art.webp" -> "s3:signed-url") - every call site's
+// key starts with a fixed, non-sensitive namespace; everything after that is
+// dropped so a logged line can never contain an S3 object key, user id, or
+// other per-request value.
+function cacheKeyPrefix(key: string): string {
+  return key.split(":").slice(0, 2).join(":");
+}
+
+// One scannable line per cache-op failure, so a Vercel log search for
+// "[redis-cache]" shows whether Redis was actually the culprit behind a slow
+// request - deliberately separate from logInternalError's full stack trace
+// below (that's for error tracking; this is for "was it Redis, and for how
+// long" at a glance). Never includes the key beyond its namespace prefix,
+// the error's own message, or any value - just the three facts that matter
+// for triage.
+function logCacheOpOutcome(prefix: string, err: unknown, elapsedMs: number): void {
+  const status = err instanceof Error && err.message.includes("timed out") ? "timeout" : "error";
+  console.warn(`[redis-cache] ${prefix} ${status} after ${elapsedMs}ms`);
+}
+
 // Generic raw read, used by src/server/trading/relay-price.ts to read the
 // relay's live tick (`px:<SYMBOL>:NSE`, docs/ARCHITECTURE.md D40) - a plain
 // pass-through with no caching/TTL logic of its own (unlike
@@ -250,18 +271,24 @@ export async function getOrSetJsonCache<T>(
   const redis = getRedisClient();
   if (!redis) return compute();
 
+  const prefix = cacheKeyPrefix(key);
+
+  const readStart = Date.now();
   try {
     const cached = await withTimeout(redis.get<T>(key), CACHE_OP_TIMEOUT_MS, "redis.get");
     if (cached !== null && cached !== undefined) return cached;
   } catch (err) {
+    logCacheOpOutcome(prefix, err, Date.now() - readStart);
     logInternalError("redis.cache_read_failed", err);
   }
 
   const value = await compute();
 
+  const writeStart = Date.now();
   try {
     await withTimeout(redis.set(key, value, { ex: ttlSeconds }), CACHE_OP_TIMEOUT_MS, "redis.set");
   } catch (err) {
+    logCacheOpOutcome(prefix, err, Date.now() - writeStart);
     logInternalError("redis.cache_write_failed", err);
   }
 
