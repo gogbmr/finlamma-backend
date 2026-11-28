@@ -19,17 +19,29 @@ vi.mock("@/lib/env", () => ({ env: mockEnv }));
 // file calls through to it correctly. `shouldThrow` simulates Redis being
 // unreachable - toggled per test, same real class every test.
 const redisStore = vi.hoisted(() => new Map<string, unknown>());
-const redisState = vi.hoisted(() => ({ shouldThrow: false }));
+// `shouldHang` simulates @upstash/redis's fetch() hanging against an
+// unreachable/misconfigured endpoint (no built-in request timeout of its
+// own) - distinct from `shouldThrow`, which simulates a call that fails
+// fast. getCachedSignedDownloadUrl must fail open from both.
+const redisState = vi.hoisted(() => ({ shouldThrow: false, shouldHang: false }));
+const mockRedisGet = vi.hoisted(() =>
+  vi.fn(async (key: string) => {
+    if (redisState.shouldThrow) throw new Error("Redis unreachable");
+    if (redisState.shouldHang) return new Promise(() => {});
+    return redisStore.has(key) ? redisStore.get(key) : null;
+  }),
+);
+const mockRedisSet = vi.hoisted(() =>
+  vi.fn(async (key: string, value: unknown) => {
+    if (redisState.shouldThrow) throw new Error("Redis unreachable");
+    if (redisState.shouldHang) return new Promise(() => {});
+    redisStore.set(key, value);
+  }),
+);
 vi.mock("@upstash/redis", () => ({
   Redis: class {
-    async get(key: string) {
-      if (redisState.shouldThrow) throw new Error("Redis unreachable");
-      return redisStore.has(key) ? redisStore.get(key) : null;
-    }
-    async set(key: string, value: unknown) {
-      if (redisState.shouldThrow) throw new Error("Redis unreachable");
-      redisStore.set(key, value);
-    }
+    get = mockRedisGet;
+    set = mockRedisSet;
   },
 }));
 
@@ -85,6 +97,9 @@ describe("s3", () => {
     mockPresign.mockReset();
     redisStore.clear();
     redisState.shouldThrow = false;
+    redisState.shouldHang = false;
+    mockRedisGet.mockClear();
+    mockRedisSet.mockClear();
   });
 
   describe("when not configured", () => {
@@ -209,7 +224,7 @@ describe("s3", () => {
       expect(url).toBe("https://signed.example/worlds/w1/fresh.webp");
     });
 
-    it("still returns a URL (signs fresh every time) when Redis is unconfigured", async () => {
+    it("still returns a URL (signs fresh every time) when Redis is unconfigured, without ever attempting a connection", async () => {
       mockEnv.UPSTASH_REDIS_REST_URL = undefined;
       mockPresign
         .mockResolvedValueOnce("https://signed.example/worlds/w1/one.webp")
@@ -221,6 +236,20 @@ describe("s3", () => {
       expect(first).toBe("https://signed.example/worlds/w1/one.webp");
       expect(second).toBe("https://signed.example/worlds/w1/two.webp");
       expect(mockPresign).toHaveBeenCalledTimes(2);
+      expect(mockRedisGet).not.toHaveBeenCalled();
+      expect(mockRedisSet).not.toHaveBeenCalled();
     });
+
+    it("still returns a URL (signs fresh) within the hard timeout when Redis hangs, never blocking the request on it", async () => {
+      redisState.shouldHang = true;
+      mockPresign.mockResolvedValueOnce("https://signed.example/worlds/w1/fresh.webp");
+
+      const start = Date.now();
+      const url = await getCachedSignedDownloadUrl("worlds/w1/art.webp");
+      const elapsed = Date.now() - start;
+
+      expect(url).toBe("https://signed.example/worlds/w1/fresh.webp");
+      expect(elapsed).toBeLessThan(1000); // well under Vercel's 300s limit - proves the hard timeout fired, not a real wait
+    }, 2000);
   });
 });

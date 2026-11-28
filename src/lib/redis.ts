@@ -18,6 +18,55 @@ function getRedisClient(): Redis | null {
   return new Redis({ url: env.UPSTASH_REDIS_REST_URL, token: env.UPSTASH_REDIS_REST_TOKEN });
 }
 
+// Hard ceiling on a single Redis round trip from getOrSetJsonCache below.
+// @upstash/redis is a plain REST client (fetch() under the hood) with no
+// built-in request timeout, so a configured-but-unreachable/slow endpoint
+// (wrong URL, Upstash-side outage, blocked egress from Vercel) can leave
+// `redis.get()`/`redis.set()` pending forever. This is what actually hit
+// production on 2026-11-28: GET /api/v1/worlds timed out after Vercel's own
+// 300s function limit instead of falling through to a fresh S3 sign - see
+// docs/STATUS.md. The existing try/catch around each call doesn't help
+// against this failure mode: it only catches a rejection, never an
+// unresolved promise that's just sitting there.
+const CACHE_OP_TIMEOUT_MS = 300;
+
+function withTimeout<T>(promise: PromiseLike<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    Promise.resolve(promise).then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
+// The first two ":"-separated segments of a cache key (e.g.
+// "s3:signed-url:worlds/w1/art.webp" -> "s3:signed-url") - every call site's
+// key starts with a fixed, non-sensitive namespace; everything after that is
+// dropped so a logged line can never contain an S3 object key, user id, or
+// other per-request value.
+function cacheKeyPrefix(key: string): string {
+  return key.split(":").slice(0, 2).join(":");
+}
+
+// One scannable line per cache-op failure, so a Vercel log search for
+// "[redis-cache]" shows whether Redis was actually the culprit behind a slow
+// request - deliberately separate from logInternalError's full stack trace
+// below (that's for error tracking; this is for "was it Redis, and for how
+// long" at a glance). Never includes the key beyond its namespace prefix,
+// the error's own message, or any value - just the three facts that matter
+// for triage.
+function logCacheOpOutcome(prefix: string, err: unknown, elapsedMs: number): void {
+  const status = err instanceof Error && err.message.includes("timed out") ? "timeout" : "error";
+  console.warn(`[redis-cache] ${prefix} ${status} after ${elapsedMs}ms`);
+}
+
 // Generic raw read, used by src/server/trading/relay-price.ts to read the
 // relay's live tick (`px:<SYMBOL>:NSE`, docs/ARCHITECTURE.md D40) - a plain
 // pass-through with no caching/TTL logic of its own (unlike
@@ -222,18 +271,24 @@ export async function getOrSetJsonCache<T>(
   const redis = getRedisClient();
   if (!redis) return compute();
 
+  const prefix = cacheKeyPrefix(key);
+
+  const readStart = Date.now();
   try {
-    const cached = await redis.get<T>(key);
+    const cached = await withTimeout(redis.get<T>(key), CACHE_OP_TIMEOUT_MS, "redis.get");
     if (cached !== null && cached !== undefined) return cached;
   } catch (err) {
+    logCacheOpOutcome(prefix, err, Date.now() - readStart);
     logInternalError("redis.cache_read_failed", err);
   }
 
   const value = await compute();
 
+  const writeStart = Date.now();
   try {
-    await redis.set(key, value, { ex: ttlSeconds });
+    await withTimeout(redis.set(key, value, { ex: ttlSeconds }), CACHE_OP_TIMEOUT_MS, "redis.set");
   } catch (err) {
+    logCacheOpOutcome(prefix, err, Date.now() - writeStart);
     logInternalError("redis.cache_write_failed", err);
   }
 
