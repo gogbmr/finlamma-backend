@@ -63,13 +63,27 @@ export async function completeUngradedLessonProgressIfEligible(
 
 // Called once a quiz_attempts attempt completes (src/server/quiz-attempts/
 // service.ts's submitAnswer). The row always exists by this point (serveStep
-// starts it before any answer can be submitted), so a plain UPDATE is safe -
-// setting an already-completed row to completed again is a harmless no-op.
+// starts it before any answer can be submitted). Guarded to only ever fire
+// from 'in_progress' (same WHERE-clause-is-the-guarantee pattern as
+// completeUngradedLessonProgressIfEligible above) - a replay attempt that
+// finishes (pass or fail) after the lesson is already 'completed' must not
+// move completedAt forward: daily-goals' lesson_completed evaluator
+// (src/server/daily-goals/evaluators.ts) counts rows by completedAt falling
+// today, so bumping it on every replay would let a learner "complete"
+// today's goal by replaying an old lesson with zero new credit. An
+// already-completed row simply doesn't match and .returning() comes back
+// empty - a genuine no-op, not a second completion.
 export async function completeLessonProgress(userId: string, lessonId: string) {
   const [row] = await db
     .update(lessonProgress)
     .set({ status: "completed", completedAt: new Date() })
-    .where(and(eq(lessonProgress.userId, userId), eq(lessonProgress.lessonId, lessonId)))
+    .where(
+      and(
+        eq(lessonProgress.userId, userId),
+        eq(lessonProgress.lessonId, lessonId),
+        eq(lessonProgress.status, "in_progress"),
+      ),
+    )
     .returning();
   return row ?? null;
 }
