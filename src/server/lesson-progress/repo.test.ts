@@ -149,15 +149,23 @@ describe("completeLessonProgress", () => {
     expect(completed?.completedAt).toBeInstanceOf(Date);
   });
 
-  it("is a harmless no-op when called again on an already-completed row", async () => {
+  it("a replay's completion is a true no-op - does not move completedAt forward", async () => {
+    // Guards against daily-goals' lesson_completed evaluator (counts rows
+    // by completedAt falling today) letting a replay of an already-done
+    // lesson count toward today's goal with zero new credit.
     const user = await makeUser();
     const { lesson } = await makeLesson();
     await startLessonProgress(user.id, lesson.id);
-    await completeLessonProgress(user.id, lesson.id);
+    const first = await completeLessonProgress(user.id, lesson.id);
 
+    // A later replay attempt finishes too (pass or fail - submitAnswer
+    // calls this unconditionally once the attempt's last step is answered).
     const second = await completeLessonProgress(user.id, lesson.id);
 
-    expect(second?.status).toBe("completed");
+    expect(second).toBeNull();
+    const row = await getLessonProgress(user.id, lesson.id);
+    expect(row?.status).toBe("completed");
+    expect(row?.completedAt?.getTime()).toBe(first?.completedAt?.getTime());
   });
 });
 
