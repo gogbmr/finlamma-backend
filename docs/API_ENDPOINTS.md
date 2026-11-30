@@ -1,6 +1,6 @@
 # Finlamma API — Endpoint Reference
 
-> Generated from `openapi/openapi.json` (version 2.10.0) on 2026-11-30.
+> Generated from `openapi/openapi.json` (version 2.11.0) on 2026-11-30.
 > Do not edit by hand. Regenerate with the contract script.
 
 REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints.
@@ -4541,7 +4541,8 @@ Published stories only, newest first, cursor-paginated. Each row includes whethe
       "featured": true,
       "publishedAt": "2026-01-01T00:00:00.000Z",
       "read": true,
-      "bookmarked": true
+      "bookmarked": true,
+      "imageUrl": null
     }
   ],
   "nextCursor": "string"
@@ -4641,6 +4642,7 @@ Full body, jargon term and the minimum read time (minReadSeconds) the app must r
   "publishedAt": "2026-01-01T00:00:00.000Z",
   "read": true,
   "bookmarked": true,
+  "imageUrl": null,
   "minReadSeconds": 25
 }
 ```

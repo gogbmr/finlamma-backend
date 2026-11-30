@@ -431,6 +431,17 @@ describe("getNewsFeed", () => {
     expect(result.data[0].bookmarked).toBe(false);
   });
 
+  // Phase 1 (news-real-source): we never store a publisher's own image
+  // (copyright) - every feed item must report imageUrl: null for now.
+  it("every feed item reports imageUrl: null (we never store publisher images)", async () => {
+    mockListPublishedStories.mockResolvedValueOnce({ data: [PUBLISHED_STORY], nextCursor: null });
+    mockListReadStoryIdsForUser.mockResolvedValueOnce(new Set());
+
+    const result = await getNewsFeed("user_1", { limit: 20, cursor: null, category: null });
+
+    expect(result.data[0].imageUrl).toBeNull();
+  });
+
   // Data-quality fix: a row whose `content` doesn't satisfy the contract
   // (however it got that way - direct SQL, a future write path that
   // forgets to validate, ...) must never ship `headline: undefined` to the
@@ -479,6 +490,8 @@ describe("getNewsStoryDetail", () => {
     expect(result.minReadSeconds).toBe(20);
     expect(result.read).toBe(false);
     expect(result.bookmarked).toBe(false);
+    // Phase 1 (news-real-source): always null for now - no publisher images stored.
+    expect(result.imageUrl).toBeNull();
   });
 
   it("reports bookmarked: true once a bookmark exists (app ask A8)", async () => {

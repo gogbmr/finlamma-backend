@@ -279,6 +279,7 @@ export async function getNewsFeed(
       publishedAt: (s.publishedAt ?? s.createdAt).toISOString(),
       read: readIds.has(s.id),
       bookmarked: bookmarkedIds.has(s.id),
+      imageUrl: null,
     })),
     nextCursor: nextCursor ? encodeCursor(nextCursor) : null,
   };
@@ -304,6 +305,7 @@ export async function getNewsStoryDetail(userId: string, id: string) {
     publishedAt: (story.publishedAt ?? story.createdAt).toISOString(),
     read: existingRead !== null,
     bookmarked: existingBookmark !== null,
+    imageUrl: null,
     minReadSeconds: computeMinReadSeconds(story.content.body.map((p) => p.en)),
   };
 }

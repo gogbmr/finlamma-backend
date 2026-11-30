@@ -17,6 +17,13 @@ const StoryPreviewSchema = z.object({
   read: z.boolean().openapi({ description: "Whether the caller has already read this story" }),
   // App asks batch, item A8.
   bookmarked: z.boolean().openapi({ description: "Whether the caller has bookmarked this story" }),
+  // Phase 1 (news-real-source): always null for now - we never store a
+  // publisher's own image (copyright). The app shows a built-in per-category
+  // default image when this is null, which is every story today.
+  imageUrl: z.url().nullable().openapi({
+    description: "Always null today - we never store publisher images. The app should show a built-in per-category default when null.",
+    example: null,
+  }),
 }).openapi("NewsStoryPreview");
 
 export const NewsFeedResponseSchema = z.object({
@@ -41,6 +48,12 @@ export const NewsStoryDetailResponseSchema = z.object({
   read: z.boolean(),
   // App asks batch, item A8.
   bookmarked: z.boolean().openapi({ description: "Whether the caller has bookmarked this story" }),
+  // Phase 1 (news-real-source): see NewsStoryPreview's imageUrl - same
+  // always-null-for-now reasoning.
+  imageUrl: z.url().nullable().openapi({
+    description: "Always null today - we never store publisher images. The app should show a built-in per-category default when null.",
+    example: null,
+  }),
   minReadSeconds: z
     .number()
     .int()

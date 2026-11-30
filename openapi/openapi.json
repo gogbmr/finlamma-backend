@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Finlamma API",
-    "version": "2.10.0",
+    "version": "2.11.0",
     "description": "REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints."
   },
   "components": {
@@ -6513,6 +6513,15 @@
           "bookmarked": {
             "type": "boolean",
             "description": "Whether the caller has bookmarked this story"
+          },
+          "imageUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "description": "Always null today - we never store publisher images. The app should show a built-in per-category default when null.",
+            "example": null
           }
         },
         "required": [
@@ -6525,7 +6534,8 @@
           "featured",
           "publishedAt",
           "read",
-          "bookmarked"
+          "bookmarked",
+          "imageUrl"
         ]
       },
       "NewsStoryDetail": {
@@ -6677,6 +6687,15 @@
             "type": "boolean",
             "description": "Whether the caller has bookmarked this story"
           },
+          "imageUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "description": "Always null today - we never store publisher images. The app should show a built-in per-category default when null.",
+            "example": null
+          },
           "minReadSeconds": {
             "type": "integer",
             "description": "The dwellSeconds the app must report to POST .../read for this to count",
@@ -6696,6 +6715,7 @@
           "publishedAt",
           "read",
           "bookmarked",
+          "imageUrl",
           "minReadSeconds"
         ]
       },
