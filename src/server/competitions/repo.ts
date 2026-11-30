@@ -48,8 +48,8 @@ export async function getEntry(competitionId: string, userId: string): Promise<C
   return row ?? null;
 }
 
-export async function listEntriesForCompetition(competitionId: string): Promise<CompetitionEntryRow[]> {
-  return db.select().from(competitionEntries).where(eq(competitionEntries.competitionId, competitionId));
+export async function listEntriesForCompetition(competitionId: string, txDb: DbOrTx = db): Promise<CompetitionEntryRow[]> {
+  return txDb.select().from(competitionEntries).where(eq(competitionEntries.competitionId, competitionId));
 }
 
 // One insert-and-conflict-as-done, D26-style - a learner can never hold two
@@ -77,9 +77,9 @@ export async function countTradesForEntry(entryId: string, txDb: DbOrTx = db): P
 
 // Bulk version for settlement - one query for every entry's trade count
 // rather than one query per entrant.
-export async function countTradesForEntries(entryIds: string[]): Promise<Map<string, number>> {
+export async function countTradesForEntries(entryIds: string[], txDb: DbOrTx = db): Promise<Map<string, number>> {
   if (entryIds.length === 0) return new Map();
-  const rows = await db
+  const rows = await txDb
     .select({ entryId: competitionTrades.entryId, n: count() })
     .from(competitionTrades)
     .where(inArray(competitionTrades.entryId, entryIds))
@@ -251,11 +251,31 @@ export async function listPublishedCompetitionsPastWindowEnd(now: Date = new Dat
 }
 
 // The OUTER idempotency gate (docs/ARCHITECTURE.md D57 comment on the
-// schema): an atomic claim, same lock-then-check idiom D30/D49 already
-// establish elsewhere. Returns null if another run already claimed (or
-// finished) this competition - the caller then does nothing further for it.
-export async function claimCompetitionForSettlement(competitionId: string, now: Date = new Date()): Promise<CompetitionRow | null> {
-  const [row] = await db
+// schema), split into lock-then-check (the same idiom D30/D49 already
+// establish elsewhere) rather than a single optimistic claim - fixing a
+// real bug: the old single-UPDATE claim set settledAt before checking a
+// live relay price was even available, so a missing price left the
+// competition permanently "settled" with nobody ever paid, contradicting
+// settleOneCompetition's own "retries on tomorrow's sweep" comment (there
+// was no path that ever unset settledAt again). Locks the competition row
+// for the rest of the caller's transaction; the caller must check
+// `settledAt` on the returned row itself (a concurrent run, or one that
+// already finished, can have already settled it) BEFORE deciding whether
+// settlement can proceed, and must only call markCompetitionSettled below
+// once it has confirmed (inside the same transaction) that it actually can.
+export async function lockCompetitionForSettlement(tx: DbOrTx, competitionId: string): Promise<CompetitionRow | null> {
+  const [row] = await tx.select().from(competitions).where(eq(competitions.id, competitionId)).for("update");
+  return row ?? null;
+}
+
+// Only ever called after the caller has locked the row above AND confirmed
+// settlement can actually proceed (i.e. a live relay price was found) -
+// never called speculatively before that check. Still guarded by
+// `settledAt IS NULL` as a second, cheap safety net even though the lock
+// above already makes a concurrent double-claim impossible - same
+// belt-and-braces posture as every other idempotent write in this codebase.
+export async function markCompetitionSettled(tx: DbOrTx, competitionId: string, now: Date): Promise<CompetitionRow | null> {
+  const [row] = await tx
     .update(competitions)
     .set({ settledAt: now })
     .where(and(eq(competitions.id, competitionId), isNull(competitions.settledAt)))

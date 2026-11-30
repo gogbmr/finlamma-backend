@@ -4,6 +4,7 @@ import type { requestMeta } from "@/lib/http";
 import { decodeCursor } from "@/lib/http";
 import { istMonthStartUtc } from "@/lib/ist-date";
 import { getSettingNumber, setSettingJson } from "@/lib/settings";
+import type { DbOrTx } from "@/server/economy/repo";
 import { recordLearningActivity } from "@/server/streaks/service";
 import {
   creditLessonCompletionRow,
@@ -49,8 +50,16 @@ export function activityKindForLessonKind(lessonKind: string): RewardActivityKin
   throw new AppError("VALIDATION_FAILED", `No reward activity kind for lesson kind "${lessonKind}"`);
 }
 
-export async function getVmIssuanceMultiplier(): Promise<number> {
-  return getSettingNumber(VM_ISSUANCE_MULTIPLIER_SETTINGS_KEY, DEFAULT_VM_ISSUANCE_MULTIPLIER);
+// txDb is optional (not defaulted to the real db singleton here) so this
+// file never has to import @/db/client just for a default-parameter
+// expression - getSettingNumber's own default already covers the no-tx
+// case, and importing @/db/client directly into this file (rather than
+// only through already-mocked-in-tests modules like @/lib/settings) would
+// make every existing test here eagerly load the real env-validated client.
+export async function getVmIssuanceMultiplier(txDb?: DbOrTx): Promise<number> {
+  return txDb
+    ? getSettingNumber(VM_ISSUANCE_MULTIPLIER_SETTINGS_KEY, DEFAULT_VM_ISSUANCE_MULTIPLIER, txDb)
+    : getSettingNumber(VM_ISSUANCE_MULTIPLIER_SETTINGS_KEY, DEFAULT_VM_ISSUANCE_MULTIPLIER);
 }
 
 // Gated on economy.edit (super_admin only, like settings.edit) - changes

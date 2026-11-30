@@ -103,7 +103,21 @@ export async function updateMe(user: UserRow, input: UpdateMeInput, meta: Reques
 // that makes a retry-with-a-different-date impossible for C2.
 export async function beginAccountDeletion(userId: string): Promise<void> {
   await markDeletionRequested(userId);
-  await inngest.send({ name: "account/deletion.requested", data: { userId } });
+  try {
+    await inngest.send({ name: "account/deletion.requested", data: { userId } });
+  } catch (err) {
+    // markDeletionRequested above already committed, so the deletion is
+    // already pending regardless of whether this send succeeds (requireUser's
+    // ACCOUNT_DELETION_PENDING gate is now active for this account either
+    // way) - never let a failed/unconfigured event send surface as a false
+    // failure to the user for something that already took effect. The
+    // nightly account-deletion-reconciliation sweep (listStuckAccountDeletions)
+    // is the safety net that completes the deletion if this event is lost,
+    // so swallowing the error here is safe, not silent data loss. No
+    // personal data in the log - userId only, same as the reconciliation
+    // sweep's own error logging.
+    logInternalError("account_deletion.event_send_failed", err);
+  }
 }
 
 export async function deleteMe(user: UserRow, meta: RequestMeta): Promise<void> {

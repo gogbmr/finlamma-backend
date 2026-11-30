@@ -10,7 +10,8 @@ const mockCountTradesForEntries = vi.fn();
 const mockPlaceCompetitionTradeTx = vi.fn();
 const mockListCompetitionTradesForEntryPage = vi.fn();
 const mockListPublishedCompetitionsPastWindowEnd = vi.fn();
-const mockClaimCompetitionForSettlement = vi.fn();
+const mockLockCompetitionForSettlement = vi.fn();
+const mockMarkCompetitionSettled = vi.fn();
 const mockInsertCompetitionPrizeIfNew = vi.fn();
 const mockGetPrizeForUser = vi.fn();
 const mockInsertDraftCompetition = vi.fn();
@@ -37,7 +38,8 @@ vi.mock("./repo", () => ({
     now: unknown,
   ) => mockPlaceCompetitionTradeTx(entryId, instrument, input, key, maxTrades, now),
   listPublishedCompetitionsPastWindowEnd: (now: unknown) => mockListPublishedCompetitionsPastWindowEnd(now),
-  claimCompetitionForSettlement: (id: unknown, now: unknown) => mockClaimCompetitionForSettlement(id, now),
+  lockCompetitionForSettlement: (tx: unknown, id: unknown) => mockLockCompetitionForSettlement(tx, id),
+  markCompetitionSettled: (tx: unknown, id: unknown, now: unknown) => mockMarkCompetitionSettled(tx, id, now),
   insertCompetitionPrizeIfNew: (tx: unknown, input: unknown) => mockInsertCompetitionPrizeIfNew(tx, input),
   getPrizeForUser: (competitionId: unknown, userId: unknown) => mockGetPrizeForUser(competitionId, userId),
   insertDraftCompetition: (input: unknown) => mockInsertDraftCompetition(input),
@@ -433,20 +435,78 @@ describe("settleDueCompetitions", () => {
     expect(result).toEqual({ settled: 0, skipped: 0 });
   });
 
-  it("skips a competition that's already claimed (idempotent outer gate)", async () => {
-    mockListPublishedCompetitionsPastWindowEnd.mockResolvedValue([competitionRow()]);
-    mockClaimCompetitionForSettlement.mockResolvedValue(null);
+  it("skips a competition that's already settled (idempotent outer gate)", async () => {
+    const locked = competitionRow();
+    mockListPublishedCompetitionsPastWindowEnd.mockResolvedValue([locked]);
+    mockGetCompetitionById.mockResolvedValue(locked);
+    mockGetInstrumentById.mockResolvedValue({ id: "inst_1", symbol: "TST", exchange: "NSE" });
+    mockGetRelayPrice.mockResolvedValue({ pricePaise: 20000, ts: NOW.getTime() });
+    // The lock is checked AFTER price resolution - a concurrent/prior run
+    // already settled it by the time this run reaches the lock.
+    mockLockCompetitionForSettlement.mockResolvedValue(competitionRow({ settledAt: NOW }));
 
     const result = await settleDueCompetitions(NOW);
 
     expect(result).toEqual({ settled: 0, skipped: 1 });
-    expect(mockGetInstrumentById).not.toHaveBeenCalled();
+    expect(mockMarkCompetitionSettled).not.toHaveBeenCalled();
+    expect(mockInsertCompetitionPrizeIfNew).not.toHaveBeenCalled();
   });
 
+  // Fix (fix-cron-bugs): this is the actual bug the fix closes - a missing
+  // price must never mark the competition settled, and must not even open
+  // a transaction (the price fetch happens entirely before
+  // db.transaction/lockCompetitionForSettlement now), so settledAt stays
+  // NULL and listPublishedCompetitionsPastWindowEnd (unit-tested
+  // separately in repo.test.ts) picks it up again on the next sweep.
+  it("never settles when no live relay price is available - never even opens a transaction, stays due", async () => {
+    const competition = competitionRow();
+    mockListPublishedCompetitionsPastWindowEnd.mockResolvedValue([competition]);
+    mockGetCompetitionById.mockResolvedValue(competition);
+    mockGetInstrumentById.mockResolvedValue({ id: "inst_1", symbol: "TST", exchange: "NSE" });
+    mockGetRelayPrice.mockResolvedValue(null);
+
+    const result = await settleDueCompetitions(NOW);
+
+    expect(result).toEqual({ settled: 0, skipped: 1 });
+    expect(mockLockCompetitionForSettlement).not.toHaveBeenCalled();
+    expect(mockMarkCompetitionSettled).not.toHaveBeenCalled();
+    expect(mockInsertCompetitionPrizeIfNew).not.toHaveBeenCalled();
+  });
+
+  // The user's explicit concern: getRelayPrice is a real network call
+  // (@upstash/redis's fetch()-based REST client, no built-in timeout - see
+  // settleOneCompetition's own comment) that can hang rather than reject.
+  // A hang must be treated the same as "no price" - never opening a
+  // transaction, never holding a pooled Postgres connection hostage for an
+  // unrelated external service. Real timers (not fake) to match this
+  // codebase's existing convention for testing this exact failure mode
+  // (src/lib/redis.test.ts's getOrSetJsonCache hang tests).
+  it(
+    "a price fetch that hangs past its timeout is treated as unavailable - never opens a transaction",
+    async () => {
+      const competition = competitionRow();
+      mockListPublishedCompetitionsPastWindowEnd.mockResolvedValue([competition]);
+      mockGetCompetitionById.mockResolvedValue(competition);
+      mockGetInstrumentById.mockResolvedValue({ id: "inst_1", symbol: "TST", exchange: "NSE" });
+      mockGetRelayPrice.mockImplementationOnce(() => new Promise(() => {})); // never resolves
+
+      const start = Date.now();
+      const result = await settleDueCompetitions(NOW);
+      const elapsed = Date.now() - start;
+
+      expect(result).toEqual({ settled: 0, skipped: 1 });
+      expect(elapsed).toBeLessThan(3000);
+      expect(mockLockCompetitionForSettlement).not.toHaveBeenCalled();
+    },
+    5000,
+  );
+
   it("excludes an entry below the minimum qualifying trades from ranking and prizes (D59)", async () => {
-    const claimed = competitionRow();
-    mockListPublishedCompetitionsPastWindowEnd.mockResolvedValue([claimed]);
-    mockClaimCompetitionForSettlement.mockResolvedValue(claimed);
+    const locked = competitionRow();
+    mockListPublishedCompetitionsPastWindowEnd.mockResolvedValue([locked]);
+    mockGetCompetitionById.mockResolvedValue(locked);
+    mockLockCompetitionForSettlement.mockResolvedValue(locked);
+    mockMarkCompetitionSettled.mockResolvedValue(locked);
     mockGetInstrumentById.mockResolvedValue({ id: "inst_1", symbol: "TST", exchange: "NSE" });
     mockGetRelayPrice.mockResolvedValue({ pricePaise: 12000, ts: NOW.getTime() });
     mockGetSettingNumber.mockImplementation((key: string) =>
@@ -471,10 +531,12 @@ describe("settleDueCompetitions", () => {
     expect(paidUserIds).toEqual(["winner"]);
   });
 
-  it("pays the VM prize and awards the badge for the winning rank", async () => {
-    const claimed = competitionRow();
-    mockListPublishedCompetitionsPastWindowEnd.mockResolvedValue([claimed]);
-    mockClaimCompetitionForSettlement.mockResolvedValue(claimed);
+  it("pays the VM prize and awards the badge for the winning rank (price available -> settles once)", async () => {
+    const locked = competitionRow();
+    mockListPublishedCompetitionsPastWindowEnd.mockResolvedValue([locked]);
+    mockGetCompetitionById.mockResolvedValue(locked);
+    mockLockCompetitionForSettlement.mockResolvedValue(locked);
+    mockMarkCompetitionSettled.mockResolvedValue(locked);
     mockGetInstrumentById.mockResolvedValue({ id: "inst_1", symbol: "TST", exchange: "NSE" });
     mockGetRelayPrice.mockResolvedValue({ pricePaise: 20000, ts: NOW.getTime() });
     mockGetSettingNumber.mockResolvedValue(1);
@@ -483,8 +545,10 @@ describe("settleDueCompetitions", () => {
     mockCountTradesForEntries.mockResolvedValue(new Map([["entry_winner", 5]]));
     mockInsertCompetitionPrizeIfNew.mockResolvedValue({ id: "prize_1" });
 
-    await settleDueCompetitions(NOW);
+    const result = await settleDueCompetitions(NOW);
 
+    expect(result).toEqual({ settled: 1, skipped: 0 });
+    expect(mockMarkCompetitionSettled).toHaveBeenCalledTimes(1);
     expect(mockInsertVmoneyLedgerEntryIfNew).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ userId: "winner", sourceType: "competition_prize", amountPaise: 5000 * 100 }),
@@ -492,21 +556,50 @@ describe("settleDueCompetitions", () => {
     expect(mockInsertUserBadgeIfAbsent).toHaveBeenCalledWith("winner", "badge_champion", expect.anything());
   });
 
-  it("never pays twice for the same entrant (inner idempotency gate)", async () => {
-    const claimed = competitionRow();
-    mockListPublishedCompetitionsPastWindowEnd.mockResolvedValue([claimed]);
-    mockClaimCompetitionForSettlement.mockResolvedValue(claimed);
+  it("never pays twice for the same entrant, even across two separate sweep runs (inner idempotency gate)", async () => {
+    const locked = competitionRow();
+    mockListPublishedCompetitionsPastWindowEnd.mockResolvedValue([locked]);
+    mockGetCompetitionById.mockResolvedValue(locked);
+    mockLockCompetitionForSettlement.mockResolvedValue(locked);
+    mockMarkCompetitionSettled.mockResolvedValue(locked);
     mockGetInstrumentById.mockResolvedValue({ id: "inst_1", symbol: "TST", exchange: "NSE" });
     mockGetRelayPrice.mockResolvedValue({ pricePaise: 20000, ts: NOW.getTime() });
     mockGetSettingNumber.mockResolvedValue(1);
     mockListEntriesForCompetition.mockResolvedValue([entryRow({ userId: "winner", qtyHeld: 100 })]);
     mockCountTradesForEntries.mockResolvedValue(new Map([["entry_1", 5]]));
-    mockInsertCompetitionPrizeIfNew.mockResolvedValue(null); // already paid
+    // First run pays; a second run (e.g. a retried step, or this same
+    // competition somehow swept twice) finds the prize already exists.
+    mockInsertCompetitionPrizeIfNew.mockResolvedValueOnce({ id: "prize_1" }).mockResolvedValueOnce(null);
 
     await settleDueCompetitions(NOW);
+    await settleDueCompetitions(NOW);
 
-    expect(mockInsertVmoneyLedgerEntryIfNew).not.toHaveBeenCalled();
-    expect(mockInsertUserBadgeIfAbsent).not.toHaveBeenCalled();
+    expect(mockInsertVmoneyLedgerEntryIfNew).toHaveBeenCalledTimes(1);
+    expect(mockInsertUserBadgeIfAbsent).toHaveBeenCalledTimes(1);
+  });
+
+  // Fix (fix-cron-bugs): settleOneCompetition throwing used to propagate
+  // straight out of this loop, abandoning every remaining due competition
+  // for the rest of the run - this proves the per-competition try/catch
+  // actually isolates one competition's failure from another's.
+  it("one competition throwing never blocks another's settlement", async () => {
+    const compA = competitionRow({ id: "comp_a" });
+    const compB = competitionRow({ id: "comp_b" });
+    mockListPublishedCompetitionsPastWindowEnd.mockResolvedValue([compA, compB]);
+    mockGetCompetitionById.mockImplementation((id: string) =>
+      id === "comp_a" ? Promise.reject(new Error("boom")) : Promise.resolve(compB),
+    );
+    mockLockCompetitionForSettlement.mockResolvedValue(compB);
+    mockMarkCompetitionSettled.mockResolvedValue(compB);
+    mockGetInstrumentById.mockResolvedValue({ id: "inst_1", symbol: "TST", exchange: "NSE" });
+    mockGetRelayPrice.mockResolvedValue({ pricePaise: 20000, ts: NOW.getTime() });
+    mockGetSettingNumber.mockResolvedValue(1);
+    mockListEntriesForCompetition.mockResolvedValue([]); // comp_b: nothing to rank, still counts as settled
+
+    const result = await settleDueCompetitions(NOW);
+
+    expect(result).toEqual({ settled: 1, skipped: 1 });
+    expect(mockMarkCompetitionSettled).toHaveBeenCalledWith(expect.anything(), "comp_b", NOW);
   });
 });
 

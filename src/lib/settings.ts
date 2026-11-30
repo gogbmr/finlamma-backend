@@ -2,13 +2,20 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { settingsKv } from "@/db/schema";
 
+// Same structural shape every repo file in this codebase independently
+// declares (docs/ARCHITECTURE.md D60) - see that decision for why this is
+// a codebase-wide rule, not a per-file convention: any function called from
+// inside an open db.transaction must accept a DbOrTx and the call site must
+// pass tx, never rely on this default.
+type DbOrTx = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
+
 // Reads one settings_kv value, falling back to `fallback` if the key hasn't
 // been seeded yet or its value isn't a number. Every domain that needs an
 // admin-tunable numeric constant (see docs/DATA_MODEL.md's settings_kv
 // entry) uses this instead of hardcoding the default inline, so seeding the
 // real row later changes behavior with no code change.
-export async function getSettingNumber(key: string, fallback: number): Promise<number> {
-  const [row] = await db.select().from(settingsKv).where(eq(settingsKv.key, key)).limit(1);
+export async function getSettingNumber(key: string, fallback: number, txDb: DbOrTx = db): Promise<number> {
+  const [row] = await txDb.select().from(settingsKv).where(eq(settingsKv.key, key)).limit(1);
   if (!row) return fallback;
   return typeof row.value === "number" ? row.value : fallback;
 }
