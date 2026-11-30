@@ -34,35 +34,50 @@ export type PipelineStoryRow = {
   qualityGrade: "A" | "B" | "C";
   qualityGradeOverride: "A" | "B" | "C" | null;
   topicId: string | null;
-  status: "draft" | "published" | "hidden";
+  status: "draft" | "published" | "hidden" | "archived";
   adviceLikeWarnings: string[] | null;
   createdAt: Date;
+  // Checkpoint 5 (news-real-source): the IST day this story belongs to.
+  newsDay: string;
 };
 
-type NewsStatusFilter = "draft" | "published" | "hidden" | null;
+// "archived" added (Checkpoint 5) - unreachable as a filter chip until now.
+type NewsStatusFilter = "draft" | "published" | "hidden" | "archived" | null;
 
 const STATUS_OPTIONS: { value: NewsStatusFilter; label: string }[] = [
   { value: null, label: "All" },
   { value: "draft", label: "Draft" },
   { value: "published", label: "Published" },
   { value: "hidden", label: "Hidden" },
+  { value: "archived", label: "Archived" },
 ];
+
+// The StatusSelect dropdown's own SETTABLE targets - deliberately
+// narrower than PipelineStoryRow["status"]/STATUS_OPTIONS above.
+// "archived" is automated-only (the daily archive job, never a staff
+// action - see src/db/schema/news.ts's comment on the enum), and the
+// server-side UpdateNewsStoryStatusSchema (news/schemas.ts) only ever
+// accepted these 3 values - before this fix, picking "Archived" from the
+// row dropdown would round-trip to a rejected server action instead of
+// doing nothing, since the row's <Select> options were wrongly mirroring
+// the full display-side status list.
+const SETTABLE_STATUSES = ["draft", "published", "hidden"] as const;
 
 // Mirrors newsCategoryEnum's declared values (src/db/schema/news.ts) - kept
 // as a local literal list rather than importing the schema module itself
 // into this client component (only the TYPE is imported above, which is
 // erased at compile time).
 const NEWS_CATEGORIES: NewsCategory[] = [
-  "rbi_rates",
-  "inflation",
-  "stock_market_basics",
+  "banking_rbi",
+  "scams_fraud",
+  "economy_inflation",
+  "markets_investor_protection",
   "ipos_new_listings",
   "mutual_funds",
-  "banking",
-  "scams_fraud",
-  "government_budget",
   "global_markets",
-  "currency",
+  "tax",
+  "jobs_skills_startups",
+  "upi_digital_payments",
 ];
 
 const ALL_CATEGORIES = "__all__";
@@ -77,6 +92,7 @@ function pipelineFilterHref(
   status: NewsStatusFilter,
   category: NewsCategory | null,
   topicId: string | null,
+  newsDay: string | null,
 ): string {
   const sp = new URLSearchParams();
   if (state.q) sp.set("q", state.q);
@@ -86,6 +102,7 @@ function pipelineFilterHref(
   if (status) sp.set("status", status);
   if (category) sp.set("category", category);
   if (topicId) sp.set("topicId", topicId);
+  if (newsDay) sp.set("newsDay", newsDay);
   const qs = sp.toString();
   return qs ? `${pathname}?${qs}` : pathname;
 }
@@ -94,6 +111,7 @@ const STATUS_LABEL: Record<PipelineStoryRow["status"], string> = {
   draft: "Draft",
   published: "Published",
   hidden: "Hidden",
+  archived: "Archived",
 };
 
 const NO_TOPIC = "__none__";
@@ -121,13 +139,20 @@ function StatusSelect({
     });
   }
 
+  // Archived is automated-only (the daily archive job, never a staff
+  // pick) and there's no defined "un-archive" action - a story already
+  // rolled off a past day shouldn't be nudged back live under today's
+  // newsDay. Disabled entirely rather than offering a dropdown whose
+  // every option would be a no-op or a confusing state.
+  const isArchived = status === "archived";
+
   return (
-    <Select value={status} onValueChange={change} disabled={isPending || !canDelete}>
+    <Select value={status} onValueChange={change} disabled={isPending || !canDelete || isArchived}>
       <SelectTrigger className="w-32">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        {(Object.keys(STATUS_LABEL) as PipelineStoryRow["status"][]).map((s) => (
+        {(isArchived ? [status] : SETTABLE_STATUSES).map((s) => (
           <SelectItem key={s} value={s}>
             {STATUS_LABEL[s]}
           </SelectItem>
@@ -235,6 +260,7 @@ export function PipelineTable({
   status,
   category,
   topicId,
+  newsDay,
 }: {
   stories: PipelineStoryRow[];
   topics: { id: string; name: LocalizedText }[];
@@ -250,6 +276,7 @@ export function PipelineTable({
   status: NewsStatusFilter;
   category: NewsCategory | null;
   topicId: string | null;
+  newsDay: string | null;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -265,7 +292,7 @@ export function PipelineTable({
             {STATUS_OPTIONS.map((opt) => (
               <Link
                 key={opt.label}
-                href={pipelineFilterHref(pathname, state, opt.value, category, topicId)}
+                href={pipelineFilterHref(pathname, state, opt.value, category, topicId, newsDay)}
                 className={cn(
                   status === opt.value
                     ? "font-semibold text-foreground underline"
@@ -280,7 +307,7 @@ export function PipelineTable({
             value={category ?? ALL_CATEGORIES}
             onValueChange={(value) => {
               const next = value === ALL_CATEGORIES ? null : (value as NewsCategory);
-              router.push(pipelineFilterHref(pathname, state, status, next, topicId));
+              router.push(pipelineFilterHref(pathname, state, status, next, topicId, newsDay));
             }}
           >
             <SelectTrigger className="h-8 w-44 text-sm">
@@ -299,7 +326,7 @@ export function PipelineTable({
             value={topicId ?? ALL_TOPICS}
             onValueChange={(value) => {
               const next = value === ALL_TOPICS ? null : value;
-              router.push(pipelineFilterHref(pathname, state, status, category, next));
+              router.push(pipelineFilterHref(pathname, state, status, category, next, newsDay));
             }}
           >
             <SelectTrigger className="h-8 w-40 text-sm">
@@ -314,6 +341,18 @@ export function PipelineTable({
               ))}
             </SelectContent>
           </Select>
+          {/* Checkpoint 5: filter by IST news day - a plain native date
+              input, simplest possible control for "minimal admin". Empty
+              clears the filter (navigates with no newsDay param). */}
+          <input
+            type="date"
+            aria-label="Filter by news day"
+            defaultValue={newsDay ?? ""}
+            onChange={(e) => {
+              router.push(pipelineFilterHref(pathname, state, status, category, topicId, e.target.value || null));
+            }}
+            className="h-8 rounded-md border border-input bg-background px-2 text-sm"
+          />
         </div>
         <DataTableSearchForm pathname={pathname} state={state} placeholder="Search headline…" />
       </div>
@@ -335,6 +374,7 @@ export function PipelineTable({
               <TableRow>
                 <TableHead>Headline</TableHead>
                 <TableHead>Source</TableHead>
+                <TableHead>Day</TableHead>
                 <TableHead>
                   <DataTableSortHeader label="Category" field="category" pathname={pathname} state={state} />
                 </TableHead>
@@ -352,16 +392,19 @@ export function PipelineTable({
               {stories.map((story) => (
                 <TableRow key={story.id}>
                   <TableCell className="max-w-72">
-                    <span className="text-sm font-medium text-foreground">
-                      {story.headline.en || "(untitled)"}
-                    </span>
-                    {story.adviceLikeWarnings && story.adviceLikeWarnings.length > 0 && (
-                      <p className="mt-1 text-xs text-destructive">
-                        Advice-like phrasing: {story.adviceLikeWarnings.join(", ")}
-                      </p>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-sm font-medium text-foreground">
+                        {story.headline.en || "(untitled)"}
+                      </span>
+                      {story.adviceLikeWarnings && story.adviceLikeWarnings.length > 0 && (
+                        <Badge variant="destructive" title={`Advice-like phrasing: ${story.adviceLikeWarnings.join(", ")}`}>
+                          ⚠ Advice-like
+                        </Badge>
+                      )}
+                    </div>
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">{story.outlet}</TableCell>
+                  <TableCell className="text-sm text-muted-foreground">{story.newsDay}</TableCell>
                   <TableCell className="text-sm text-muted-foreground">{story.category}</TableCell>
                   <TableCell>
                     <QualityOverrideSelect

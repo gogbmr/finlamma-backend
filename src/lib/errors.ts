@@ -125,6 +125,12 @@ export const ErrorCode = {
   // read/write or AI call, so a flagged-off feature truly does nothing, not
   // just hides its UI. Same "fails closed" shape as LESSON_LOCKED.
   DOUBT_ZONE_DISABLED: "DOUBT_ZONE_DISABLED",
+
+  // Pulse Check practice mode (D51 amendment, chat history, 2026-12-01):
+  // thrown by startAttempt when a learner's first completed attempt
+  // scored zero correct answers, so there's nothing for a practice
+  // attempt to replay - never a bare empty quiz.
+  NOTHING_TO_PRACTICE: "NOTHING_TO_PRACTICE",
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
@@ -176,6 +182,8 @@ const STATUS_BY_CODE: Record<ErrorCode, number> = {
   AGE_BELOW_MINIMUM: 403,
 
   DOUBT_ZONE_DISABLED: 403,
+
+  NOTHING_TO_PRACTICE: 409,
 };
 
 export class AppError extends Error {

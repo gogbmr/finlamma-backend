@@ -33,6 +33,25 @@ const ADVICE_LIKE_PHRASES = [
   "definitely grow",
   "safe bet",
   "best investment",
+  // Phase 1 (news-real-source), Checkpoint 2: IPO/mutual fund/markets-
+  // specific phrasing the News Desk AI drafting prompt is told to never
+  // use (explain concepts only) - grey market premium speculation, fund
+  // return rankings, and apply/subscribe calls-to-action are all exactly
+  // as advice-like for a 13+ audience as a stock tip, just in a different
+  // product wrapper.
+  "grey market premium",
+  "gmp",
+  "apply now",
+  "subscribe now",
+  "subscribe to this ipo",
+  "best mutual fund",
+  "best mutual funds",
+  "top mutual fund",
+  "top mutual funds",
+  "best fund",
+  "top fund",
+  "best performing fund",
+  "top performing fund",
 ] as const;
 
 // Case-insensitive substring match against the flat list above. Returns the

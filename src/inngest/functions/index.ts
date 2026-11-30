@@ -7,8 +7,7 @@ import { competitionSettlementJob } from "./competition-settlement";
 import { legalReapprovalEmailsJob } from "./legal-reapproval-emails";
 import { limitOrderEodCancelJob } from "./limit-order-eod-cancel";
 import { limitOrderMatchingJob } from "./limit-order-matching";
-import { newsDraftJob } from "./news-draft";
-import { newsIngestJob } from "./news-ingest";
+import { newsDailyEditionJob } from "./news-daily-edition";
 import { newsNotificationBroadcastJob } from "./news-notification-broadcast";
 import { notificationsRetentionJob } from "./notifications-retention";
 import { revenuecatEntitlementReconciliationJob } from "./revenuecat-entitlement-reconciliation";
@@ -28,8 +27,7 @@ export const functions = [
   limitOrderEodCancelJob,
   amfiNavIngestJob,
   sipExecutionJob,
-  newsIngestJob,
-  newsDraftJob,
+  newsDailyEditionJob,
   arenaWorldXpRollupJob,
   arenaLeagueSettlementJob,
   competitionSettlementJob,

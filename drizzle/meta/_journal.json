@@ -421,6 +421,27 @@
       "when": 1795767194126,
       "tag": "0059_omniscient_magdalene",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1795969315428,
+      "tag": "0060_lovely_calypso",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1796016101109,
+      "tag": "0061_typical_killmonger",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1796028130106,
+      "tag": "0062_lethal_leader",
+      "breakpoints": true
     }
   ]
 }

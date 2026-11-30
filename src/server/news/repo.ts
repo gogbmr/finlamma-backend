@@ -1,9 +1,20 @@
-import { and, count, desc, eq, gte, inArray, isNull, like, lt, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNotNull, isNull, like, lt, notExists, or, sql } from "drizzle-orm";
 import { db } from "@/db/client";
-import { activityLogs, newsBookmarks, newsDeskPicks, newsRaw, newsReads, newsStories, questions } from "@/db/schema";
+import {
+  activityLogs,
+  newsBookmarks,
+  newsDeskPicks,
+  newsRaw,
+  newsReads,
+  newsRejectionReasonEnum,
+  newsStories,
+  pulseCheckAnswers,
+  questions,
+} from "@/db/schema";
 import type { LocalizedText } from "@/db/schema/_helpers";
+import { istDateString } from "@/lib/ist-date";
 import type { NewsCategory } from "./schemas";
-import type { RawNewsItem } from "./providers/mock";
+import type { RawNewsItem } from "./providers/types";
 
 // Idempotent by (source, externalId) - a re-ingestion of an already-seen
 // item is a silent no-op, same insert-and-onConflictDoNothing shape as
@@ -30,16 +41,30 @@ export async function insertRawItemsIfNew(source: string, items: RawNewsItem[]) 
 // Raw items with no drafted story yet - what the drafting job works
 // through. A left join on newsStories.rawId, filtered to "no match" -
 // bounded by ingestion volume (a handful of items/day), never scanning
-// full history.
+// full history. Also excludes anything already rejected by the AI
+// drafting step (skippedReason set) - a rejected item is never retried.
 export async function listUndraftedRaw(limit: number) {
   const rows = await db
     .select({ raw: newsRaw })
     .from(newsRaw)
     .leftJoin(newsStories, eq(newsStories.rawId, newsRaw.id))
-    .where(isNull(newsStories.id))
+    .where(and(isNull(newsStories.id), isNull(newsRaw.skippedReason)))
     .orderBy(desc(newsRaw.publishedAt))
     .limit(limit);
   return rows.map((r) => r.raw);
+}
+
+// Pre-publish safety gate: records the AI drafting step's rejection of a
+// raw item (src/server/news/ai.ts's reject_news_item tool) - never creates
+// a news_stories row, so there's nothing to publish. listUndraftedRaw above
+// excludes this row from every future drafting run once skippedReason is
+// set.
+export async function markRawItemSkipped(
+  rawId: string,
+  reason: (typeof newsRejectionReasonEnum.enumValues)[number],
+  explanation: string,
+): Promise<void> {
+  await db.update(newsRaw).set({ skippedReason: reason, skippedExplanation: explanation }).where(eq(newsRaw.id, rawId));
 }
 
 // Inserts the draft story AND its bundled AI-drafted "Quick Check" MCQ
@@ -62,6 +87,12 @@ export async function insertDraftStoryWithQuestion(input: {
   sourceUrl: string;
   qualityGrade: "A" | "B" | "C";
   adviceLikeWarnings: string[];
+  // Phase 1 (news-real-source): optional, defaults to today's IST date -
+  // the real daily job (Checkpoint 3) always passes the exact day it's
+  // building for explicitly, to avoid any ambiguity if the job runs near
+  // midnight IST; existing/test callers that don't care about the day
+  // value keep working unchanged.
+  newsDay?: string;
   question: {
     prompt: LocalizedText;
     explanation: LocalizedText;
@@ -82,6 +113,7 @@ export async function insertDraftStoryWithQuestion(input: {
         sourceUrl: input.sourceUrl,
         qualityGrade: input.qualityGrade,
         adviceLikeWarnings: input.adviceLikeWarnings,
+        newsDay: input.newsDay ?? istDateString(new Date()),
       })
       .returning();
     const [question] = await tx
@@ -149,6 +181,10 @@ export async function getStoryStatusCounts() {
     draft: byStatus.draft ?? 0,
     published: byStatus.published ?? 0,
     hidden: byStatus.hidden ?? 0,
+    // Checkpoint 5 (news-real-source): was silently dropped before -
+    // archived rows grouped into this bucket but nothing read it, so the
+    // admin KPI tiles never showed them.
+    archived: byStatus.archived ?? 0,
   };
 }
 
@@ -334,4 +370,65 @@ export async function listRecentlyEngagedNewsReaderIds(sinceDate: Date): Promise
     .from(newsReads)
     .where(gte(newsReads.readAt, sinceDate));
   return rows.map((r) => r.userId);
+}
+
+// Day-rollover (Checkpoint 3): flips yesterday's (and any earlier) still-
+// "published" stories to "archived". listPublishedStories filters on
+// status = "published", so this is what makes a story disappear from the
+// app the instant the daily job runs - never touches a story staff
+// already set to "hidden" or that's still "draft".
+export async function archiveStoriesBeforeToday(todayIst: string): Promise<number> {
+  const updated = await db
+    .update(newsStories)
+    .set({ status: "archived" })
+    .where(and(eq(newsStories.status, "published"), lt(newsStories.newsDay, todayIst)))
+    .returning({ id: newsStories.id });
+  return updated.length;
+}
+
+// 7-day purge (Checkpoint 3) - MUST run before purgeOldNewsStories below.
+// The proof that a question is news-generated, never a lesson/quiz
+// question, is questions.sourceStoryId being non-null - see
+// src/db/schema/questions.ts:59's own comment: null for every pre-Phase-5
+// question (lesson/quiz content) and for any Pulse-Check question a staff
+// member authors from scratch, set ONLY by insertDraftStoryWithQuestion
+// above, the one AI-drafting write path. That proof only exists while the
+// source story row is still there - purging news_stories first would null
+// it out (ON DELETE SET NULL) before this query could use it to tell a
+// news-generated question apart from everything else sharing this same
+// table. Only deletes a question that ALSO has no pulse_check_answers
+// referencing it (notExists) - one with real history is kept forever,
+// same as the editions/stories purge never destroying an attempt that
+// still needs its data.
+export async function purgeOrphanedNewsQuestions(cutoffIst: string): Promise<number> {
+  const oldStoryIds = db.select({ id: newsStories.id }).from(newsStories).where(lt(newsStories.newsDay, cutoffIst));
+  const deleted = await db
+    .delete(questions)
+    .where(
+      and(
+        isNotNull(questions.sourceStoryId),
+        inArray(questions.sourceStoryId, oldStoryIds),
+        notExists(db.select().from(pulseCheckAnswers).where(eq(pulseCheckAnswers.questionId, questions.id))),
+      ),
+    )
+    .returning({ id: questions.id });
+  return deleted.length;
+}
+
+// 7-day purge (Checkpoint 3) - run only after purgeOrphanedNewsQuestions.
+// Cascades: news_reads (CASCADE) and news_bookmarks (CASCADE) go with it;
+// news_desk_picks.storyId and any remaining questions.sourceStoryId (one
+// with pulse_check_answers history, deliberately not purged above) are
+// set null, never deleted.
+export async function purgeOldNewsStories(cutoffIst: string): Promise<number> {
+  const deleted = await db.delete(newsStories).where(lt(newsStories.newsDay, cutoffIst)).returning({ id: newsStories.id });
+  return deleted.length;
+}
+
+// 7-day purge (Checkpoint 3). Keyed on createdAt (when WE ingested it, not
+// the vendor's publishedAt) - no FK dependents other than
+// newsStories.rawId (ON DELETE SET NULL), already harmless either order.
+export async function purgeOldNewsRaw(cutoffCreatedAt: Date): Promise<number> {
+  const deleted = await db.delete(newsRaw).where(lt(newsRaw.createdAt, cutoffCreatedAt)).returning({ id: newsRaw.id });
+  return deleted.length;
 }

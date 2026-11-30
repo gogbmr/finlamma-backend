@@ -1,5 +1,4 @@
 import { VM_TO_LEDGER_PAISE } from "@/server/economy/schemas";
-import { getVmIssuanceMultiplier } from "@/server/economy/service";
 import { getNewsQuizGeneratorSettings } from "@/server/news/service";
 import { answerSchemaForFormat, type QuestionFormat } from "@/server/questions/schemas";
 import { getTopicById } from "@/server/topics/repo";
@@ -18,9 +17,9 @@ import {
   getAttemptById,
   getCompletedAttemptForEdition,
   getDailyCompletedAttemptCounts,
-  getEditionByDate,
   getEditionById,
   getInProgressAttempt,
+  getLatestEditionAtOrBefore,
   getQuestionForServing,
   getQuestionRevisionForGrading,
   getStoryHeadline,
@@ -29,7 +28,8 @@ import {
   insertEditionIfNew,
   insertServedAnswerIfNew,
   listAnswersForAttempt,
-  listEligibleQuestionsForEdition,
+  listTodaysEligibleQuestionsByCategory,
+  markPracticeAttemptCompleted,
 } from "./repo";
 import {
   DEFAULT_PULSE_CHECK_SCORING,
@@ -89,26 +89,42 @@ function computeMaxVmPayout(questionCount: number, baseVm: number, scoring: Puls
   return total + scoring.allCorrectBonusVm;
 }
 
-async function ensureTodaysEdition(at: Date) {
-  const todayIst = istDateString(at);
-  const existing = await getEditionByDate(todayIst);
-  if (existing) return existing;
+// Checkpoint 3 (news-real-source): read-only. The old write path here
+// (ensureTodaysEdition, lazily building today's edition on first request)
+// is retired - only the daily 05:00 IST Inngest job
+// (news-daily-edition.ts) ever creates an edition row now, since building
+// one means running the real NewsData.io -> AI drafting -> publish
+// pipeline, not something an app request should ever trigger inline.
+//
+// Resolves to the LATEST edition dated at or before today, not strictly
+// today's exact date - the fallback the day-handling spec asks for: if
+// today's job hasn't run yet (e.g. it's 3am) or failed outright, learners
+// keep getting yesterday's (or whichever day's) edition rather than a
+// hard error. Every "is this attempt still current" check below (see
+// requireCurrentAttemptEdition) compares against THIS resolution, not a
+// literal date, so the cap-race protection (D51) generalizes correctly:
+// an attempt built against a fallback edition stays valid until a NEWER
+// edition actually appears, at which point it's current no longer.
+async function resolveCurrentEdition(at: Date) {
+  return getLatestEditionAtOrBefore(istDateString(at));
+}
 
+// Checkpoint 3: called once by the daily 05:00 IST Inngest job
+// (news-daily-edition.ts) after that day's stories are drafted and
+// published - never lazily, never on an app request. One published
+// question per category (listTodaysEligibleQuestionsByCategory), capped
+// at quizSettings.questionCount (default 10, matching the 10 categories)
+// as a safety ceiling if an admin configures something smaller - never
+// padded up to it. Returns null on a day with zero eligible questions
+// (every item got rejected/skipped, or NewsData returned nothing) - the
+// job still completes; there's simply no edition for that day, and
+// getCurrentPulseCheck/startAttempt fall back to the latest earlier one.
+export async function buildTodaysEdition(todayIst: string) {
   const quizSettings = await getNewsQuizGeneratorSettings();
-  const eligible = await listEligibleQuestionsForEdition(quizSettings.enabledFormats, quizSettings.questionCount);
-  if (eligible.length === 0) {
-    throw new AppError("NOT_FOUND", "No Pulse Check questions are available yet today");
-  }
-
-  const inserted = await insertEditionIfNew(
-    todayIst,
-    eligible.map((q) => q.id),
-  );
-  // A concurrent request may have won the race to build today's edition
-  // (news_editions.date is UNIQUE) - re-read rather than treat this as an
-  // error, same "insert, then re-read on conflict" shape as every other
-  // idempotent write in this codebase.
-  return inserted ?? (await getEditionByDate(todayIst));
+  const eligible = await listTodaysEligibleQuestionsByCategory(quizSettings.enabledFormats, todayIst);
+  if (eligible.length === 0) return null;
+  const questionIds = eligible.slice(0, quizSettings.questionCount).map((q) => q.id);
+  return insertEditionIfNew(todayIst, questionIds);
 }
 
 // App asks batch, item A15: the next step to serve for an in-progress
@@ -122,9 +138,18 @@ async function computeResumeStepIndex(attemptId: string): Promise<number> {
   return unanswered ? unanswered.stepIndex : answers.length + 1;
 }
 
+// D51 amendment: how many questions a practice attempt would have right
+// now, from the first completed (non-practice) attempt's correctly-
+// answered questions - same filter startAttempt itself uses when it
+// actually creates one, kept in sync by calling the same logic.
+async function countPracticeEligibleQuestions(firstCompletedAttemptId: string): Promise<number> {
+  const firstAnswers = await listAnswersForAttempt(firstCompletedAttemptId);
+  return firstAnswers.filter((a) => a.isCorrect).length;
+}
+
 export async function getCurrentPulseCheck(userId: string, at: Date = new Date()) {
   const todayIst = istDateString(at);
-  const edition = await getEditionByDate(todayIst);
+  const edition = await resolveCurrentEdition(at);
   const quizSettings = await getNewsQuizGeneratorSettings();
   const scoring = await getPulseCheckScoring();
 
@@ -134,6 +159,7 @@ export async function getCurrentPulseCheck(userId: string, at: Date = new Date()
 
   const baseVmPerQuestionPaise = quizSettings.baseVmPerQuestion * VM_TO_LEDGER_PAISE;
   const maxVmPayout = computeMaxVmPayout(quizSettings.questionCount, quizSettings.baseVmPerQuestion, scoring);
+  const practiceQuestionCount = completed ? await countPracticeEligibleQuestions(completed.id) : 0;
 
   return {
     editionId: edition?.id ?? null,
@@ -150,42 +176,72 @@ export async function getCurrentPulseCheck(userId: string, at: Date = new Date()
     inProgressAttemptId: inProgress?.id ?? null,
     // App asks batch, item A15: null when there's nothing to resume.
     resumeStepIndex: inProgress ? await computeResumeStepIndex(inProgress.id) : null,
+    // D51 amendment (chat history, 2026-12-01): practice mode.
+    firstAttemptCompleted: completed !== null,
+    practiceAvailable: completed !== null && practiceQuestionCount > 0,
+    practiceQuestionCount,
   };
 }
 
 export async function startAttempt(user: { id: string }, meta: RequestMeta, at: Date = new Date()) {
-  const edition = await ensureTodaysEdition(at);
+  const edition = await resolveCurrentEdition(at);
+  if (!edition) {
+    throw new AppError("NOT_FOUND", "No Pulse Check questions are available yet today");
+  }
 
   const existing = await getInProgressAttempt(user.id, edition.id);
   if (existing) {
+    const effectiveQuestionIds = existing.practiceQuestionIds ?? edition.questionIds;
     return {
       attemptId: existing.id,
       editionId: edition.id,
-      totalSteps: edition.questionIds.length,
+      totalSteps: effectiveQuestionIds.length,
       resumed: true,
       // App asks batch, item A15: only meaningful when resumed - a fresh
       // attempt always starts at step 1, which the app already knows.
       resumeStepIndex: await computeResumeStepIndex(existing.id),
+      isPractice: existing.isPractice,
     };
   }
 
-  const created = await insertAttempt(user.id, edition.id);
+  // D51 amendment (chat history, 2026-12-01): the user's FIRST completed
+  // (non-practice) attempt for this edition is the only one that can
+  // ever earn VM - every attempt after it is practice. getCompletedAttemptForEdition
+  // is filtered to isPractice=false (repo.ts), so this check can never
+  // itself be fooled by an earlier practice attempt's completion.
+  const firstCompleted = await getCompletedAttemptForEdition(user.id, edition.id);
+  let isPractice = false;
+  let practiceQuestionIds: string[] | null = null;
+
+  if (firstCompleted) {
+    isPractice = true;
+    // Wrong AND timed-out are both excluded - only a genuinely correct
+    // answer on the first attempt is worth re-practicing.
+    const firstAnswers = await listAnswersForAttempt(firstCompleted.id);
+    practiceQuestionIds = firstAnswers.filter((a) => a.isCorrect).map((a) => a.questionId);
+    if (practiceQuestionIds.length === 0) {
+      throw new AppError("NOTHING_TO_PRACTICE", "No correctly-answered questions to practice yet");
+    }
+  }
+
+  const created = await insertAttempt(user.id, edition.id, { isPractice, practiceQuestionIds });
   await logActivity({
     actorType: "user",
     actorId: user.id,
     action: "pulse_check.attempt_started",
     targetType: "pulse_check_attempts",
     targetId: created.id,
-    metadata: { editionId: edition.id },
+    metadata: { editionId: edition.id, isPractice },
     ip: meta.ip,
     userAgent: meta.userAgent,
   });
   return {
     attemptId: created.id,
     editionId: edition.id,
-    totalSteps: edition.questionIds.length,
+    totalSteps: (practiceQuestionIds ?? edition.questionIds).length,
     resumed: false,
     resumeStepIndex: null,
+    isPractice,
   };
 }
 
@@ -213,8 +269,13 @@ async function requireOwnAttempt(user: { id: string }, attemptId: string) {
 async function requireCurrentEditionAttempt(user: { id: string }, attemptId: string, at: Date) {
   const attempt = await requireOwnAttempt(user, attemptId);
   if (attempt.status === "in_progress") {
-    const edition = await getEditionById(attempt.editionId);
-    if (!edition || edition.date !== istDateString(at)) {
+    // Phase 1: editionId is nullable (the 7-day purge nulls it on an
+    // abandoned in_progress attempt whose edition got hard-deleted) - a
+    // null id is just another way to be expired, not a lookup to attempt.
+    // Checkpoint 3: compares against resolveCurrentEdition's id, not a
+    // literal date - see that function's comment for why.
+    const current = await resolveCurrentEdition(at);
+    if (!attempt.editionId || !current || current.id !== attempt.editionId) {
       throw new AppError("CONFLICT", "This Pulse Check has expired - start a new one for today");
     }
   }
@@ -231,15 +292,22 @@ export async function serveStep(
   const attempt = await requireOwnAttempt(user, attemptId);
   if (attempt.status !== "in_progress") throw new AppError("CONFLICT", "This attempt is already finished");
 
-  const edition = await getEditionById(attempt.editionId);
+  // Phase 1: editionId is nullable - see requireCurrentEditionAttempt's comment.
+  const edition = attempt.editionId ? await getEditionById(attempt.editionId) : null;
   if (!edition) throw new AppError("NOT_FOUND", "Edition not found");
   // D51 root-cause fix: an in_progress attempt left open past its edition's
-  // IST day can never be served again - see requireCurrentEditionAttempt's
-  // comment above for why.
-  if (edition.date !== istDateString(at)) {
+  // currency can never be served again - see requireCurrentEditionAttempt's
+  // comment above for why this compares against resolveCurrentEdition,
+  // not a literal date (Checkpoint 3).
+  const current = await resolveCurrentEdition(at);
+  if (!current || current.id !== edition.id) {
     throw new AppError("CONFLICT", "This Pulse Check has expired - start a new one for today");
   }
-  const totalSteps = edition.questionIds.length;
+  // D51 amendment: a practice attempt plays its own stored subset
+  // (the first attempt's correctly-answered questions), never the full
+  // edition list.
+  const effectiveQuestionIds = attempt.practiceQuestionIds ?? edition.questionIds;
+  const totalSteps = effectiveQuestionIds.length;
   if (stepIndex < 1 || stepIndex > totalSteps) {
     throw new AppError("VALIDATION_FAILED", `stepIndex must be between 1 and ${totalSteps}`);
   }
@@ -252,7 +320,7 @@ export async function serveStep(
   }
 
   const quizSettings = await getNewsQuizGeneratorSettings();
-  const questionId = edition.questionIds[stepIndex - 1];
+  const questionId = effectiveQuestionIds[stepIndex - 1];
   const question = await getQuestionForServing(questionId);
   if (!question) throw new AppError("NOT_FOUND", "Question not found");
 
@@ -356,7 +424,11 @@ export async function submitAnswer(
     timerSeconds: servedRow.timerSeconds,
     comboBefore,
     settings: scoring,
-    baseVm: quizSettings.baseVmPerQuestion,
+    // D51 amendment (chat history, 2026-12-01): a practice attempt never
+    // earns VM, even per-question - forcing baseVm to 0 means isCorrect/
+    // timedOut grading stays genuine (real feedback), but vmAwarded is
+    // always 0 for every answer in a practice attempt, not just at finish.
+    baseVm: attempt.isPractice ? 0 : quizSettings.baseVmPerQuestion,
   });
 
   const graded = await gradeAnswerRowIfUnanswered(attemptId, stepIndex, {
@@ -421,23 +493,32 @@ export async function finishAttempt(user: { id: string }, attemptId: string, met
       rawVmEarnedPaise: attempt.rawVmEarnedPaise ?? 0,
       totalVmAwardedPaise: attempt.totalVmAwardedPaise ?? 0,
       dailyCapReached: attempt.dailyCapReached ?? false,
+      isPractice: attempt.isPractice,
     };
   }
 
-  const edition = await getEditionById(attempt.editionId);
+  // Phase 1: editionId is nullable - see requireCurrentEditionAttempt's comment.
+  const edition = attempt.editionId ? await getEditionById(attempt.editionId) : null;
   if (!edition) throw new AppError("NOT_FOUND", "Edition not found");
   // D51 root-cause fix: this is what actually closes the cap race at its
-  // source - a stale in_progress attempt (left open past its edition's IST
-  // day) can never reach the credit path below. Combined with the
-  // transactional lock in finishAttemptTx, which stops a race between
-  // TODAY's edition and any other in_progress attempt for this user, VM can
-  // only ever be credited once per edition per day, full stop. See
+  // source - a stale in_progress attempt (left open past its edition's
+  // currency, Checkpoint 3) can never reach the credit path below.
+  // finishAttemptTx's own daily-cap sum is keyed on calendar day
+  // (istDateStartUtc), not edition identity, so this check and that sum
+  // are independent safety nets, not one relying on the other - combined
+  // with the transactional lock in finishAttemptTx, which stops a race
+  // between any two in_progress attempts for this user, VM can only ever
+  // be credited up to the daily cap, full stop. See
   // requireCurrentEditionAttempt's comment above for the fuller reasoning.
-  if (edition.date !== istDateString(at)) {
+  const current = await resolveCurrentEdition(at);
+  if (!current || current.id !== edition.id) {
     throw new AppError("CONFLICT", "This Pulse Check has expired - start a new one for today");
   }
+  // D51 amendment: a practice attempt is checked against its own stored
+  // subset, never the full edition list.
+  const effectiveQuestionIds = attempt.practiceQuestionIds ?? edition.questionIds;
   const answers = await listAnswersForAttempt(attemptId);
-  if (answers.length < edition.questionIds.length || answers.some((a) => !a.answeredAt)) {
+  if (answers.length < effectiveQuestionIds.length || answers.some((a) => !a.answeredAt)) {
     throw new AppError("CONFLICT", "Answer every question before finishing");
   }
 
@@ -447,10 +528,51 @@ export async function finishAttempt(user: { id: string }, attemptId: string, met
   const bestCombo = Math.max(0, ...answers.map((a) => a.comboAfter ?? 0));
   const allCorrect = correctCount === totalSteps;
 
+  // D51 amendment (chat history, 2026-12-01): a practice attempt can
+  // NEVER credit VM - structurally bypassed (no finishAttemptTx call at
+  // all, no lock, no cap-sum read), not just zeroed out. This is the
+  // actual guard; vmoney_ledger's unique index (economy.ts) stays only
+  // as a second safety net for the non-practice path below.
+  if (attempt.isPractice) {
+    const completed = await markPracticeAttemptCompleted(attemptId, accuracyPct, bestCombo);
+    if (completed) {
+      await logActivity({
+        actorType: "user",
+        actorId: user.id,
+        action: "pulse_check.practice_attempt_finished",
+        targetType: "pulse_check_attempts",
+        targetId: attemptId,
+        metadata: { accuracyPct },
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+      });
+      captureEvent(user.id, "pulse_check_finished", {
+        accuracyBucket: Math.round(accuracyPct / 10) * 10,
+        allCorrect,
+      });
+    }
+    const finalAttempt = completed ?? (await getAttemptById(attemptId));
+    return {
+      accuracyPct: finalAttempt?.accuracyPct ?? accuracyPct,
+      bestCombo: finalAttempt?.bestCombo ?? bestCombo,
+      allCorrectBonusAwarded: false,
+      rawVmEarnedPaise: 0,
+      totalVmAwardedPaise: 0,
+      dailyCapReached: false,
+      isPractice: true,
+    };
+  }
+
   const scoring = await getPulseCheckScoring();
   const sumAnswersPaise = answers.reduce((sum, a) => sum + (a.vmAwardedPaise ?? 0), 0);
   const allCorrectBonusPaise = allCorrect ? scoring.allCorrectBonusVm * VM_TO_LEDGER_PAISE : 0;
-  const multiplier = await getVmIssuanceMultiplier();
+  // D51 amendment: Pulse Check is exempted from the global
+  // vm_issuance_multiplier - 20 VM/correct is a fixed reward, not scaled
+  // by promo events. Recorded as 1 (not the real global value) on the
+  // ledger row so an admin reviewing vmoney_ledger sees this was a
+  // deliberate exemption, not a bug. Every other vm_issuance_multiplier
+  // call site (lessons, competitions, badges, Arena) is unchanged.
+  const multiplier = 1;
   const rawVmEarnedPaise = Math.round((sumAnswersPaise + allCorrectBonusPaise) * multiplier);
   const dailyCapPaise = scoring.dailyVmCap * VM_TO_LEDGER_PAISE;
 
@@ -461,6 +583,7 @@ export async function finishAttempt(user: { id: string }, attemptId: string, met
   const { completed, totalVmAwardedPaise, dailyCapReached } = await finishAttemptTx({
     userId: user.id,
     attemptId,
+    editionId: edition.id,
     at,
     dailyCapPaise,
     accuracyPct,
@@ -499,6 +622,7 @@ export async function finishAttempt(user: { id: string }, attemptId: string, met
     rawVmEarnedPaise: finalAttempt?.rawVmEarnedPaise ?? rawVmEarnedPaise,
     totalVmAwardedPaise: finalAttempt?.totalVmAwardedPaise ?? totalVmAwardedPaise,
     dailyCapReached: finalAttempt?.dailyCapReached ?? dailyCapReached,
+    isPractice: false,
   };
 }
 
@@ -515,6 +639,7 @@ export async function getResult(user: { id: string }, attemptId: string) {
     rawVmEarnedPaise: attempt.rawVmEarnedPaise ?? 0,
     totalVmAwardedPaise: attempt.totalVmAwardedPaise ?? 0,
     dailyCapReached: attempt.dailyCapReached ?? false,
+    isPractice: attempt.isPractice,
     answers: answers.map((a) => ({
       stepIndex: a.stepIndex,
       isCorrect: a.isCorrect,

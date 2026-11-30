@@ -177,6 +177,16 @@ const envSchema = z.object({
   ANTHROPIC_MODEL_FAST: z.string().optional(),
   ANTHROPIC_MODEL_SMART: z.string().optional(),
 
+  // Phase 1 (news-real-source), D50 resolved: NewsData.io is the licensed
+  // news vendor (free plan - 200 credits/day, see
+  // src/server/news/providers/newsdata.ts's credit accounting). Optional,
+  // same lazy-fail pattern as TWELVEDATA_API_KEY above -
+  // getNewsProviderKind() (src/server/news/providers/index.ts) auto-picks
+  // "mock" when this is unset, so local dev/tests work with zero setup;
+  // NewsDataProvider.fetchLatest() fails closed with a clear error if
+  // called before this is set.
+  NEWSDATA_API_KEY: z.string().optional(),
+
   // Phase 7 - push notifications (Expo). Optional, same lazy pattern as
   // TWELVEDATA_API_KEY above: src/server/notifications/provider.ts's
   // getPushProviderKind() auto-picks "mock" (logs instead of sending) when

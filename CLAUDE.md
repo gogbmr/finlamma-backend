@@ -166,9 +166,15 @@ scripts/openapi-to-markdown.mjs  renders API_ENDPOINTS.md (provided — don't re
     appear in any schema another learner's request can return. No photos, no chat between
     users. Support full account deletion (our DB + Clerk).
 11. **AI features** (news simplification, quiz drafts, Doubt Zone): use `@anthropic-ai/sdk`
-    with model names from env (`ANTHROPIC_MODEL_FAST`, `ANTHROPIC_MODEL_SMART`). AI output
-    is a draft until a staff member publishes it (except Doubt Zone chat replies, which are
-    streamed but must refuse personal investment advice).
+    with model names from env (`ANTHROPIC_MODEL_FAST`, `ANTHROPIC_MODEL_SMART`). AI output is
+    a draft until a staff member publishes it - **except the daily news pipeline (Phase 1,
+    news-real-source)**, which auto-publishes every item that passes the AI drafting call's
+    own suitability gate (`reject_news_item` - see `src/server/news/ai.ts`) and schema
+    validation, including one with `adviceLikeWarnings` flagged (kept for admin visibility,
+    never a publish gate). Staff can still pull a bad story via the existing hidden toggle
+    after the fact. This carve-out exists ONLY for the daily news pipeline; every other AI
+    feature (quiz drafts, Doubt Zone replies) keeps the original draft-until-published rule.
+    Doubt Zone chat replies are streamed but must refuse personal investment advice.
 12. **Tests must never touch the real Supabase database.** A test that needs real Postgres
     behavior (constraints, `ON CONFLICT`, RLS, ...) mocks `@/db/client` to return
     `createTestDb()` from `src/test/db.ts` — an in-process PGlite instance migrated fresh from

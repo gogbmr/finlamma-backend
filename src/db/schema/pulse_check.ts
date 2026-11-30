@@ -29,9 +29,18 @@ export const pulseCheckAttempts = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    editionId: uuid("edition_id")
-      .notNull()
-      .references(() => newsEditions.id, { onDelete: "restrict" }),
+    // Phase 1 (news-real-source): nullable with ON DELETE SET NULL, not
+    // the original NOT NULL/RESTRICT - the 7-day hard-purge job deletes
+    // news_editions rows outright, and RESTRICT would block that purge for
+    // as long as any attempt (even one finished months ago) still pointed
+    // at it. Safe to null out on a purged attempt: an attempt is only ever
+    // looked up by edition while in_progress (and an in_progress attempt
+    // past its own edition's IST day is already permanently expired per
+    // requireCurrentEditionAttempt - see pulse-check/service.ts), and
+    // getResult() for a completed attempt never reads editionId at all.
+    // vmoney_ledger rows crediting this attempt are untouched either way -
+    // sourceId there is a bare uuid with no FK (src/db/schema/economy.ts).
+    editionId: uuid("edition_id").references(() => newsEditions.id, { onDelete: "set null" }),
     status: pulseCheckAttemptStatusEnum("status").default("in_progress").notNull(),
     startedAt: timestamp("started_at", { withTimezone: true }).defaultNow().notNull(),
     completedAt: timestamp("completed_at", { withTimezone: true }),
@@ -41,6 +50,23 @@ export const pulseCheckAttempts = pgTable(
     rawVmEarnedPaise: bigint("raw_vm_earned_paise", { mode: "number" }),
     totalVmAwardedPaise: bigint("total_vm_awarded_paise", { mode: "number" }),
     dailyCapReached: boolean("daily_cap_reached"),
+    // D51 amendment (chat history, 2026-12-01): the user's FIRST completed
+    // attempt for an edition is the only one that can EVER credit VM,
+    // regardless of its score - every attempt after that is explicitly
+    // practice. Set once at creation (startAttempt), never changed later.
+    // finishAttempt branches on this directly and never calls
+    // finishAttemptTx (the crediting path) for a practice attempt - this
+    // column, not vmoney_ledger's unique index, is the real guard;  the
+    // index stays only as a second safety net.
+    isPractice: boolean("is_practice").default(false).notNull(),
+    // Null for a normal (non-practice) attempt, which still plays the
+    // edition's full questionIds. For a practice attempt, the exact
+    // subset of question ids the user answered CORRECTLY on their first
+    // completed attempt (wrong AND timed-out both excluded) - computed
+    // once at creation, not re-derived on every serve, so the step
+    // sequence a practice attempt presents can never shift mid-play even
+    // if something about the first attempt's rows changed later.
+    practiceQuestionIds: jsonb("practice_question_ids").$type<string[]>(),
   },
   (t) => [
     index("pulse_check_attempts_user_edition_idx").on(t.userId, t.editionId),

@@ -1,6 +1,6 @@
 # Finlamma API — Endpoint Reference
 
-> Generated from `openapi/openapi.json` (version 2.10.0) on 2026-11-27.
+> Generated from `openapi/openapi.json` (version 2.11.0) on 2026-11-30.
 > Do not edit by hand. Regenerate with the contract script.
 
 REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints.
@@ -4535,13 +4535,14 @@ Published stories only, newest first, cursor-paginated. Each row includes whethe
         "hi": "string",
         "hx": "string"
       },
-      "category": "rbi_rates",
+      "category": "banking_rbi",
       "impact": "good",
       "outlet": "mock",
       "featured": true,
       "publishedAt": "2026-01-01T00:00:00.000Z",
       "read": true,
-      "bookmarked": true
+      "bookmarked": true,
+      "imageUrl": null
     }
   ],
   "nextCursor": "string"
@@ -4634,13 +4635,14 @@ Full body, jargon term and the minimum read time (minReadSeconds) the app must r
       "hx": "string"
     }
   },
-  "category": "rbi_rates",
+  "category": "banking_rbi",
   "impact": "good",
   "outlet": "mock",
   "sourceUrl": "https://example.com",
   "publishedAt": "2026-01-01T00:00:00.000Z",
   "read": true,
   "bookmarked": true,
+  "imageUrl": null,
   "minReadSeconds": 25
 }
 ```
@@ -4962,7 +4964,10 @@ The CTA card's data: question count, per-question timer, max VM payout (best-cas
   "maxVmPayoutPaise": 0,
   "alreadyCompletedToday": true,
   "inProgressAttemptId": "00000000-0000-0000-0000-000000000000",
-  "resumeStepIndex": 0
+  "resumeStepIndex": 0,
+  "firstAttemptCompleted": true,
+  "practiceAvailable": true,
+  "practiceQuestionCount": 0
 }
 ```
 
@@ -4995,7 +5000,7 @@ The CTA card's data: question count, per-question timer, max VM payout (best-cas
 
 **Start (or resume) today's Pulse Check attempt (NW-12)**
 
-Builds today's edition on first use if it doesn't exist yet (a random selection of published, AI-drafted-then-staff-published questions, size and formats per the News Desk's quiz generator settings). Idempotent in spirit, not by header: a caller with an already-in-progress attempt for today gets that same attempt back (resumed: true) rather than a new one. A learner who already completed today's edition CAN start a fresh attempt (replay) - per docs/ARCHITECTURE.md D51, a replay is graded and playable but never earns further VM once the edition's one credit-eligible slot is already used.
+Resolves the latest already-built edition (the daily 05:00 IST job builds it - this never builds one itself; see 404 below) and starts or resumes an attempt against it. Idempotent in spirit, not by header: a caller with an already-in-progress attempt gets that same attempt back (resumed: true) rather than a new one. A learner whose FIRST completed attempt for this edition already exists gets a PRACTICE attempt instead (isPractice: true) - playing only the questions they answered correctly the first time (wrong and timed-out both excluded), graded for real feedback but never earning VM (D51 amendment). If that first attempt scored zero correct, there is nothing to practice yet - see 409 below.
 
 **Auth:** bearerAuth
 
@@ -5009,6 +5014,7 @@ Builds today's edition on first use if it doesn't exist yet (a random selection 
   "editionId": "00000000-0000-0000-0000-000000000000",
   "totalSteps": 0,
   "resumed": true,
+  "isPractice": true,
   "resumeStepIndex": 0
 }
 ```
@@ -5035,13 +5041,24 @@ Builds today's edition on first use if it doesn't exist yet (a random selection 
 }
 ```
 
-- **404** — No Pulse Check questions are available yet today
+- **404** — No Pulse Check edition has ever been built yet (the daily job hasn't run or has never succeeded)
 
 ```json
 {
   "error": {
     "code": "NOT_FOUND",
     "message": "No Pulse Check questions are available yet today"
+  }
+}
+```
+
+- **409** — The caller's first attempt scored zero correct answers, so there's nothing to practice
+
+```json
+{
+  "error": {
+    "code": "NOTHING_TO_PRACTICE",
+    "message": "No correctly-answered questions to practice yet"
   }
 }
 ```
@@ -5296,7 +5313,8 @@ Requires every question to already be answered. Computes the all-correct bonus, 
   "allCorrectBonusAwarded": true,
   "rawVmEarnedPaise": 0,
   "totalVmAwardedPaise": 0,
-  "dailyCapReached": true
+  "dailyCapReached": true,
+  "isPractice": true
 }
 ```
 
@@ -5385,6 +5403,7 @@ Self-contained - never depends on the source stories still being published (docs
   "rawVmEarnedPaise": 0,
   "totalVmAwardedPaise": 0,
   "dailyCapReached": true,
+  "isPractice": true,
   "answers": [
     {
       "stepIndex": 0,

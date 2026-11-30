@@ -54,6 +54,7 @@ import {
   worlds,
 } from "../src/db/schema";
 import { logActivity } from "../src/lib/activity-log";
+import { istDateString } from "../src/lib/ist-date";
 import type { LocalizedText } from "../src/db/schema/_helpers";
 
 const SOURCE = "seed-dev-content";
@@ -290,9 +291,9 @@ async function seedAboutMeChips() {
 
 async function seedNewsAndPulseCheck(topicIds: string[]) {
   const storyDefs = [
-    { category: "rbi_rates" as const, impact: "neutral" as const, headline: "RBI holds rates steady" },
-    { category: "inflation" as const, impact: "bad" as const, headline: "Inflation ticks up this quarter" },
-    { category: "stock_market_basics" as const, impact: "good" as const, headline: "What a stock split actually does" },
+    { category: "banking_rbi" as const, impact: "neutral" as const, headline: "RBI holds rates steady" },
+    { category: "economy_inflation" as const, impact: "bad" as const, headline: "Inflation ticks up this quarter" },
+    { category: "markets_investor_protection" as const, impact: "good" as const, headline: "What a stock split actually does" },
   ];
   const storyIds: string[] = [];
   for (const [i, d] of storyDefs.entries()) {
@@ -312,6 +313,7 @@ async function seedNewsAndPulseCheck(topicIds: string[]) {
         qualityGrade: "B",
         status: "published",
         publishedAt: new Date(),
+        newsDay: istDateString(new Date()),
       })
       .returning({ id: newsStories.id });
     storyIds.push(story!.id);

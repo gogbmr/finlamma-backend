@@ -2,19 +2,15 @@
 // src/server/market/providers/mock.ts (D38/D39): lets the whole ingestion
 // -> drafting -> review -> Pulse Check pipeline be built and tested with
 // zero vendor cost while D50 (docs/ARCHITECTURE.md) blocks a real news
-// vendor. Auto-selected whenever no real news API key is configured - see
+// vendor. Auto-selected whenever NEWSDATA_API_KEY isn't configured - see
 // getNewsProviderKind()/getNewsProvider() in ./index.ts.
 //
 // Fixed, never randomized or time-varying - a deterministic fixture set is
 // what makes ingestion idempotency (news_raw's (source, externalId) unique
 // index) and drafting tests reproducible run to run.
-export type RawNewsItem = {
-  externalId: string;
-  url: string;
-  headline: string;
-  summary: string;
-  publishedAt: Date;
-};
+import type { NewsProvider, RawNewsItem } from "./types";
+
+export type { RawNewsItem };
 
 const FIXED_PUBLISHED_AT = new Date("2026-09-28T04:00:00.000Z"); // ~09:30 IST
 
@@ -69,7 +65,7 @@ const MOCK_ITEMS: RawNewsItem[] = [
   },
 ];
 
-export class MockNewsProvider {
+export class MockNewsProvider implements NewsProvider {
   async fetchLatest(): Promise<RawNewsItem[]> {
     return MOCK_ITEMS;
   }

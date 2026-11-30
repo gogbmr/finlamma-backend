@@ -11,13 +11,14 @@ registry.registerPath({
   path: "/api/v1/pulse-check/start",
   summary: "Start (or resume) today's Pulse Check attempt (NW-12)",
   description:
-    "Builds today's edition on first use if it doesn't exist yet (a random selection of " +
-    "published, AI-drafted-then-staff-published questions, size and formats per the News " +
-    "Desk's quiz generator settings). Idempotent in spirit, not by header: a caller with an " +
-    "already-in-progress attempt for today gets that same attempt back (resumed: true) rather " +
-    "than a new one. A learner who already completed today's edition CAN start a fresh attempt " +
-    "(replay) - per docs/ARCHITECTURE.md D51, a replay is graded and playable but never earns " +
-    "further VM once the edition's one credit-eligible slot is already used.",
+    "Resolves the latest already-built edition (the daily 05:00 IST job builds it - this never " +
+    "builds one itself; see 404 below) and starts or resumes an attempt against it. Idempotent " +
+    "in spirit, not by header: a caller with an already-in-progress attempt gets that same " +
+    "attempt back (resumed: true) rather than a new one. A learner whose FIRST completed " +
+    "attempt for this edition already exists gets a PRACTICE attempt instead (isPractice: " +
+    "true) - playing only the questions they answered correctly the first time (wrong and " +
+    "timed-out both excluded), graded for real feedback but never earning VM (D51 amendment). " +
+    "If that first attempt scored zero correct, there is nothing to practice yet - see 409 below.",
   tags: ["Pulse Check"],
   security: [{ bearerAuth: [] }],
   responses: {
@@ -46,11 +47,20 @@ registry.registerPath({
       },
     },
     404: {
-      description: "No Pulse Check questions are available yet today",
+      description: "No Pulse Check edition has ever been built yet (the daily job hasn't run or has never succeeded)",
       content: {
         "application/json": {
           schema: ErrorResponseSchema,
           example: { error: { code: "NOT_FOUND", message: "No Pulse Check questions are available yet today" } },
+        },
+      },
+    },
+    409: {
+      description: "The caller's first attempt scored zero correct answers, so there's nothing to practice",
+      content: {
+        "application/json": {
+          schema: ErrorResponseSchema,
+          example: { error: { code: "NOTHING_TO_PRACTICE", message: "No correctly-answered questions to practice yet" } },
         },
       },
     },
