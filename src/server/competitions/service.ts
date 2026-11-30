@@ -2,7 +2,7 @@ import { db } from "@/db/client";
 import type { LocalizedText } from "@/db/schema/_helpers";
 import { AppError } from "@/lib/errors";
 import { logActivity } from "@/lib/activity-log";
-import { decodeCursor, type requestMeta } from "@/lib/http";
+import { decodeCursor, logInternalError, type requestMeta } from "@/lib/http";
 import { DB_CONCURRENCY_LIMIT, runWithConcurrencyLimit } from "@/lib/concurrency-limit";
 import { checkRateLimit, TRADE_ORDER_RATE_LIMIT } from "@/lib/redis";
 import { getSettingNumber, setSettingJson } from "@/lib/settings";
@@ -15,7 +15,6 @@ import { getInstrumentById } from "@/server/trading/repo";
 import { getRelayPrice } from "@/server/trading/relay-price";
 import { isTradingUnlocked } from "@/server/worlds/service";
 import {
-  claimCompetitionForSettlement,
   countTradesForEntries,
   countTradesForEntry,
   getCompetitionById,
@@ -29,6 +28,8 @@ import {
   listCompetitionTradesForEntryPage,
   listEntriesForCompetition,
   listPublishedCompetitionsPastWindowEnd,
+  lockCompetitionForSettlement,
+  markCompetitionSettled,
   placeCompetitionTradeTx,
   publishCompetitionRow,
   updateDraftCompetition,
@@ -454,62 +455,146 @@ export async function getCompetitionLeaderboard(
 // Runs daily (src/inngest/functions/competition-settlement.ts): finds every
 // published competition whose window ended in the past and hasn't settled
 // yet, and settles each independently - one competition's failure (e.g. no
-// price data available at all) never blocks another's, and simply retries
-// on the next day's sweep (the outer `claimCompetitionForSettlement` gate
-// means a competition that fails AFTER being claimed stays claimed - see
-// that function's own comment for why this is an accepted, documented
-// tradeoff, same as CP3's league settlement).
+// price data available at all, or settleOneCompetition throwing outright)
+// never blocks another's, and genuinely retries on the next day's sweep
+// (settleOneCompetition only ever marks a competition settled once it has
+// actually confirmed settlement can proceed - see its own comment). Fix
+// (fix-cron-bugs): a thrown error used to propagate straight out of this
+// loop, abandoning every remaining due competition for the rest of this
+// run - contradicting this function's own "never blocks another" claim,
+// which was only ever true for the non-throwing "no price" case. Each
+// competition's settlement is now caught independently and logged with
+// its own id, so one bad competition can never take the rest down with it.
 export async function settleDueCompetitions(now: Date = new Date()): Promise<{ settled: number; skipped: number }> {
   const due = await listPublishedCompetitionsPastWindowEnd(now);
   let settled = 0;
   let skipped = 0;
   for (const competition of due) {
-    const didSettle = await settleOneCompetition(competition.id, now);
-    if (didSettle) settled++;
-    else skipped++;
+    try {
+      const didSettle = await settleOneCompetition(competition.id, now);
+      if (didSettle) settled++;
+      else skipped++;
+    } catch (err) {
+      // One clear, greppable line with the competition id always present,
+      // regardless of what settleOneCompetition actually threw - same
+      // "construct a fresh Error with the id baked into the message"
+      // idiom runAccountDeletionReconciliationSweep's own escalation log
+      // already uses, for the same reason (logInternalError has no
+      // separate metadata field to attach an id to).
+      logInternalError(
+        "competitions.settlement_failed",
+        new Error(`competitionId=${competition.id}: ${err instanceof Error ? err.message : String(err)}`),
+      );
+      skipped++;
+    }
   }
   return { settled, skipped };
 }
 
-async function settleOneCompetition(competitionId: string, now: Date): Promise<boolean> {
-  const claimed = await claimCompetitionForSettlement(competitionId, now);
-  if (!claimed) return false; // already settled (or claimed by a concurrent run)
+// A hard ceiling on the one-time settlement price lookup below - see its
+// own comment for why this exists. Generous relative to redis.ts's 300ms
+// (that one guards a live, latency-sensitive user request; this guards a
+// background daily sweep, where a slow-but-genuine response is tolerable
+// and only a true hang needs to be cut off).
+const SETTLEMENT_PRICE_FETCH_TIMEOUT_MS = 2_000;
 
-  const instrument = await getInstrumentById(claimed.instrumentId);
+function withSettlementPriceTimeout<T>(promise: PromiseLike<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`competition settlement price fetch timed out after ${SETTLEMENT_PRICE_FETCH_TIMEOUT_MS}ms`)),
+      SETTLEMENT_PRICE_FETCH_TIMEOUT_MS,
+    );
+    Promise.resolve(promise).then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
+// Locks the competition row and checks for a live relay price BEFORE ever
+// marking it settled - fixing a real bug in the previous design, where
+// claimCompetitionForSettlement set settledAt in the same step as the
+// claim, so a missing price left the competition permanently claimed with
+// nobody paid (no code path ever unset settledAt again). Now: resolve the
+// price first, lock + recheck second, and only settle if a price was
+// actually found - if not, no transaction is ever opened, settledAt stays
+// NULL, and tomorrow's sweep (listPublishedCompetitionsPastWindowEnd)
+// picks it up again, exactly like this function's comment always claimed
+// it would.
+async function settleOneCompetition(competitionId: string, now: Date): Promise<boolean> {
+  // Resolve the instrument + price BEFORE opening any transaction.
+  // getRelayPrice (trading/relay-price.ts) -> getRedisJsonValue (lib/
+  // redis.ts) issues a real network request to Upstash's REST API
+  // (@upstash/redis's plain fetch()-based client, lib/redis.ts:16-18) with
+  // NO built-in timeout - unlike getOrSetJsonCache in that same file,
+  // which already got a withTimeout() fix after a near-identical hang
+  // caused a real production incident (docs/STATUS.md, 2026-11-28,
+  // GET /api/v1/worlds timing out after Vercel's 300s limit). A hang here
+  // must never hold open one of this app's 4 pooled Postgres connections
+  // while waiting on an unrelated external service, so price resolution
+  // is fully finished (or timed out) before any transaction starts.
+  //
+  // Reading the competition unlocked here is safe: every field but
+  // settledAt is immutable once published (updateDraftCompetition's own
+  // WHERE status='draft' guard, repo.ts, means nothing can edit a
+  // published row's instrumentId/prizes/virtualCapitalPaise) - only
+  // settledAt can change concurrently, which is exactly what gets
+  // rechecked inside the lock below.
+  const competition = await getCompetitionById(competitionId);
+  if (!competition) return false; // shouldn't happen - the caller just listed it
+
+  const instrument = await getInstrumentById(competition.instrumentId);
   if (!instrument) return false; // shouldn't happen - the FK guarantees it exists
 
   // The final valuation price (AR-18: "square-off deadline, last price used
   // after") - deliberately NOT staleness-checked the way a live trade is;
   // this is a one-time snapshot of whatever the last real tick was, not a
   // new trade being priced. If genuinely no price has ever been written for
-  // this instrument, this competition is left claimed-but-unsettled - a
-  // real operational gap that needs a person to look at the relay, not
-  // something to paper over with a fabricated price.
-  const price = await getRelayPrice(instrument.symbol, instrument.exchange);
+  // this instrument (or the lookup times out), settlement simply doesn't
+  // happen this run - a real operational gap that needs a person to look
+  // at the relay, not something to paper over with a fabricated price -
+  // and tomorrow's sweep tries again, since settledAt was never touched.
+  let price: Awaited<ReturnType<typeof getRelayPrice>>;
+  try {
+    price = await withSettlementPriceTimeout(getRelayPrice(instrument.symbol, instrument.exchange));
+  } catch {
+    price = null;
+  }
   if (!price) return false;
 
-  const [allEntries, minQualifyingTrades, multiplier] = await Promise.all([
-    listEntriesForCompetition(competitionId),
-    getSettingNumber(COMPETITION_MIN_QUALIFYING_TRADES_KEY, DEFAULT_COMPETITION_MIN_QUALIFYING_TRADES),
-    getVmIssuanceMultiplier(),
-  ]);
-  if (allEntries.length === 0) return true; // nothing to rank, competition still counts as settled
+  const minQualifyingTrades = await getSettingNumber(COMPETITION_MIN_QUALIFYING_TRADES_KEY, DEFAULT_COMPETITION_MIN_QUALIFYING_TRADES);
+  const multiplier = await getVmIssuanceMultiplier();
 
-  const tradeCounts = await countTradesForEntries(allEntries.map((e) => e.id));
-  // D59: an entry with fewer than the minimum qualifying trades is excluded
-  // from ranking and prizes entirely - same as never having entered.
-  const qualifying = allEntries.filter((e) => (tradeCounts.get(e.id) ?? 0) >= minQualifyingTrades);
-  if (qualifying.length === 0) return true;
+  return db.transaction(async (tx) => {
+    const locked = await lockCompetitionForSettlement(tx, competitionId);
+    if (!locked || locked.settledAt) return false; // already settled by a prior/concurrent run since the unlocked read above
 
-  const ranked = rankEntriesByRoi(qualifying, price.pricePaise, claimed.virtualCapitalPaise);
+    const claimed = await markCompetitionSettled(tx, competitionId, now);
+    if (!claimed) return false; // lost a race between the lock above and here - shouldn't happen, kept as a guard
 
-  for (const r of ranked) {
-    const band = claimed.prizes.find((p) => r.rank >= p.rankFrom && r.rank <= p.rankTo);
-    if (!band) continue; // outside every prize band - ranked, but nothing to pay
+    const allEntries = await listEntriesForCompetition(competitionId, tx);
+    if (allEntries.length === 0) return true; // nothing to rank, competition still counts as settled
 
-    const vmAwarded = Math.round(band.vmAmount * multiplier);
+    const tradeCounts = await countTradesForEntries(allEntries.map((e) => e.id), tx);
+    // D59: an entry with fewer than the minimum qualifying trades is excluded
+    // from ranking and prizes entirely - same as never having entered.
+    const qualifying = allEntries.filter((e) => (tradeCounts.get(e.id) ?? 0) >= minQualifyingTrades);
+    if (qualifying.length === 0) return true;
 
-    await db.transaction(async (tx) => {
+    const ranked = rankEntriesByRoi(qualifying, price.pricePaise, claimed.virtualCapitalPaise);
+
+    for (const r of ranked) {
+      const band = claimed.prizes.find((p) => r.rank >= p.rankFrom && r.rank <= p.rankTo);
+      if (!band) continue; // outside every prize band - ranked, but nothing to pay
+
+      const vmAwarded = Math.round(band.vmAmount * multiplier);
+
       const prize = await insertCompetitionPrizeIfNew(tx, {
         competitionId,
         userId: r.userId,
@@ -519,7 +604,7 @@ async function settleOneCompetition(competitionId: string, now: Date): Promise<b
         vmAwarded,
         badgeId: band.badgeId,
       });
-      if (!prize) return; // already paid (inner idempotency gate)
+      if (!prize) continue; // already paid (inner idempotency gate)
 
       if (vmAwarded > 0) {
         await insertVmoneyLedgerEntryIfNew(tx, {
@@ -535,10 +620,10 @@ async function settleOneCompetition(competitionId: string, now: Date): Promise<b
       if (band.badgeId) {
         await insertUserBadgeIfAbsent(r.userId, band.badgeId, tx);
       }
-    });
-  }
+    }
 
-  return true;
+    return true;
+  });
 }
 
 // --- Admin CRUD ---

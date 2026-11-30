@@ -34,8 +34,8 @@ export async function listActiveInstruments() {
   return db.select().from(instruments).where(eq(instruments.active, true)).orderBy(asc(instruments.symbol));
 }
 
-export async function getInstrumentById(id: string) {
-  const [row] = await db.select().from(instruments).where(eq(instruments.id, id)).limit(1);
+export async function getInstrumentById(id: string, txDb: DbOrTx = db) {
+  const [row] = await txDb.select().from(instruments).where(eq(instruments.id, id)).limit(1);
   return row ?? null;
 }
 

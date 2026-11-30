@@ -19,7 +19,6 @@ vi.mock("@/server/trading/relay-price", () => ({
 }));
 
 const {
-  claimCompetitionForSettlement,
   getCompetitionTradeByIdempotencyKeyTx,
   getEntry,
   insertCompetitionPrizeIfNew,
@@ -27,6 +26,8 @@ const {
   insertEntryIfNew,
   listCompetitionTradesForEntryPage,
   listPublishedCompetitionsPastWindowEnd,
+  lockCompetitionForSettlement,
+  markCompetitionSettled,
   placeCompetitionTradeTx,
   publishCompetitionRow,
   updateDraftCompetition,
@@ -347,17 +348,61 @@ describe("placeCompetitionTradeTx", () => {
 });
 
 describe("settlement idempotency", () => {
-  it("claimCompetitionForSettlement claims once; a second attempt on an already-settled competition returns null", async () => {
+  // Fix (fix-cron-bugs): the outer settlement gate used to be a single
+  // optimistic claim (claimCompetitionForSettlement) that set settledAt
+  // before a live price was even checked. It's now split into
+  // lockCompetitionForSettlement (row lock, no write) + markCompetitionSettled
+  // (the actual write, called only once the caller has confirmed settlement
+  // can proceed) - these two tests prove both halves of that fix.
+  it("lockCompetitionForSettlement + markCompetitionSettled settle once; a second attempt on an already-settled competition is a no-op", async () => {
     const instrument = await makeInstrument();
     const competition = await makeDraftCompetition(instrument.id);
     const staff = await makeStaffMember();
     await publishCompetitionRow(competition.id, staff.id);
 
-    const first = await claimCompetitionForSettlement(competition.id, MARKET_OPEN_NOW);
-    const second = await claimCompetitionForSettlement(competition.id, MARKET_OPEN_NOW);
+    // tx as never: lockCompetitionForSettlement/markCompetitionSettled's
+    // DbOrTx type is derived from the real (postgres-js) db singleton -
+    // structurally identical at runtime to PGlite's tx, TypeScript just sees
+    // two different driver type params. Test-only type reconciliation, same
+    // as economy/repo.test.ts's sumVmoneyBalanceTx usage.
+    const first = await db.transaction(async (tx) => {
+      const locked = await lockCompetitionForSettlement(tx as never, competition.id);
+      if (!locked || locked.settledAt) return null;
+      return markCompetitionSettled(tx as never, competition.id, MARKET_OPEN_NOW);
+    });
+    const second = await db.transaction(async (tx) => {
+      const locked = await lockCompetitionForSettlement(tx as never, competition.id);
+      if (!locked || locked.settledAt) return null;
+      return markCompetitionSettled(tx as never, competition.id, MARKET_OPEN_NOW);
+    });
 
     expect(first).not.toBeNull();
     expect(second).toBeNull();
+  });
+
+  // The actual bug this fix closes: previously, a missing price left the
+  // competition permanently settledAt-set with nobody paid. Now, if the
+  // caller never calls markCompetitionSettled (simulating "no live price
+  // was found"), the competition's settledAt stays NULL and it's still
+  // picked up by the next sweep - proving the file's "retries on
+  // tomorrow's sweep" comment is actually true.
+  it("a competition the caller never marks settled (simulating a missing price) stays unsettled and still due", async () => {
+    const instrument = await makeInstrument();
+    const competition = await makeDraftCompetition(instrument.id, {
+      windowEnd: new Date(MARKET_OPEN_NOW.getTime() - 1000),
+    });
+    const staff = await makeStaffMember();
+    await publishCompetitionRow(competition.id, staff.id);
+
+    await db.transaction(async (tx) => {
+      const locked = await lockCompetitionForSettlement(tx as never, competition.id);
+      expect(locked?.settledAt).toBeNull();
+      // Deliberately never call markCompetitionSettled - this is the "no
+      // live price available" branch settleOneCompetition takes.
+    });
+
+    const stillDue = await listPublishedCompetitionsPastWindowEnd(MARKET_OPEN_NOW);
+    expect(stillDue.map((c) => c.id)).toContain(competition.id);
   });
 
   it("insertCompetitionPrizeIfNew pays a given (competition, user) at most once", async () => {

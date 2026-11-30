@@ -1,5 +1,5 @@
 import type { WebhookEvent } from "@clerk/nextjs/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockUpsert = vi.fn();
 const mockAnonymize = vi.fn();
@@ -21,6 +21,15 @@ vi.mock("./repo", () => ({
 const mockLogActivity = vi.fn();
 vi.mock("@/lib/activity-log", () => ({
   logActivity: (input: unknown) => mockLogActivity(input),
+}));
+
+// Mocked directly (rather than spying on console.error) so this file's own
+// runAccountDeletionReconciliationSweep describe block below - which spies
+// on console.error itself, at the describe body's own top level - never
+// has its spy wrapped/unwrapped by an unrelated test elsewhere in this file.
+const mockLogInternalError = vi.fn();
+vi.mock("@/lib/http", () => ({
+  logInternalError: (errorId: unknown, err: unknown) => mockLogInternalError(errorId, err),
 }));
 
 const mockDeleteConsumerClerkUser = vi.fn();
@@ -463,6 +472,30 @@ describe("deleteMe", () => {
     expect(mockDeleteConsumerClerkUser).not.toHaveBeenCalled();
     expect(mockAnonymize).not.toHaveBeenCalled();
   });
+
+  // Fix (fix-cron-bugs): markDeletionRequested already commits before the
+  // event send is even attempted, so the deletion is pending regardless of
+  // whether inngest.send() succeeds - a failed/unconfigured send (e.g.
+  // INNGEST_EVENT_KEY missing) must never surface as a false failure for
+  // something that already took effect. The nightly
+  // account-deletion-reconciliation sweep is the actual safety net.
+  it("still succeeds (and still records the request) even if the Inngest event send fails", async () => {
+    mockMarkDeletionRequested.mockResolvedValueOnce({ id: "u1", deletionRequestedAt: new Date() });
+    mockLogActivity.mockResolvedValueOnce(undefined);
+    const sendError = new Error("INNGEST_EVENT_KEY not configured");
+    mockInngestSend.mockRejectedValueOnce(sendError);
+
+    await expect(deleteMe(USER_ROW, META)).resolves.toBeUndefined();
+
+    expect(mockMarkDeletionRequested).toHaveBeenCalledWith("u1");
+    // The activity log entry (proof the request was durably recorded) still
+    // gets written - it must never be skipped just because the event send
+    // upstream of it failed.
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "user.deletion_requested", actorId: "u1" }),
+    );
+    expect(mockLogInternalError).toHaveBeenCalledWith("account_deletion.event_send_failed", sendError);
+  });
 });
 
 describe("reconcileAccountDeletion", () => {
@@ -534,12 +567,6 @@ describe("reconcileAccountDeletion", () => {
 });
 
 describe("runAccountDeletionReconciliationSweep", () => {
-  const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-
-  afterEach(() => {
-    consoleErrorSpy.mockClear();
-  });
-
   it("reports nothing to do when the worklist is empty", async () => {
     mockListStuckAccountDeletions.mockResolvedValueOnce([]);
 
@@ -600,11 +627,11 @@ describe("runAccountDeletionReconciliationSweep", () => {
 
     await runAccountDeletionReconciliationSweep();
 
-    const escalation = consoleErrorSpy.mock.calls.find((c) =>
-      String(c[0]).includes("account_deletion.reconciliation_stuck"),
+    const escalation = mockLogInternalError.mock.calls.find(
+      (c) => c[0] === "account_deletion.reconciliation_stuck",
     );
     expect(escalation).toBeDefined();
-    expect(String(escalation![0])).toMatch(/userId=stuck/);
+    expect(String(escalation![1])).toMatch(/userId=stuck/);
   });
 
   it("does not escalate a row that's only failed once, recently", async () => {
@@ -615,8 +642,8 @@ describe("runAccountDeletionReconciliationSweep", () => {
 
     await runAccountDeletionReconciliationSweep();
 
-    const escalation = consoleErrorSpy.mock.calls.find((c) =>
-      String(c[0]).includes("account_deletion.reconciliation_stuck"),
+    const escalation = mockLogInternalError.mock.calls.find(
+      (c) => c[0] === "account_deletion.reconciliation_stuck",
     );
     expect(escalation).toBeUndefined();
   });
