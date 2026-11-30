@@ -6485,7 +6485,7 @@
           },
           "category": {
             "type": "string",
-            "example": "rbi_rates"
+            "example": "banking_rbi"
           },
           "impact": {
             "type": "string",
@@ -6648,7 +6648,7 @@
           },
           "category": {
             "type": "string",
-            "example": "rbi_rates"
+            "example": "banking_rbi"
           },
           "impact": {
             "type": "string",
@@ -6838,6 +6838,17 @@
             ],
             "exclusiveMinimum": 0,
             "description": "The next step to serve for the in-progress attempt. null when inProgressAttemptId is null."
+          },
+          "firstAttemptCompleted": {
+            "type": "boolean"
+          },
+          "practiceAvailable": {
+            "type": "boolean",
+            "description": "True when firstAttemptCompleted and practiceQuestionCount > 0 - i.e. starting now would return a real practice attempt, not NOTHING_TO_PRACTICE."
+          },
+          "practiceQuestionCount": {
+            "type": "integer",
+            "description": "How many questions a practice attempt would have right now (the first attempt's correctly-answered questions). 0 before the first attempt is completed, or if it scored zero correct."
           }
         },
         "required": [
@@ -6851,7 +6862,10 @@
           "maxVmPayoutPaise",
           "alreadyCompletedToday",
           "inProgressAttemptId",
-          "resumeStepIndex"
+          "resumeStepIndex",
+          "firstAttemptCompleted",
+          "practiceAvailable",
+          "practiceQuestionCount"
         ]
       }
     },
@@ -13696,7 +13710,7 @@
             "schema": {
               "type": "string",
               "description": "Filter to one news_category value",
-              "example": "rbi_rates"
+              "example": "banking_rbi"
             },
             "required": false,
             "description": "Filter to one news_category value",
@@ -14309,7 +14323,7 @@
     "/api/v1/pulse-check/start": {
       "post": {
         "summary": "Start (or resume) today's Pulse Check attempt (NW-12)",
-        "description": "Builds today's edition on first use if it doesn't exist yet (a random selection of published, AI-drafted-then-staff-published questions, size and formats per the News Desk's quiz generator settings). Idempotent in spirit, not by header: a caller with an already-in-progress attempt for today gets that same attempt back (resumed: true) rather than a new one. A learner who already completed today's edition CAN start a fresh attempt (replay) - per docs/ARCHITECTURE.md D51, a replay is graded and playable but never earns further VM once the edition's one credit-eligible slot is already used.",
+        "description": "Resolves the latest already-built edition (the daily 05:00 IST job builds it - this never builds one itself; see 404 below) and starts or resumes an attempt against it. Idempotent in spirit, not by header: a caller with an already-in-progress attempt gets that same attempt back (resumed: true) rather than a new one. A learner whose FIRST completed attempt for this edition already exists gets a PRACTICE attempt instead (isPractice: true) - playing only the questions they answered correctly the first time (wrong and timed-out both excluded), graded for real feedback but never earning VM (D51 amendment). If that first attempt scored zero correct, there is nothing to practice yet - see 409 below.",
         "tags": [
           "Pulse Check"
         ],
@@ -14341,6 +14355,9 @@
                       "type": "boolean",
                       "description": "true if this returned an already-in-progress attempt rather than creating a new one"
                     },
+                    "isPractice": {
+                      "type": "boolean"
+                    },
                     "resumeStepIndex": {
                       "type": [
                         "integer",
@@ -14354,6 +14371,7 @@
                     "editionId",
                     "totalSteps",
                     "resumed",
+                    "isPractice",
                     "resumeStepIndex"
                   ]
                 }
@@ -14393,13 +14411,29 @@
             }
           },
           "404": {
-            "description": "No Pulse Check questions are available yet today",
+            "description": "No Pulse Check edition has ever been built yet (the daily job hasn't run or has never succeeded)",
             "content": {
               "application/json": {
                 "example": {
                   "error": {
                     "code": "NOT_FOUND",
                     "message": "No Pulse Check questions are available yet today"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The caller's first attempt scored zero correct answers, so there's nothing to practice",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "NOTHING_TO_PRACTICE",
+                    "message": "No correctly-answered questions to practice yet"
                   }
                 },
                 "schema": {
@@ -14703,14 +14737,18 @@
                       "type": "boolean"
                     },
                     "speedBonusAwarded": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "deprecated": true,
+                      "description": "Always false - speed bonuses were removed (D51 amendment, flat 20 VM/correct)."
                     },
                     "comboAfter": {
-                      "type": "integer"
+                      "type": "integer",
+                      "deprecated": true,
+                      "description": "Always 0 - combo bonuses were removed (D51 amendment, flat 20 VM/correct)."
                     },
                     "vmAwarded": {
                       "type": "integer",
-                      "description": "This question's own score (base+speed+combo), whole VM, before the multiplier/daily cap are applied at finish"
+                      "description": "This question's own score, whole VM (20 if correct and within the timer, else 0)."
                     },
                     "vmAwardedPaise": {
                       "type": "integer",
@@ -14887,7 +14925,9 @@
                       "type": "integer"
                     },
                     "allCorrectBonusAwarded": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "deprecated": true,
+                      "description": "Always false - the all-correct bonus was removed (D51 amendment, flat 20 VM/correct)."
                     },
                     "rawVmEarnedPaise": {
                       "type": "integer"
@@ -14897,6 +14937,9 @@
                     },
                     "dailyCapReached": {
                       "type": "boolean"
+                    },
+                    "isPractice": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -14905,7 +14948,8 @@
                     "allCorrectBonusAwarded",
                     "rawVmEarnedPaise",
                     "totalVmAwardedPaise",
-                    "dailyCapReached"
+                    "dailyCapReached",
+                    "isPractice"
                   ]
                 }
               }
@@ -15036,7 +15080,9 @@
                       "type": "integer"
                     },
                     "allCorrectBonusAwarded": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "deprecated": true,
+                      "description": "Always false - the all-correct bonus was removed (D51 amendment, flat 20 VM/correct)."
                     },
                     "rawVmEarnedPaise": {
                       "type": "integer"
@@ -15045,6 +15091,9 @@
                       "type": "integer"
                     },
                     "dailyCapReached": {
+                      "type": "boolean"
+                    },
+                    "isPractice": {
                       "type": "boolean"
                     },
                     "answers": {
@@ -15071,7 +15120,9 @@
                             "type": [
                               "boolean",
                               "null"
-                            ]
+                            ],
+                            "deprecated": true,
+                            "description": "Always false - speed bonuses were removed (D51 amendment, flat 20 VM/correct)."
                           },
                           "vmAwarded": {
                             "type": [
@@ -15105,6 +15156,7 @@
                     "rawVmEarnedPaise",
                     "totalVmAwardedPaise",
                     "dailyCapReached",
+                    "isPractice",
                     "answers"
                   ]
                 }

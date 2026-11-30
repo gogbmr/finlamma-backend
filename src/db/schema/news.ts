@@ -22,17 +22,24 @@ import { users } from "./users";
 // "fixed admin-extensible" here means extended by a future migration adding
 // an enum value, not a runtime-editable table, since a feed filter chip set
 // changing is a rare, deliberate content decision, unlike a topic.
+// Phase 1 (news-real-source): replaces the old rbi_rates/inflation/.../currency
+// set entirely - these 10 values are what NewsData.io items get classified
+// into (or "skip", never stored). A Postgres enum can't have a value
+// removed in place, so the generated migration recreates this type and
+// every existing news_stories row (all mock/dev data) is deleted first -
+// see Checkpoint 1's row-count accounting, never applied to real learner
+// content.
 export const newsCategoryEnum = pgEnum("news_category", [
-  "rbi_rates",
-  "inflation",
-  "stock_market_basics",
+  "banking_rbi",
+  "scams_fraud",
+  "economy_inflation",
+  "markets_investor_protection",
   "ipos_new_listings",
   "mutual_funds",
-  "banking",
-  "scams_fraud",
-  "government_budget",
   "global_markets",
-  "currency",
+  "tax",
+  "jobs_skills_startups",
+  "upi_digital_payments",
 ]);
 export const newsImpactEnum = pgEnum("news_impact", ["good", "bad", "neutral"]);
 export const newsQualityGradeEnum = pgEnum("news_quality_grade", ["A", "B", "C"]);
@@ -40,13 +47,31 @@ export const newsQualityGradeEnum = pgEnum("news_quality_grade", ["A", "B", "C"]
 // (a bad item published fast per the founder's constraint) vs. one that was
 // never reviewed yet - both are equally invisible to GET /v1/news/feed, but
 // the News Desk pipeline shows them differently (NW-37).
-export const newsStoryStatusEnum = pgEnum("news_story_status", ["draft", "published", "hidden"]);
+// "archived" (Phase 1): set by the 05:00 IST daily job on every story whose
+// newsDay is no longer today - distinct from "hidden" (a staff decision)
+// so the pipeline table can tell "rolled off the day" apart from "staff
+// pulled it". GET /v1/news/feed only ever selects "published", so this is
+// what makes yesterday's stories disappear from the app the instant the
+// job runs, without touching anything staff set.
+export const newsStoryStatusEnum = pgEnum("news_story_status", ["draft", "published", "hidden", "archived"]);
 export const newsDeskPickKindEnum = pgEnum("news_desk_pick_kind", ["desk_pick", "exam_alert", "scam_watch"]);
+// Pre-publish safety gate (chat history, 2026-11-30): the AI drafting call's
+// only other outcome besides a draft - see src/server/news/ai.ts's
+// reject_news_item tool. Kept as its own enum, not free text, so it mirrors
+// NewsRejectionReasonSchema (src/server/news/schemas.ts) exactly.
+export const newsRejectionReasonEnum = pgEnum("news_rejection_reason", [
+  "not_finance_related",
+  "unsuitable_for_minors",
+  "graphic_violence_or_crime",
+  "party_politics",
+  "unverified_rumour",
+  "facts_too_thin",
+]);
 
 // Raw ingested items - never learner-visible, no status field at all. Source
-// is a provider key ("mock" | "finnhub" | ... - see
-// src/server/news/providers), never touched again once a news_stories draft
-// is generated from it (docs/ARCHITECTURE.md's mock-provider decision).
+// is a provider key ("mock" | "newsdata" - see src/server/news/providers),
+// never touched again once a news_stories draft is generated from it
+// (docs/ARCHITECTURE.md's mock-provider decision).
 export const newsRaw = pgTable(
   "news_raw",
   {
@@ -58,6 +83,13 @@ export const newsRaw = pgTable(
     summary: text("summary").notNull(),
     publishedAt: timestamp("published_at", { withTimezone: true }).notNull(),
     payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    // Both null until the AI drafting step rejects this item (never set for
+    // an item that was successfully drafted). listUndraftedRaw (repo.ts)
+    // excludes any row with skippedReason set, so a rejected item is never
+    // retried on the next drafting run - and, since no news_stories row is
+    // ever created for it, it can never be published either.
+    skippedReason: newsRejectionReasonEnum("skipped_reason"),
+    skippedExplanation: text("skipped_explanation"),
   },
   (t) => [uniqueIndex("news_raw_source_external_id_idx").on(t.source, t.externalId)],
 ).enableRLS();
@@ -91,6 +123,14 @@ export const newsStories = pgTable(
     status: newsStoryStatusEnum("status").default("draft").notNull(),
     publishedAt: timestamp("published_at", { withTimezone: true }),
     publishedBy: uuid("published_by").references(() => staffMembers.id, { onDelete: "set null" }),
+    // Phase 1 (news-real-source): the IST calendar date this story belongs
+    // to, set at draft time from the daily job's run date - same "bare
+    // string, computed server-side" convention as news_editions.date and
+    // streaks.lastActiveDateIst. Drives the daily archive job (flip
+    // yesterday's "published" rows to "archived") and the 7-day hard-purge
+    // job, and is the admin pipeline table's "filter by news day" column.
+    // Not used for feed filtering itself - status already does that.
+    newsDay: date("news_day", { mode: "string" }).notNull(),
     // Phase 7's market_news push notification: set once the broadcast
     // Inngest job (src/inngest/functions/news-notification-broadcast.ts)
     // has fanned this story out, so a retried/rescheduled run never
@@ -102,6 +142,7 @@ export const newsStories = pgTable(
     index("news_stories_status_idx").on(t.status),
     index("news_stories_topic_id_idx").on(t.topicId),
     index("news_stories_category_idx").on(t.category),
+    index("news_stories_news_day_idx").on(t.newsDay),
   ],
 ).enableRLS();
 

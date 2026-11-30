@@ -20,12 +20,16 @@ export const PulseCheckScoringSchema = z.object({
 });
 export type PulseCheckScoring = z.infer<typeof PulseCheckScoringSchema>;
 
+// D51 amendment (chat history, 2026-12-01): flat 20 VM/correct, no
+// bonuses - speedBonusThresholdPct/comboBonusCap keep schema-valid
+// minimums (both have a min of 1) but are inert once their paired *Vm/
+// *PerStep value is 0 (Math.min(x, 1) * 0 is always 0 regardless of x).
 export const DEFAULT_PULSE_CHECK_SCORING: PulseCheckScoring = {
-  speedBonusThresholdPct: 45,
-  speedBonusVm: 15,
-  comboBonusPerStep: 5,
-  comboBonusCap: 5,
-  allCorrectBonusVm: 100,
+  speedBonusThresholdPct: 100,
+  speedBonusVm: 0,
+  comboBonusPerStep: 0,
+  comboBonusCap: 1,
+  allCorrectBonusVm: 0,
   dailyVmCap: 200,
 };
 export const PULSE_CHECK_SCORING_SETTINGS_KEY = "pulse_check_scoring";
@@ -55,6 +59,18 @@ export const PulseCheckCurrentResponseSchema = z.object({
   resumeStepIndex: z.number().int().positive().nullable().openapi({
     description: "The next step to serve for the in-progress attempt. null when inProgressAttemptId is null.",
   }),
+  // D51 amendment (chat history, 2026-12-01): practice mode. Same
+  // underlying check as alreadyCompletedToday (the user's first,
+  // VM-eligible attempt is done) - added as its own named field so the
+  // app's practice-mode UI doesn't have to infer it from a field named
+  // for the old concept.
+  firstAttemptCompleted: z.boolean(),
+  practiceAvailable: z.boolean().openapi({
+    description: "True when firstAttemptCompleted and practiceQuestionCount > 0 - i.e. starting now would return a real practice attempt, not NOTHING_TO_PRACTICE.",
+  }),
+  practiceQuestionCount: z.number().int().openapi({
+    description: "How many questions a practice attempt would have right now (the first attempt's correctly-answered questions). 0 before the first attempt is completed, or if it scored zero correct.",
+  }),
 }).openapi("PulseCheckCurrent");
 
 export const PulseCheckStartResponseSchema = z.object({
@@ -62,6 +78,12 @@ export const PulseCheckStartResponseSchema = z.object({
   editionId: z.uuid(),
   totalSteps: z.number().int(),
   resumed: z.boolean().openapi({ description: "true if this returned an already-in-progress attempt rather than creating a new one" }),
+  // D51 amendment: true for every attempt after the user's first
+  // (VM-eligible) one - never earns VM regardless of score. Not in the
+  // original app-asks batch; added here because the app needs to know
+  // it's in practice mode during play, not just from GET .../current
+  // beforehand.
+  isPractice: z.boolean(),
   // App asks batch, item A15: meaningful only when resumed is true; null
   // for a freshly created attempt (which always starts at step 1).
   resumeStepIndex: z.number().int().positive().nullable(),
@@ -87,12 +109,17 @@ export const PulseCheckSubmitAnswerRequestSchema = z.object({
   answer: z.unknown().describe("Shape depends on the question's format - same per-format answer shapes as lesson questions"),
 });
 
+// D51 amendment (chat history, 2026-12-01): speedBonusAwarded/comboAfter
+// are always false/0 under the flat 20-VM-per-correct scoring (no bonuses
+// exist anymore) - kept, not removed, so an old app build reading them
+// doesn't break; marked deprecated in the contract so a new build knows
+// not to rely on them.
 export const PulseCheckAnswerResponseSchema = z.object({
   isCorrect: z.boolean(),
   timedOut: z.boolean(),
-  speedBonusAwarded: z.boolean(),
-  comboAfter: z.number().int(),
-  vmAwarded: z.number().int().openapi({ description: "This question's own score (base+speed+combo), whole VM, before the multiplier/daily cap are applied at finish" }),
+  speedBonusAwarded: z.boolean().openapi({ deprecated: true, description: "Always false - speed bonuses were removed (D51 amendment, flat 20 VM/correct)." }),
+  comboAfter: z.number().int().openapi({ deprecated: true, description: "Always 0 - combo bonuses were removed (D51 amendment, flat 20 VM/correct)." }),
+  vmAwarded: z.number().int().openapi({ description: "This question's own score, whole VM (20 if correct and within the timer, else 0)." }),
   vmAwardedPaise: z.number().int().openapi({ description: "Additive paise-suffixed sibling of vmAwarded (app ask A14) - same value, same meaning, just in paise." }),
   correctAnswer: z.unknown(),
   explanation: LocalizedTextSchema,
@@ -101,26 +128,32 @@ export const PulseCheckAnswerResponseSchema = z.object({
 export const PulseCheckFinishResponseSchema = z.object({
   accuracyPct: z.number().int(),
   bestCombo: z.number().int(),
-  allCorrectBonusAwarded: z.boolean(),
+  allCorrectBonusAwarded: z.boolean().openapi({ deprecated: true, description: "Always false - the all-correct bonus was removed (D51 amendment, flat 20 VM/correct)." }),
   rawVmEarnedPaise: z.number().int(),
   totalVmAwardedPaise: z.number().int(),
   dailyCapReached: z.boolean(),
+  // D51 amendment: true for a practice attempt - rawVmEarnedPaise/
+  // totalVmAwardedPaise above are always 0 for one.
+  isPractice: z.boolean(),
 });
 
 export const PulseCheckResultResponseSchema = z.object({
   attemptId: z.uuid(),
   accuracyPct: z.number().int(),
   bestCombo: z.number().int(),
-  allCorrectBonusAwarded: z.boolean(),
+  allCorrectBonusAwarded: z.boolean().openapi({ deprecated: true, description: "Always false - the all-correct bonus was removed (D51 amendment, flat 20 VM/correct)." }),
   rawVmEarnedPaise: z.number().int(),
   totalVmAwardedPaise: z.number().int(),
   dailyCapReached: z.boolean(),
+  // D51 amendment: true for a practice attempt (every attempt after the
+  // user's first) - vmAwarded/vmAwardedPaise above are always 0 for one.
+  isPractice: z.boolean(),
   answers: z.array(
     z.object({
       stepIndex: z.number().int(),
       isCorrect: z.boolean().nullable(),
       timedOut: z.boolean().nullable(),
-      speedBonusAwarded: z.boolean().nullable(),
+      speedBonusAwarded: z.boolean().nullable().openapi({ deprecated: true, description: "Always false - speed bonuses were removed (D51 amendment, flat 20 VM/correct)." }),
       vmAwarded: z.number().int().nullable(),
       vmAwardedPaise: z.number().int().nullable(), // app ask A14: additive paise sibling
     }),

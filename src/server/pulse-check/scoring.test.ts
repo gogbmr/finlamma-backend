@@ -72,4 +72,57 @@ describe("computePulseCheckAnswerScore", () => {
     const result = computePulseCheckAnswerScore({ ...BASE_INPUT, elapsedMs: 20_250 });
     expect(result.timedOut).toBe(false);
   });
+
+  // D51 amendment (chat history, 2026-12-01): flat 20 VM/correct, no
+  // bonuses. These prove speedBonusAwarded/comboAfter are genuinely
+  // forced to false/0 - not just coincidentally false because the timing
+  // happened not to qualify - matching the "deprecated, always false/0"
+  // claim in the OpenAPI contract (pulse-check/schemas.ts).
+  describe("with bonuses disabled (speedBonusVm: 0, comboBonusPerStep: 0)", () => {
+    const FLAT_SETTINGS = {
+      speedBonusThresholdPct: 100, // would make every correct answer "fast enough" if speedBonusVm were nonzero
+      speedBonusVm: 0,
+      comboBonusPerStep: 0,
+      comboBonusCap: 1,
+      allCorrectBonusVm: 0,
+      dailyVmCap: 200,
+    };
+
+    it("speedBonusAwarded is false even when answered instantly (well within any threshold)", () => {
+      const result = computePulseCheckAnswerScore({
+        ...BASE_INPUT,
+        settings: FLAT_SETTINGS,
+        baseVm: 20,
+        elapsedMs: 100, // nearly instant
+      });
+      expect(result.speedBonusAwarded).toBe(false);
+      expect(result.vmAwarded).toBe(20); // base only
+    });
+
+    it("comboAfter is always 0, never an incrementing streak counter", () => {
+      const first = computePulseCheckAnswerScore({ ...BASE_INPUT, settings: FLAT_SETTINGS, baseVm: 20, elapsedMs: 100, comboBefore: 0 });
+      const fifth = computePulseCheckAnswerScore({ ...BASE_INPUT, settings: FLAT_SETTINGS, baseVm: 20, elapsedMs: 100, comboBefore: 4 });
+      expect(first.comboAfter).toBe(0);
+      expect(fifth.comboAfter).toBe(0);
+      expect(fifth.vmAwarded).toBe(20); // no combo bonus regardless of streak length
+    });
+
+    it("a correct answer earns exactly 20 VM flat, nothing more", () => {
+      const result = computePulseCheckAnswerScore({ ...BASE_INPUT, settings: FLAT_SETTINGS, baseVm: 20, elapsedMs: 5000 });
+      expect(result.vmAwarded).toBe(20);
+    });
+
+    it("a wrong or timed-out answer still earns exactly 0", () => {
+      const wrong = computePulseCheckAnswerScore({
+        ...BASE_INPUT,
+        settings: FLAT_SETTINGS,
+        baseVm: 20,
+        submittedAnswer: { correctIndex: 1 },
+        elapsedMs: 100,
+      });
+      const timedOut = computePulseCheckAnswerScore({ ...BASE_INPUT, settings: FLAT_SETTINGS, baseVm: 20, elapsedMs: 25_000 });
+      expect(wrong.vmAwarded).toBe(0);
+      expect(timedOut.vmAwarded).toBe(0);
+    });
+  });
 });

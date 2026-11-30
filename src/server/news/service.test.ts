@@ -31,8 +31,10 @@ vi.mock("./ai", () => ({
 
 const mockFetchLatest = vi.fn();
 const mockGetNewsProvider = vi.fn();
+const mockGetNewsProviderKind = vi.fn();
 vi.mock("./providers", () => ({
   getNewsProvider: () => mockGetNewsProvider(),
+  getNewsProviderKind: () => mockGetNewsProviderKind(),
 }));
 
 const mockDeleteBookmark = vi.fn();
@@ -56,6 +58,7 @@ const mockListReadStoryIdsForUser = vi.fn();
 const mockListRecentlyEngagedNewsReaderIds = vi.fn();
 const mockListRecentNewsEvents = vi.fn();
 const mockListUndraftedRaw = vi.fn();
+const mockMarkRawItemSkipped = vi.fn();
 const mockMarkStoryNotified = vi.fn();
 const mockUpdateStoryQualityOverrideRow = vi.fn();
 const mockUpdateStoryStatusRow = vi.fn();
@@ -83,6 +86,8 @@ vi.mock("./repo", () => ({
   listRecentlyEngagedNewsReaderIds: (since: unknown) => mockListRecentlyEngagedNewsReaderIds(since),
   listRecentNewsEvents: (limit: unknown) => mockListRecentNewsEvents(limit),
   listUndraftedRaw: (limit: unknown) => mockListUndraftedRaw(limit),
+  markRawItemSkipped: (rawId: unknown, reason: unknown, explanation: unknown) =>
+    mockMarkRawItemSkipped(rawId, reason, explanation),
   markStoryNotified: (id: unknown) => mockMarkStoryNotified(id),
   updateStoryQualityOverrideRow: (id: unknown, v: unknown) => mockUpdateStoryQualityOverrideRow(id, v),
   updateStoryStatusRow: (id: unknown, v: unknown) => mockUpdateStoryStatusRow(id, v),
@@ -124,15 +129,18 @@ beforeEach(() => {
 });
 
 describe("ingestLatestNews", () => {
-  it("pulls from the configured provider and inserts dedup'd", async () => {
+  it("pulls from the configured provider and inserts dedup'd, tagged with the actual provider kind", async () => {
     mockGetNewsProvider.mockReturnValue({ fetchLatest: mockFetchLatest });
+    mockGetNewsProviderKind.mockReturnValue("newsdata");
     mockFetchLatest.mockResolvedValueOnce([{ externalId: "a" }]);
     mockInsertRawItemsIfNew.mockResolvedValueOnce([{ id: "raw_1" }]);
 
     const result = await ingestLatestNews();
 
     expect(result).toEqual({ inserted: 1 });
-    expect(mockInsertRawItemsIfNew).toHaveBeenCalledWith("mock", [{ externalId: "a" }]);
+    // Proves the source tag comes from getNewsProviderKind(), never a
+    // hardcoded "mock" - a real NewsData.io item must never be mislabeled.
+    expect(mockInsertRawItemsIfNew).toHaveBeenCalledWith("newsdata", [{ externalId: "a" }]);
   });
 });
 
@@ -159,7 +167,7 @@ const DRAFT_OUTPUT = {
     ],
   },
   jargon: { term: { en: "repo rate", hi: "x", hx: "x" }, explanation: { en: "x", hi: "x", hx: "x" } },
-  category: "rbi_rates",
+  category: "banking_rbi",
   impact: "neutral",
   question: {
     prompt: { en: "What did the RBI do?", hi: "x", hx: "x" },
@@ -176,16 +184,16 @@ const DRAFT_OUTPUT = {
 describe("draftPendingStories", () => {
   it("drafts every pending raw item, quality-grading and advice-checking each one", async () => {
     mockListUndraftedRaw.mockResolvedValueOnce([RAW_ITEM]);
-    mockDraftNewsStoryFromRaw.mockResolvedValueOnce(DRAFT_OUTPUT);
+    mockDraftNewsStoryFromRaw.mockResolvedValueOnce({ rejected: false, draft: DRAFT_OUTPUT });
     mockInsertDraftStoryWithQuestion.mockResolvedValueOnce({ story: { id: "story_1" }, question: { id: "q_1" } });
 
     const result = await draftPendingStories(10);
 
-    expect(result).toEqual({ drafted: 1, failed: 0 });
+    expect(result).toEqual({ drafted: 1, skipped: 0, failed: 0 });
     expect(mockInsertDraftStoryWithQuestion).toHaveBeenCalledWith(
       expect.objectContaining({
         rawId: "raw_1",
-        category: "rbi_rates",
+        category: "banking_rbi",
         outlet: "mock",
         qualityGrade: "A", // 2 paragraphs, has jargon, long-enough summary, no advice warnings
         adviceLikeWarnings: [],
@@ -197,18 +205,18 @@ describe("draftPendingStories", () => {
   it("one item's AI failure is logged and skipped - never blocks the rest of the batch", async () => {
     mockListUndraftedRaw.mockResolvedValueOnce([RAW_ITEM, { ...RAW_ITEM, id: "raw_2", externalId: "b" }]);
     mockDraftNewsStoryFromRaw.mockRejectedValueOnce(new Error("model refused"));
-    mockDraftNewsStoryFromRaw.mockResolvedValueOnce(DRAFT_OUTPUT);
+    mockDraftNewsStoryFromRaw.mockResolvedValueOnce({ rejected: false, draft: DRAFT_OUTPUT });
     mockInsertDraftStoryWithQuestion.mockResolvedValueOnce({ story: { id: "story_2" }, question: { id: "q_2" } });
 
     const result = await draftPendingStories(10);
 
-    expect(result).toEqual({ drafted: 1, failed: 1 });
+    expect(result).toEqual({ drafted: 1, skipped: 0, failed: 1 });
     expect(mockLogInternalError).toHaveBeenCalledWith("news.draft_failed", expect.any(Error));
   });
 
   it("caps the quality grade at C when an advice-like phrase is found", async () => {
     mockListUndraftedRaw.mockResolvedValueOnce([RAW_ITEM]);
-    mockDraftNewsStoryFromRaw.mockResolvedValueOnce(DRAFT_OUTPUT);
+    mockDraftNewsStoryFromRaw.mockResolvedValueOnce({ rejected: false, draft: DRAFT_OUTPUT });
     mockFindAdviceLikePhrases.mockReturnValueOnce(["guaranteed profit"]);
     mockInsertDraftStoryWithQuestion.mockResolvedValueOnce({ story: { id: "story_1" }, question: { id: "q_1" } });
 
@@ -218,11 +226,40 @@ describe("draftPendingStories", () => {
       expect.objectContaining({ qualityGrade: "C", adviceLikeWarnings: ["guaranteed profit"] }),
     );
   });
+
+  // Pre-publish safety gate (chat history, 2026-11-30).
+  it("a rejected item is marked skipped with its reason, never drafted or published", async () => {
+    mockListUndraftedRaw.mockResolvedValueOnce([RAW_ITEM]);
+    mockDraftNewsStoryFromRaw.mockResolvedValueOnce({
+      rejected: true,
+      reason: "not_finance_related",
+      explanation: "Sports story.",
+    });
+
+    const result = await draftPendingStories(10);
+
+    expect(result).toEqual({ drafted: 0, skipped: 1, failed: 0 });
+    expect(mockMarkRawItemSkipped).toHaveBeenCalledWith("raw_1", "not_finance_related", "Sports story.");
+    expect(mockInsertDraftStoryWithQuestion).not.toHaveBeenCalled();
+  });
+
+  it("a rejected item never reaches the advice-language scan or quality grading", async () => {
+    mockListUndraftedRaw.mockResolvedValueOnce([RAW_ITEM]);
+    mockDraftNewsStoryFromRaw.mockResolvedValueOnce({
+      rejected: true,
+      reason: "facts_too_thin",
+      explanation: "Not enough detail.",
+    });
+
+    await draftPendingStories(10);
+
+    expect(mockFindAdviceLikePhrases).not.toHaveBeenCalled();
+  });
 });
 
 describe("getNewsKpisForAdmin", () => {
   it("combines status counts with ingested/undrafted totals", async () => {
-    mockGetStoryStatusCounts.mockResolvedValueOnce({ draft: 2, published: 3, hidden: 1 });
+    mockGetStoryStatusCounts.mockResolvedValueOnce({ draft: 2, published: 3, hidden: 1, archived: 5 });
     mockGetRawIngestedCount.mockResolvedValueOnce(10);
     mockGetUndraftedRawCount.mockResolvedValueOnce(4);
 
@@ -234,6 +271,7 @@ describe("getNewsKpisForAdmin", () => {
       draftCount: 2,
       publishedCount: 3,
       hiddenCount: 1,
+      archivedCount: 5,
     });
   });
 });
@@ -343,7 +381,7 @@ const PUBLISHED_STORY = {
     body: [{ en: "word ".repeat(40), hi: "x", hx: "x" }], // 40 words -> 20s min read
   },
   jargon: { term: { en: "repo rate", hi: "x", hx: "x" }, explanation: { en: "x", hi: "x", hx: "x" } },
-  category: "rbi_rates",
+  category: "banking_rbi",
   impact: "neutral",
   outlet: "mock",
   sourceUrl: "https://example.com/a",
@@ -360,7 +398,7 @@ describe("getNewsFeed", () => {
     const result = await getNewsFeed("user_1", { limit: 20, cursor: null, category: null });
 
     expect(result.data).toHaveLength(1);
-    expect(result.data[0]).toMatchObject({ id: "story_1", category: "rbi_rates", read: true });
+    expect(result.data[0]).toMatchObject({ id: "story_1", category: "banking_rbi", read: true });
     expect(result.nextCursor).toBeNull();
   });
 

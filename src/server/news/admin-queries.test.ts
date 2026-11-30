@@ -3,8 +3,9 @@
 // filters, page math) actually behaves correctly, not just that it
 // compiles. Never touches the real Supabase database (see @/db/client's
 // NODE_ENV=test guard).
+import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { topics } from "@/db/schema";
+import { newsStories, topics } from "@/db/schema";
 import { createTestDb, type TestDb } from "@/test/db";
 
 vi.mock("@/db/client", async () => ({ db: await createTestDb() }));
@@ -33,8 +34,9 @@ async function draftStory(overrides: {
   headlineEn: string;
   headlineHi?: string;
   headlineHx?: string;
-  category?: "rbi_rates" | "inflation" | "stock_market_basics";
+  category?: "banking_rbi" | "economy_inflation" | "markets_investor_protection";
   topicId?: string | null;
+  newsDay?: string;
 }) {
   rawCounter += 1;
   const externalId = `admin-queries-test-${rawCounter}`;
@@ -49,7 +51,7 @@ async function draftStory(overrides: {
   ]);
   const { story } = await insertDraftStoryWithQuestion({
     rawId: raw!.id,
-    category: overrides.category ?? "rbi_rates",
+    category: overrides.category ?? "banking_rbi",
     impact: "neutral",
     content: {
       headline: {
@@ -65,6 +67,7 @@ async function draftStory(overrides: {
     sourceUrl: `https://example.com/${externalId}`,
     qualityGrade: "A",
     adviceLikeWarnings: [],
+    newsDay: overrides.newsDay,
     question: {
       prompt: { en: "x", hi: "x", hx: "x" },
       explanation: { en: "x", hi: "x", hx: "x" },
@@ -87,6 +90,7 @@ const defaultParams = {
   status: null,
   topicId: null,
   category: null,
+  newsDay: null,
 };
 
 describe("listNewsStoriesForAdmin", () => {
@@ -152,17 +156,55 @@ describe("listNewsStoriesForAdmin", () => {
     expect(ids).not.toContain(draft.id);
   });
 
+  // Checkpoint 5 (news-real-source): "archived" was a real status value
+  // since Checkpoint 1 but unreachable as a filter until now.
+  it("filters by status: archived", async () => {
+    const archived = await draftStory({ headlineEn: "status-filter-test archived" });
+    await updateStoryStatusRow(archived.id, "published");
+    // No admin action sets "archived" directly (it's automated-only) -
+    // write it straight to prove the filter itself, independent of how
+    // a row gets into that state.
+    await db.update(newsStories).set({ status: "archived" }).where(eq(newsStories.id, archived.id));
+    const stillPublished = await draftStory({ headlineEn: "status-filter-test not-archived" });
+    await updateStoryStatusRow(stillPublished.id, "published");
+
+    const result = await listNewsStoriesForAdmin({
+      ...defaultParams,
+      q: "status-filter-test",
+      status: "archived",
+    });
+
+    const ids = result.rows.map((r) => r.id);
+    expect(ids).toContain(archived.id);
+    expect(ids).not.toContain(stillPublished.id);
+  });
+
+  it("filters by newsDay", async () => {
+    const dayA = await draftStory({ headlineEn: "newsday-filter-test a", newsDay: "2026-07-01" });
+    const dayB = await draftStory({ headlineEn: "newsday-filter-test b", newsDay: "2026-07-02" });
+
+    const result = await listNewsStoriesForAdmin({
+      ...defaultParams,
+      q: "newsday-filter-test",
+      newsDay: "2026-07-01",
+    });
+
+    const ids = result.rows.map((r) => r.id);
+    expect(ids).toContain(dayA.id);
+    expect(ids).not.toContain(dayB.id);
+  });
+
   it("filters by category", async () => {
-    const rbi = await draftStory({ headlineEn: "category-filter-test rbi", category: "rbi_rates" });
+    const rbi = await draftStory({ headlineEn: "category-filter-test rbi", category: "banking_rbi" });
     const inflation = await draftStory({
       headlineEn: "category-filter-test inflation",
-      category: "inflation",
+      category: "economy_inflation",
     });
 
     const result = await listNewsStoriesForAdmin({
       ...defaultParams,
       q: "category-filter-test",
-      category: "inflation",
+      category: "economy_inflation",
     });
 
     const ids = result.rows.map((r) => r.id);
@@ -187,20 +229,20 @@ describe("listNewsStoriesForAdmin", () => {
 
   it("sorts by the whitelisted category column", async () => {
     // newsCategoryEnum is a native Postgres enum - it sorts by DECLARED
-    // ordinal (rbi_rates, inflation, stock_market_basics, ...), not
+    // ordinal (banking_rbi, scams_fraud, economy_inflation, ...), not
     // lexicographically, so the "sorted" comparison has to use that same
     // order rather than a plain JS string sort.
     const CATEGORY_ENUM_ORDER = [
-      "rbi_rates",
-      "inflation",
-      "stock_market_basics",
+      "banking_rbi",
+      "scams_fraud",
+      "economy_inflation",
+      "markets_investor_protection",
       "ipos_new_listings",
       "mutual_funds",
-      "banking",
-      "scams_fraud",
-      "government_budget",
       "global_markets",
-      "currency",
+      "tax",
+      "jobs_skills_startups",
+      "upi_digital_payments",
     ];
     const result = await listNewsStoriesForAdmin({ ...defaultParams, sort: "category", dir: "asc" });
     const ordinals = result.rows.map((r) => CATEGORY_ENUM_ORDER.indexOf(r.category));

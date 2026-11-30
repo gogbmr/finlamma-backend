@@ -2,13 +2,15 @@ import { logActivity } from "@/lib/activity-log";
 import { AppError } from "@/lib/errors";
 import type { requestMeta } from "@/lib/http";
 import { decodeCursor, encodeCursor, logInternalError } from "@/lib/http";
+import { istDateString } from "@/lib/ist-date";
 import { getSettingJson, setSettingJson } from "@/lib/settings";
 import { notifyUser } from "@/server/notifications/service";
 import { isFormatAppRenderable } from "@/server/questions/schemas";
 import { findAdviceLikePhrases } from "@/server/trading/advice-language";
 import { draftNewsStoryFromRaw } from "./ai";
 import { computeQualityGrade } from "./grading";
-import { getNewsProvider } from "./providers";
+import { getNewsProvider, getNewsProviderKind } from "./providers";
+import type { RawNewsItem } from "./providers/types";
 import { computeMinReadSeconds } from "./reading-time";
 import {
   deleteBookmark,
@@ -32,6 +34,7 @@ import {
   listRecentlyEngagedNewsReaderIds,
   listRecentNewsEvents,
   listUndraftedRaw,
+  markRawItemSkipped,
   markStoryNotified,
   type NewsFeedCursor,
   updateStoryQualityOverrideRow,
@@ -72,76 +75,135 @@ type RequestMeta = ReturnType<typeof requestMeta>;
 
 // --- Ingestion + AI drafting (called from Inngest jobs, no staff actor) ---
 
-// D50 (docs/ARCHITECTURE.md): getNewsProvider() only ever returns
-// MockNewsProvider today - this function's job is to move raw items into
-// news_raw, dedup'd, regardless of which provider is actually configured,
-// so swapping in a real vendor later needs zero changes here.
+// D50 (docs/ARCHITECTURE.md) resolved (Phase 1, news-real-source):
+// NewsData.io is the licensed vendor, getNewsProvider() returns it whenever
+// NEWSDATA_API_KEY is set. This function's job is to move raw items into
+// news_raw, dedup'd, regardless of which provider is actually configured -
+// source is tagged with getNewsProviderKind() itself (never hardcoded
+// "mock"), since it becomes this story's outlet/attribution
+// (insertDraftStoryWithQuestion's outlet: raw.source, repo.ts) and would
+// otherwise mislabel every real NewsData.io story as mock content.
 export async function ingestLatestNews(): Promise<{ inserted: number }> {
   const provider = getNewsProvider();
   const items = await provider.fetchLatest();
-  const inserted = await insertRawItemsIfNew("mock", items);
+  const inserted = await insertRawItemsIfNew(getNewsProviderKind(), items);
   return { inserted: inserted.length };
 }
 
+export type DraftOneRawItemResult =
+  | { outcome: "drafted"; storyId: string }
+  | { outcome: "skipped"; reason: string }
+  | { outcome: "failed" };
+
 // One raw item -> one draft news_stories row, quality-graded, advice-
-// language-checked. Never learner-visible (status defaults to "draft") -
-// CLAUDE.md rule 11. A single item's AI failure is logged and skipped, same
-// "one bad item never blocks the batch" pattern as amfi-nav-ingest.ts -
-// never a partial/fabricated draft.
-export async function draftPendingStories(limit = 10): Promise<{ drafted: number; failed: number }> {
+// language-checked, then AUTO-PUBLISHED - OR, if the AI drafting step
+// rejects the item (the pre-publish safety gate, src/server/news/ai.ts's
+// reject_news_item tool), a skipped news_raw row and nothing else.
+//
+// Auto-publish (decided before Checkpoint 3, see CLAUDE.md rule 11):
+// every item that passes drafting and schema validation publishes
+// immediately, INCLUDING one with adviceLikeWarnings - those are kept on
+// the row for the admin pipeline table to flag, never a publish gate.
+// This is what makes the suitability gate (reject_news_item) load-bearing
+// rather than cosmetic: it's the only thing standing between "the AI
+// drafted something" and "it's live," now that there's no staff review
+// step in between for the normal case. A single item's AI/DB failure is
+// logged and reported as "failed", same "one bad item never blocks the
+// batch" pattern as amfi-nav-ingest.ts - never a partial/fabricated draft,
+// and never a half-published story (publish only runs after the insert
+// above it fully succeeds).
+//
+// Extracted to a single-item function (not just a loop body) so the daily
+// Inngest job (news-daily-edition.ts) can wrap each call in its own
+// step.run() - independent retries, and no single oversized step that
+// could time out processing every pending item in one go.
+export async function draftOneRawItem(
+  raw: RawNewsItem & { id: string; source: string },
+  newsDay: string,
+): Promise<DraftOneRawItemResult> {
+  try {
+    const result = await draftNewsStoryFromRaw(raw);
+
+    if (result.rejected) {
+      await markRawItemSkipped(raw.id, result.reason, result.explanation);
+      return { outcome: "skipped", reason: result.reason };
+    }
+    const draft = result.draft;
+
+    const adviceLikeWarnings = [
+      ...findAdviceLikePhrases(draft.content.headline.en),
+      ...findAdviceLikePhrases(draft.content.summary.en),
+      ...draft.content.body.flatMap((p) => findAdviceLikePhrases(p.en)),
+      ...findAdviceLikePhrases(draft.jargon.explanation.en),
+      // Phase 5 security audit: the AI-drafted Quick Check question comes
+      // from the same tool call as the story text above, so it needs the
+      // same scan - without this, advice-like phrasing could land in the
+      // question's prompt/options/explanation and never trip the
+      // reviewer warning (computeQualityGrade below only ever saw the
+      // story-side warnings).
+      ...findAdviceLikePhrases(draft.question.prompt.en),
+      ...draft.question.options.flatMap((o) => findAdviceLikePhrases(o.en)),
+      ...findAdviceLikePhrases(draft.question.explanation.en),
+    ];
+
+    const qualityGrade = computeQualityGrade({
+      bodyParagraphCount: draft.content.body.length,
+      summaryWordCount: draft.content.summary.en.split(/\s+/).filter(Boolean).length,
+      hasJargon: draft.jargon.term.en.trim().length > 0,
+      adviceLikeWarningCount: adviceLikeWarnings.length,
+    });
+
+    const { story } = await insertDraftStoryWithQuestion({
+      rawId: raw.id,
+      category: draft.category,
+      impact: draft.impact,
+      content: draft.content,
+      jargon: draft.jargon,
+      outlet: raw.source,
+      sourceUrl: raw.url,
+      qualityGrade,
+      adviceLikeWarnings,
+      question: draft.question,
+      newsDay,
+    });
+
+    await updateStoryStatusRow(story.id, "published");
+    await logActivity({
+      actorType: "system",
+      action: "news.story_auto_published",
+      targetType: "news_stories",
+      targetId: story.id,
+      metadata: { category: draft.category, qualityGrade, adviceLikeWarningCount: adviceLikeWarnings.length },
+    });
+
+    return { outcome: "drafted", storyId: story.id };
+  } catch (err) {
+    logInternalError("news.draft_failed", err);
+    return { outcome: "failed" };
+  }
+}
+
+// Thin batch wrapper around draftOneRawItem - kept for callers that just
+// want "process everything pending" without per-item Inngest steps (the
+// daily job itself calls draftOneRawItem directly instead, see
+// news-daily-edition.ts).
+export async function draftPendingStories(
+  limit = 10,
+  newsDay: string = istDateString(new Date()),
+): Promise<{ drafted: number; skipped: number; failed: number }> {
   const pending = await listUndraftedRaw(limit);
   let drafted = 0;
+  let skipped = 0;
   let failed = 0;
 
   for (const raw of pending) {
-    try {
-      const draft = await draftNewsStoryFromRaw(raw);
-
-      const adviceLikeWarnings = [
-        ...findAdviceLikePhrases(draft.content.headline.en),
-        ...findAdviceLikePhrases(draft.content.summary.en),
-        ...draft.content.body.flatMap((p) => findAdviceLikePhrases(p.en)),
-        ...findAdviceLikePhrases(draft.jargon.explanation.en),
-        // Phase 5 security audit: the AI-drafted Quick Check question comes
-        // from the same tool call as the story text above, so it needs the
-        // same scan - without this, advice-like phrasing could land in the
-        // question's prompt/options/explanation and never trip the
-        // reviewer warning (computeQualityGrade below only ever saw the
-        // story-side warnings). Not exploitable today since getNewsProvider
-        // only returns fixed mock fixtures (D50), but this closes the gap
-        // before a real, untrusted vendor is ever wired in.
-        ...findAdviceLikePhrases(draft.question.prompt.en),
-        ...draft.question.options.flatMap((o) => findAdviceLikePhrases(o.en)),
-        ...findAdviceLikePhrases(draft.question.explanation.en),
-      ];
-
-      const qualityGrade = computeQualityGrade({
-        bodyParagraphCount: draft.content.body.length,
-        summaryWordCount: draft.content.summary.en.split(/\s+/).filter(Boolean).length,
-        hasJargon: draft.jargon.term.en.trim().length > 0,
-        adviceLikeWarningCount: adviceLikeWarnings.length,
-      });
-
-      await insertDraftStoryWithQuestion({
-        rawId: raw.id,
-        category: draft.category,
-        impact: draft.impact,
-        content: draft.content,
-        jargon: draft.jargon,
-        outlet: raw.source,
-        sourceUrl: raw.url,
-        qualityGrade,
-        adviceLikeWarnings,
-        question: draft.question,
-      });
-      drafted++;
-    } catch (err) {
-      logInternalError("news.draft_failed", err);
-      failed++;
-    }
+    const result = await draftOneRawItem(raw, newsDay);
+    if (result.outcome === "drafted") drafted++;
+    else if (result.outcome === "skipped") skipped++;
+    else failed++;
   }
 
-  return { drafted, failed };
+  return { drafted, skipped, failed };
 }
 
 // Phase 7's market_news push notification. Fans a published story out to
@@ -322,6 +384,7 @@ export async function getNewsKpisForAdmin() {
     draftCount: statusCounts.draft,
     publishedCount: statusCounts.published,
     hiddenCount: statusCounts.hidden,
+    archivedCount: statusCounts.archived,
   };
 }
 

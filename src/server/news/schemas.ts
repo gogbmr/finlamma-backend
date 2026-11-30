@@ -9,7 +9,7 @@ const StoryPreviewSchema = z.object({
   id: z.uuid(),
   headline: LocalizedTextSchema,
   summary: LocalizedTextSchema,
-  category: z.string().openapi({ example: "rbi_rates" }),
+  category: z.string().openapi({ example: "banking_rbi" }),
   impact: z.enum(["good", "bad", "neutral"]),
   outlet: z.string().openapi({ example: "mock" }),
   featured: z.boolean(),
@@ -33,7 +33,7 @@ export const NewsStoryDetailResponseSchema = z.object({
     .object({ term: LocalizedTextSchema, explanation: LocalizedTextSchema })
     .nullable()
     .openapi({ description: "Null for a story with no jargon term drafted (e.g. every dev-seed story today)" }),
-  category: z.string().openapi({ example: "rbi_rates" }),
+  category: z.string().openapi({ example: "banking_rbi" }),
   impact: z.enum(["good", "bad", "neutral"]),
   outlet: z.string().openapi({ example: "mock" }),
   sourceUrl: z.url(),
@@ -82,16 +82,16 @@ export const NewsDeskPicksResponseSchema = z.object({
 });
 
 export const NewsCategorySchema = z.enum([
-  "rbi_rates",
-  "inflation",
-  "stock_market_basics",
+  "banking_rbi",
+  "scams_fraud",
+  "economy_inflation",
+  "markets_investor_protection",
   "ipos_new_listings",
   "mutual_funds",
-  "banking",
-  "scams_fraud",
-  "government_budget",
   "global_markets",
-  "currency",
+  "tax",
+  "jobs_skills_startups",
+  "upi_digital_payments",
 ]);
 export type NewsCategory = z.infer<typeof NewsCategorySchema>;
 
@@ -152,6 +152,36 @@ export const NewsDraftAiOutputSchema = z.object({
 });
 export type NewsDraftAiOutput = z.infer<typeof NewsDraftAiOutputSchema>;
 
+// Pre-publish safety gate (added before Checkpoint 3's auto-publish): the
+// AI drafting call can reject a raw item outright instead of drafting it,
+// via a second tool (reject_news_item, src/server/news/ai.ts) - forced
+// tool_choice ({type: "any"}) means the model must call ONE of the two
+// tools, never plain text, so "rejected" and "drafted" are the only two
+// outcomes. A rejected item is stored on news_raw (skippedReason/
+// skippedExplanation, src/db/schema/news.ts) and never drafted or
+// published - this is what makes auto-publish safe to turn on at all, not
+// just the advice-language scan, which only catches phrasing, never
+// subject-matter unsuitability.
+export const NewsRejectionReasonSchema = z.enum([
+  "not_finance_related",
+  "unsuitable_for_minors",
+  "graphic_violence_or_crime",
+  "party_politics",
+  "unverified_rumour",
+  "facts_too_thin",
+]);
+export type NewsRejectionReason = z.infer<typeof NewsRejectionReasonSchema>;
+
+export const NewsDraftRejectionSchema = z.object({
+  reason: NewsRejectionReasonSchema,
+  explanation: z.string().min(1).describe("One short staff-facing sentence - never shown to a learner"),
+});
+export type NewsDraftRejection = z.infer<typeof NewsDraftRejectionSchema>;
+
+export type NewsDraftResult =
+  | ({ rejected: true } & NewsDraftRejection)
+  | { rejected: false; draft: NewsDraftAiOutput };
+
 // Admin: toggle a story's status (NW-37's instant publish/hidden toggle),
 // and optionally override the auto-computed quality grade.
 export const UpdateNewsStoryStatusSchema = z.object({
@@ -202,10 +232,19 @@ export type NewsQuizGeneratorSettings = z.infer<typeof NewsQuizGeneratorSettings
 // just not yet eligible for Pulse Check's own daily pool. Widen this
 // default (and re-save the setting) once the app ships a UI component for
 // another format.
+//
+// questionCount: 10 (Phase 1 decision, news-real-source) - matches the 10
+// news categories 1:1, since listTodaysEligibleQuestionsByCategory
+// (pulse-check/repo.ts) picks at most one question per category. A day
+// with fewer than 10 categories drafted still only serves what exists -
+// this is a ceiling, never a target to pad up to.
+// baseVmPerQuestion: 20 (D51 amendment, chat history, 2026-12-01) - flat
+// 20 VM per correct answer, no bonuses (see DEFAULT_PULSE_CHECK_SCORING,
+// pulse-check/schemas.ts).
 export const DEFAULT_NEWS_QUIZ_GENERATOR_SETTINGS: NewsQuizGeneratorSettings = {
-  questionCount: 8,
+  questionCount: 10,
   perQuestionTimerSeconds: 20,
-  baseVmPerQuestion: 30,
+  baseVmPerQuestion: 20,
   enabledFormats: ["single_select"],
 };
 export const NEWS_QUIZ_GENERATOR_SETTINGS_KEY = "news_quiz_generator";

@@ -24,7 +24,7 @@ registry.registerPath({
         .string()
         .optional()
         .describe("Filter to one news_category value")
-        .openapi({ example: "rbi_rates" }),
+        .openapi({ example: "banking_rbi" }),
     }),
   },
   responses: {

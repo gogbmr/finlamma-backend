@@ -85,8 +85,8 @@ describe("GET /api/v1/news/feed", () => {
     mockRequireFullAccess.mockResolvedValueOnce(undefined);
     mockGetNewsFeed.mockResolvedValueOnce({ data: [], nextCursor: null });
 
-    await GET(makeRequest("?category=rbi_rates"));
+    await GET(makeRequest("?category=banking_rbi"));
 
-    expect(mockGetNewsFeed).toHaveBeenCalledWith(USER.id, { limit: 20, cursor: null, category: "rbi_rates" });
+    expect(mockGetNewsFeed).toHaveBeenCalledWith(USER.id, { limit: 20, cursor: null, category: "banking_rbi" });
   });
 });

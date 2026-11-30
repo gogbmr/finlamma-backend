@@ -41,9 +41,17 @@ export function computePulseCheckAnswerScore(input: PulseCheckAnswerScoreInput):
     return { isCorrect: false, timedOut, speedBonusAwarded: false, comboAfter: 0, vmAwarded: 0 };
   }
 
+  // D51 amendment (chat history, 2026-12-01): speed/combo bonuses are
+  // retired (flat 20 VM/correct, DEFAULT_PULSE_CHECK_SCORING). These two
+  // fields stay in the response contract (deprecated) but are forced to
+  // false/0 whenever there's no VM bonus actually configured - not left
+  // to incidentally read true/nonzero just because the timing or streak
+  // condition happened to hold anyway. Preserves the original bonus math
+  // if an admin ever re-enables either constant.
   const speedBonusAwarded =
+    input.settings.speedBonusVm > 0 &&
     effectiveElapsedMs <= (input.timerSeconds * 1000 * input.settings.speedBonusThresholdPct) / 100;
-  const comboAfter = input.comboBefore + 1;
+  const comboAfter = input.settings.comboBonusPerStep > 0 ? input.comboBefore + 1 : 0;
   const comboBonus = input.settings.comboBonusPerStep * Math.min(comboAfter, input.settings.comboBonusCap);
   const vmAwarded = input.baseVm + (speedBonusAwarded ? input.settings.speedBonusVm : 0) + comboBonus;
 
