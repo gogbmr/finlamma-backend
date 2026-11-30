@@ -35,24 +35,34 @@ import { QuizGeneratorSettingsEditor } from "./quiz-generator-settings-editor";
 // src/server/news/admin-queries.ts, a new admin-only file. KPIs, the
 // engagement chart, quiz-gen/Pulse Check settings and the audit feed below
 // are all untouched - only the pipeline table itself changed.
-type NewsStatusFilter = "draft" | "published" | "hidden" | null;
+// "archived" added (Checkpoint 5) - the value has existed since
+// Checkpoint 1, but was unreachable as an admin filter until now.
+type NewsStatusFilter = "draft" | "published" | "hidden" | "archived" | null;
 
 function parseStatusFilter(raw: string | string[] | undefined): NewsStatusFilter {
   const value = Array.isArray(raw) ? raw[0] : raw;
-  return value === "draft" || value === "published" || value === "hidden" ? value : null;
+  return value === "draft" || value === "published" || value === "hidden" || value === "archived" ? value : null;
+}
+
+// Checkpoint 5: filter by IST news day (YYYY-MM-DD) - a plain string
+// passthrough, validated loosely (the DB query just won't match anything
+// for a garbage value, same posture as topicId's passthrough below).
+function parseNewsDayFilter(raw: string | string[] | undefined): string | null {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
 }
 
 const NEWS_CATEGORY_VALUES = [
-  "rbi_rates",
-  "inflation",
-  "stock_market_basics",
+  "banking_rbi",
+  "scams_fraud",
+  "economy_inflation",
+  "markets_investor_protection",
   "ipos_new_listings",
   "mutual_funds",
-  "banking",
-  "scams_fraud",
-  "government_budget",
   "global_markets",
-  "currency",
+  "tax",
+  "jobs_skills_startups",
+  "upi_digital_payments",
 ] as const;
 
 function parseCategoryFilter(raw: string | string[] | undefined): NewsCategory | null {
@@ -95,6 +105,7 @@ export default async function NewsDeskPage({
   const statusFilter = parseStatusFilter(params.status);
   const categoryFilter = parseCategoryFilter(params.category);
   const topicIdFilter = parseTopicIdFilter(params.topicId);
+  const newsDayFilter = parseNewsDayFilter(params.newsDay);
 
   const [
     kpis,
@@ -117,6 +128,7 @@ export default async function NewsDeskPage({
           status: statusFilter,
           topicId: topicIdFilter,
           category: categoryFilter,
+          newsDay: newsDayFilter,
         }),
       () => listActiveTopicsForPicker(),
       () => getNewsQuizGeneratorSettings(),
@@ -185,9 +197,14 @@ export default async function NewsDeskPage({
             value: `${kpis.draftCount.toLocaleString("en-IN")} / ${kpis.hiddenCount.toLocaleString("en-IN")}`,
           },
           {
+            label: "Archived",
+            value: kpis.archivedCount.toLocaleString("en-IN"),
+            hint: "Rolled off a past news day - the daily job archives these automatically",
+          },
+          {
             label: "News source",
-            value: "Mock (fixture data)",
-            hint: "D50: no vendor licensed yet",
+            value: "NewsData.io",
+            hint: "D50 resolved (Phase 1) - falls back to mock fixtures in local dev/tests",
           },
         ]}
       />
@@ -207,6 +224,7 @@ export default async function NewsDeskPage({
         status={statusFilter}
         category={categoryFilter}
         topicId={topicIdFilter}
+        newsDay={newsDayFilter}
       />
 
       {/* NW-38..42's quiz generator settings and D51's Pulse Check scoring/

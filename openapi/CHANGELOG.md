@@ -2,6 +2,28 @@
 
 Plain-English record of what changed in `openapi/openapi.json`, published via `/publish-contract`.
 
+## 2026-11-30 — v2.11.0
+
+Minor bump: no operations added or removed, additive fields plus one new error response - every existing field stays as it was, so an old app build keeps working unchanged (except where noted below, which are real behavior changes, not contract breaks). Branch `news-real-source`.
+
+**News categories changed completely.** `category` has never been a strict enum in the contract itself (it's typed as a plain `string` in every schema, both on story responses and the feed's `category` filter) - so no enum array in the schema changed. What changed is the real, server-enforced set of valid values: the 10 categories a story can now have are `banking_rbi, scams_fraud, economy_inflation, markets_investor_protection, ipos_new_listings, mutual_funds, global_markets, tax, jobs_skills_startups, upi_digital_payments`, replacing the old set entirely. **Passing an old category value to `GET /api/v1/news/feed`'s `category` filter now returns `400 VALIDATION_FAILED`** ("Invalid category") instead of an empty or partial result - any app code hardcoding the old category list for filter chips/icons needs updating, and should handle that 400 defensively in case an old build is still in the field.
+
+**News feed is now one news-day at a time.** The daily 05:00 IST job archives every previous day's stories as soon as it runs; the feed only ever shows the current news day's stories (if today's job hasn't produced anything yet or failed, the feed keeps serving the latest successful day instead, never an empty feed). For an archived story:
+- `GET /api/v1/news/{id}` returns `404 NOT_FOUND` - archived stories aren't fetchable by id, same as a draft/hidden one.
+- `POST /api/v1/news/{id}/bookmark` also returns `404 NOT_FOUND` - you can't newly bookmark an archived story.
+- `DELETE /api/v1/news/{id}/bookmark` (unbookmark) still succeeds normally (`200 {"bookmarked": false}`) - removing a bookmark never checks the story's status.
+- There's no "list my bookmarks" endpoint today - a bookmark only ever surfaces as a `bookmarked` flag on a feed item or a story-detail response. So a story a learner bookmarked before it was archived becomes effectively unreachable (404 on detail, absent from the feed) until the 7-day purge hard-deletes the story, which cascade-deletes its bookmark row automatically. The app should be ready for a bookmarked story to simply disappear with no explicit "unbookmarked" event.
+
+**News feed and story-detail responses** (`GET /api/v1/news/feed`, `GET /api/v1/news/{id}`) gain `imageUrl` - nullable, always `null` for now. We never store a publisher's own image (copyright), so the app should keep showing its existing built-in per-category default image whenever this is `null`, which is every story today.
+
+**News source switched from a mock fixture to NewsData.io** (real Indian financial news) - no contract shape changed for this, but the actual *content* the app renders changes starting from the first live daily run.
+
+**Pulse Check scoring simplified** - flat 20 VM per correct question, no speed/combo/all-correct bonuses, and the global `vm_issuance_multiplier` no longer applies to Pulse Check specifically (every other VM-earning feature is unaffected). On `GET /api/v1/pulse-check/current`, the actual *values* of these existing fields change: `questionCount` (8→10), `baseVmPerQuestion`/`baseVmPerQuestionPaise` (30→20, paise-equivalent), and `maxVmPayout`/`maxVmPayoutPaise` (610→200, paise-equivalent) - the shape of these fields is unchanged, only what they now return.
+
+**Pulse Check practice mode.** `isPractice` is a new field on exactly three responses: `POST /api/v1/pulse-check/start`, `POST /api/v1/pulse-check/{attemptId}/finish`, and `GET /api/v1/pulse-check/{attemptId}/result` (it is **not** on the per-question answer response). `GET .../current` also gains `firstAttemptCompleted`, `practiceAvailable`, `practiceQuestionCount`, so the app can decide whether to offer a practice round before the learner taps in. `POST .../start` returns a practice attempt (`isPractice: true`) once the learner has a completed first attempt on this edition - only the questions they got right the first time, graded for real feedback but never earning VM. A practice attempt's per-question answer response still returns real `isCorrect`/`timedOut` feedback, but `vmAwarded`/`vmAwardedPaise` are always `0` for every answer, not just at finish (the per-question score is computed with `baseVm` forced to `0` for a practice attempt). New `409 NOTHING_TO_PRACTICE` is returned if that first attempt scored zero correct, so there's nothing to practice yet - the app needs a specific empty state for this, not a generic error toast. Practice-mode finish/result responses always report `vmAwarded`/`totalVmAwardedPaise: 0`.
+
+**As of this release**, `speedBonusAwarded`, `comboAfter`, and `allCorrectBonusAwarded` are marked `deprecated: true` and are always `false`/`0` - a direct consequence of the scoring simplification above. The app can stop reading them.
+
 ## 2026-11-27 — v2.10.0
 
 Minor bump: no operations added or removed, additive fields only - every existing field stays as

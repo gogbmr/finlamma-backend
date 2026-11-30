@@ -32,7 +32,7 @@ const VALID_DRAFT_INPUT = {
     body: [{ en: "Body.", hi: "x", hx: "x" }],
   },
   jargon: { term: { en: "repo rate", hi: "x", hx: "x" }, explanation: { en: "x", hi: "x", hx: "x" } },
-  category: "rbi_rates",
+  category: "banking_rbi",
   impact: "neutral",
   question: {
     prompt: { en: "What did the RBI do?", hi: "x", hx: "x" },
@@ -46,11 +46,16 @@ const VALID_DRAFT_INPUT = {
   },
 };
 
-function toolUseResponse(input: unknown) {
+function toolUseResponse(input: unknown, name = "submit_news_draft") {
   return {
-    content: [{ type: "tool_use", name: "submit_news_draft", id: "tu_1", input }],
+    content: [{ type: "tool_use", name, id: "tu_1", input }],
   };
 }
+
+const VALID_REJECTION_INPUT = {
+  reason: "not_finance_related",
+  explanation: "This is a sports story with no financial content.",
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -73,17 +78,21 @@ describe("draftNewsStoryFromRaw", () => {
     expect(mockCreate).not.toHaveBeenCalled();
   });
 
-  it("parses a valid tool_use response into a NewsDraftAiOutput", async () => {
+  it("parses a valid submit_news_draft tool_use response into { rejected: false, draft }", async () => {
     mockCreate.mockResolvedValueOnce(toolUseResponse(VALID_DRAFT_INPUT));
 
     const result = await draftNewsStoryFromRaw(RAW);
 
-    expect(result.category).toBe("rbi_rates");
-    expect(result.jargon.term.en).toBe("repo rate");
+    expect(result.rejected).toBe(false);
+    if (result.rejected) throw new Error("unreachable");
+    expect(result.draft.category).toBe("banking_rbi");
+    expect(result.draft.jargon.term.en).toBe("repo rate");
     expect(mockCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         model: "claude-haiku-4-5",
-        tool_choice: { type: "tool", name: "submit_news_draft" },
+        // Forces a call to ONE of the two tools - never plain text, never
+        // "neither" (the pre-publish safety gate's whole premise).
+        tool_choice: { type: "any" },
       }),
     );
   });
@@ -113,5 +122,52 @@ describe("draftNewsStoryFromRaw", () => {
     );
 
     await expect(draftNewsStoryFromRaw(RAW)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+  });
+
+  // Pre-publish safety gate (chat history, 2026-11-30).
+  describe("reject_news_item", () => {
+    it("parses a valid reject_news_item tool_use response into { rejected: true, reason, explanation }", async () => {
+      mockCreate.mockResolvedValueOnce(toolUseResponse(VALID_REJECTION_INPUT, "reject_news_item"));
+
+      const result = await draftNewsStoryFromRaw(RAW);
+
+      expect(result).toEqual({ rejected: true, ...VALID_REJECTION_INPUT });
+    });
+
+    it.each([
+      "not_finance_related",
+      "unsuitable_for_minors",
+      "graphic_violence_or_crime",
+      "party_politics",
+      "unverified_rumour",
+      "facts_too_thin",
+    ] as const)("accepts rejection reason %s", async (reason) => {
+      mockCreate.mockResolvedValueOnce(
+        toolUseResponse({ reason, explanation: "x" }, "reject_news_item"),
+      );
+      const result = await draftNewsStoryFromRaw(RAW);
+      expect(result).toMatchObject({ rejected: true, reason });
+    });
+
+    it("throws SERVICE_UNAVAILABLE (never a raw crash) when the rejection input doesn't match the schema", async () => {
+      mockCreate.mockResolvedValueOnce(toolUseResponse({ reason: "not_a_real_reason" }, "reject_news_item"));
+
+      await expect(draftNewsStoryFromRaw(RAW)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    });
+
+    it("throws SERVICE_UNAVAILABLE if the model somehow calls a third, unknown tool", async () => {
+      mockCreate.mockResolvedValueOnce(toolUseResponse({}, "some_other_tool"));
+
+      await expect(draftNewsStoryFromRaw(RAW)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    });
+
+    it("never produces a draft when rejected - the two outcomes are mutually exclusive", async () => {
+      mockCreate.mockResolvedValueOnce(toolUseResponse(VALID_REJECTION_INPUT, "reject_news_item"));
+
+      const result = await draftNewsStoryFromRaw(RAW);
+
+      expect(result.rejected).toBe(true);
+      expect("draft" in result).toBe(false);
+    });
   });
 });

@@ -42,9 +42,15 @@ export type NewsStoryAdminRow = {
   qualityGrade: "A" | "B" | "C";
   qualityGradeOverride: "A" | "B" | "C" | null;
   topicId: string | null;
-  status: "draft" | "published" | "hidden";
+  status: "draft" | "published" | "hidden" | "archived";
   adviceLikeWarnings: string[] | null;
   createdAt: Date;
+  // Checkpoint 5 (news-real-source): the IST day this story belongs to -
+  // the pipeline table's "filter by news day" ask (Checkpoint 5), and
+  // archived is always a past newsDay by construction (Checkpoint 3's
+  // daily archive job), so showing it alongside status makes an archived
+  // row self-explanatory without a separate lookup.
+  newsDay: string;
 };
 
 export type NewsAdminListParams = {
@@ -53,9 +59,13 @@ export type NewsAdminListParams = {
   sort: NewsAdminSortColumn;
   dir: "asc" | "desc";
   q: string;
-  status: "draft" | "published" | "hidden" | null;
+  // "archived" added (Checkpoint 5) - previously unreachable as a filter
+  // even though the status value itself has existed since Checkpoint 1.
+  status: "draft" | "published" | "hidden" | "archived" | null;
   topicId: string | null;
   category: NewsCategory | null;
+  // Checkpoint 5: filter to one IST calendar day (YYYY-MM-DD), null = all days.
+  newsDay: string | null;
 };
 
 // Only the fields the pipeline table shows/edits inline - same shape
@@ -68,6 +78,7 @@ export async function listNewsStoriesForAdmin(
   if (params.status) conditions.push(eq(newsStories.status, params.status));
   if (params.topicId) conditions.push(eq(newsStories.topicId, params.topicId));
   if (params.category) conditions.push(eq(newsStories.category, params.category));
+  if (params.newsDay) conditions.push(eq(newsStories.newsDay, params.newsDay));
   // Searches the headline's en/hi/hx text (OR'd), each via a parameterized
   // ILIKE on its own jsonb path - never string-built SQL. buildContainsPattern
   // caps length and escapes %/_ once, reused for all three languages;
@@ -109,6 +120,7 @@ export async function listNewsStoriesForAdmin(
       status: newsStories.status,
       adviceLikeWarnings: newsStories.adviceLikeWarnings,
       createdAt: newsStories.createdAt,
+      newsDay: newsStories.newsDay,
     })
     .from(newsStories)
     .where(where)

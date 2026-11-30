@@ -5,13 +5,14 @@
 // database level.
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { newsReads, users } from "@/db/schema";
+import { newsEditions, newsRaw, newsReads, newsStories, pulseCheckAnswers, pulseCheckAttempts, questions, users } from "@/db/schema";
 import { createTestDb, type TestDb } from "@/test/db";
 import { uniqueClerkUserId } from "@/test/fixtures";
 
 vi.mock("@/db/client", async () => ({ db: await createTestDb() }));
 
 const {
+  archiveStoriesBeforeToday,
   deleteBookmark,
   getExistingBookmark,
   getExistingRead,
@@ -31,7 +32,11 @@ const {
   listReadStoryIdsForUser,
   listRecentlyEngagedNewsReaderIds,
   listUndraftedRaw,
+  markRawItemSkipped,
   markStoryNotified,
+  purgeOldNewsRaw,
+  purgeOldNewsStories,
+  purgeOrphanedNewsQuestions,
   updateStoryQualityOverrideRow,
   updateStoryStatusRow,
   updateStoryTopicRow,
@@ -115,7 +120,7 @@ describe("insertDraftStoryWithQuestion", () => {
 
     const { story, question } = await insertDraftStoryWithQuestion({
       rawId: raw.id,
-      category: "rbi_rates",
+      category: "banking_rbi",
       impact: "neutral",
       content: CONTENT,
       jargon: JARGON,
@@ -145,7 +150,7 @@ describe("listUndraftedRaw / insertDraftStory", () => {
     const raw = await seedRaw("undrafted-b");
     await draftStory({
       rawId: raw.id,
-      category: "inflation",
+      category: "economy_inflation",
       impact: "neutral",
       content: CONTENT,
       jargon: JARGON,
@@ -158,6 +163,32 @@ describe("listUndraftedRaw / insertDraftStory", () => {
     const undrafted = await listUndraftedRaw(50);
     expect(undrafted.some((r) => r.id === raw.id)).toBe(false);
   });
+
+  // Pre-publish safety gate (chat history, 2026-11-30): a rejected item is
+  // never retried on a later drafting run - no news_stories row was ever
+  // created for it, so without this exclusion it would otherwise still
+  // look "undrafted" forever.
+  it("a raw item marked skipped never shows up as undrafted again", async () => {
+    const raw = await seedRaw("undrafted-skipped");
+    await markRawItemSkipped(raw.id, "not_finance_related", "Sports story.");
+
+    const undrafted = await listUndraftedRaw(50);
+    expect(undrafted.some((r) => r.id === raw.id)).toBe(false);
+  });
+});
+
+describe("markRawItemSkipped", () => {
+  it("records the reason and explanation without creating a news_stories row", async () => {
+    const raw = await seedRaw("skip-a");
+    await markRawItemSkipped(raw.id, "facts_too_thin", "Not enough detail to explain safely.");
+
+    const [updated] = await db.select().from(newsRaw).where(eq(newsRaw.id, raw.id));
+    expect(updated?.skippedReason).toBe("facts_too_thin");
+    expect(updated?.skippedExplanation).toBe("Not enough detail to explain safely.");
+
+    const all = await listAllStories();
+    expect(all.some((s) => s.id === raw.id)).toBe(false);
+  });
 });
 
 describe("listAllStories / status + override + topic writes", () => {
@@ -165,7 +196,7 @@ describe("listAllStories / status + override + topic writes", () => {
     const raw = await seedRaw("pipeline-a");
     const created = await draftStory({
       rawId: raw.id,
-      category: "rbi_rates",
+      category: "banking_rbi",
       impact: "neutral",
       content: CONTENT,
       jargon: JARGON,
@@ -184,7 +215,7 @@ describe("listAllStories / status + override + topic writes", () => {
     const raw = await seedRaw("pipeline-b");
     const created = await draftStory({
       rawId: raw.id,
-      category: "banking",
+      category: "banking_rbi",
       impact: "good",
       content: CONTENT,
       jargon: JARGON,
@@ -203,7 +234,7 @@ describe("listAllStories / status + override + topic writes", () => {
     const raw = await seedRaw("pipeline-c");
     const created = await draftStory({
       rawId: raw.id,
-      category: "currency",
+      category: "global_markets",
       impact: "bad",
       content: CONTENT,
       jargon: JARGON,
@@ -242,6 +273,7 @@ describe("KPI counts", () => {
     expect(statusCounts.draft).toBeGreaterThanOrEqual(0);
     expect(statusCounts.published).toBeGreaterThanOrEqual(0);
     expect(statusCounts.hidden).toBeGreaterThanOrEqual(0);
+    expect(statusCounts.archived).toBeGreaterThanOrEqual(0);
   });
 });
 
@@ -249,7 +281,7 @@ async function publishStory(externalIdSuffix: string) {
   const raw = await seedRaw(`feed-${externalIdSuffix}`);
   const created = await draftStory({
     rawId: raw.id,
-    category: "inflation",
+    category: "economy_inflation",
     impact: "neutral",
     content: CONTENT,
     jargon: JARGON,
@@ -266,7 +298,7 @@ describe("listPublishedStories / getPublishedStoryById", () => {
     const raw = await seedRaw("feed-draft-only");
     await draftStory({
       rawId: raw.id,
-      category: "inflation",
+      category: "economy_inflation",
       impact: "neutral",
       content: CONTENT,
       jargon: JARGON,
@@ -286,7 +318,7 @@ describe("listPublishedStories / getPublishedStoryById", () => {
     const raw = await seedRaw("feed-category");
     const created = await draftStory({
       rawId: raw.id,
-      category: "banking",
+      category: "banking_rbi",
       impact: "good",
       content: CONTENT,
       jargon: JARGON,
@@ -297,8 +329,8 @@ describe("listPublishedStories / getPublishedStoryById", () => {
     });
     await updateStoryStatusRow(created.id, "published");
 
-    const { data } = await listPublishedStories({ limit: 50, cursor: null, category: "banking" });
-    expect(data.every((s) => s.category === "banking")).toBe(true);
+    const { data } = await listPublishedStories({ limit: 50, cursor: null, category: "banking_rbi" });
+    expect(data.every((s) => s.category === "banking_rbi")).toBe(true);
     expect(data.some((s) => s.id === created.id)).toBe(true);
   });
 
@@ -306,7 +338,7 @@ describe("listPublishedStories / getPublishedStoryById", () => {
     const raw = await seedRaw("feed-not-published");
     const created = await draftStory({
       rawId: raw.id,
-      category: "currency",
+      category: "global_markets",
       impact: "neutral",
       content: CONTENT,
       jargon: JARGON,
@@ -456,7 +488,7 @@ describe("Phase 7: market_news notification broadcast", () => {
       const raw2 = await seedRaw(`draft-${Date.now()}`);
       const draft = await draftStory({
         rawId: raw2.id,
-        category: "inflation",
+        category: "economy_inflation",
         impact: "neutral",
         content: CONTENT,
         jargon: JARGON,
@@ -512,5 +544,277 @@ describe("Phase 7: market_news notification broadcast", () => {
 
       expect(engaged.filter((id) => id === reader.id)).toHaveLength(1);
     });
+  });
+});
+
+// Checkpoint 3 (news-real-source): day-rollover archive + 7-day purge.
+describe("archiveStoriesBeforeToday", () => {
+  it("flips a published story dated before today to archived, leaves today's published story alone", async () => {
+    const oldRaw = await seedRaw(`archive-old-${Date.now()}`);
+    const oldStory = await draftStory({
+      rawId: oldRaw.id,
+      category: "banking_rbi",
+      impact: "neutral",
+      content: CONTENT,
+      jargon: JARGON,
+      outlet: "mock",
+      sourceUrl: oldRaw.url,
+      qualityGrade: "A",
+      adviceLikeWarnings: [],
+      newsDay: "2026-06-01",
+    });
+    await updateStoryStatusRow(oldStory.id, "published");
+
+    const todayRaw = await seedRaw(`archive-today-${Date.now()}`);
+    const todayStory = await draftStory({
+      rawId: todayRaw.id,
+      category: "tax",
+      impact: "neutral",
+      content: CONTENT,
+      jargon: JARGON,
+      outlet: "mock",
+      sourceUrl: todayRaw.url,
+      qualityGrade: "A",
+      adviceLikeWarnings: [],
+      newsDay: "2026-06-08",
+    });
+    await updateStoryStatusRow(todayStory.id, "published");
+
+    const archivedCount = await archiveStoriesBeforeToday("2026-06-08");
+
+    const [refreshedOld] = await db.select().from(newsStories).where(eq(newsStories.id, oldStory.id));
+    const [refreshedToday] = await db.select().from(newsStories).where(eq(newsStories.id, todayStory.id));
+    expect(archivedCount).toBeGreaterThanOrEqual(1);
+    expect(refreshedOld.status).toBe("archived");
+    expect(refreshedToday.status).toBe("published");
+  });
+
+  it("never touches a story staff already hid, or one still in draft", async () => {
+    const hiddenRaw = await seedRaw(`archive-hidden-${Date.now()}`);
+    const hiddenStory = await draftStory({
+      rawId: hiddenRaw.id,
+      category: "scams_fraud",
+      impact: "bad",
+      content: CONTENT,
+      jargon: JARGON,
+      outlet: "mock",
+      sourceUrl: hiddenRaw.url,
+      qualityGrade: "C",
+      adviceLikeWarnings: [],
+      newsDay: "2026-06-01",
+    });
+    await updateStoryStatusRow(hiddenStory.id, "published");
+    await updateStoryStatusRow(hiddenStory.id, "hidden");
+
+    const draftRaw = await seedRaw(`archive-draft-${Date.now()}`);
+    const draftOnlyStory = await draftStory({
+      rawId: draftRaw.id,
+      category: "ipos_new_listings",
+      impact: "neutral",
+      content: CONTENT,
+      jargon: JARGON,
+      outlet: "mock",
+      sourceUrl: draftRaw.url,
+      qualityGrade: "B",
+      adviceLikeWarnings: [],
+      newsDay: "2026-06-01",
+    });
+
+    await archiveStoriesBeforeToday("2026-06-08");
+
+    const [refreshedHidden] = await db.select().from(newsStories).where(eq(newsStories.id, hiddenStory.id));
+    const [refreshedDraft] = await db.select().from(newsStories).where(eq(newsStories.id, draftOnlyStory.id));
+    expect(refreshedHidden.status).toBe("hidden");
+    expect(refreshedDraft.status).toBe("draft");
+  });
+});
+
+describe("purgeOrphanedNewsQuestions (must run before purgeOldNewsStories)", () => {
+  it("deletes a news-generated question whose source story is old AND has no pulse_check_answers", async () => {
+    const raw = await seedRaw(`purge-q-orphan-${Date.now()}`);
+    const story = await draftStory({
+      rawId: raw.id,
+      category: "mutual_funds",
+      impact: "neutral",
+      content: CONTENT,
+      jargon: JARGON,
+      outlet: "mock",
+      sourceUrl: raw.url,
+      qualityGrade: "A",
+      adviceLikeWarnings: [],
+      newsDay: "2026-06-01",
+    });
+    const { question } = await insertDraftStoryWithQuestion({
+      rawId: (await seedRaw(`purge-q-orphan-b-${Date.now()}`)).id,
+      category: "mutual_funds",
+      impact: "neutral",
+      content: CONTENT,
+      jargon: JARGON,
+      outlet: "mock",
+      sourceUrl: raw.url,
+      qualityGrade: "A",
+      adviceLikeWarnings: [],
+      question: QUESTION,
+      newsDay: "2026-06-01",
+    });
+    void story; // the standalone draftStory above isn't the one this question points at
+
+    const deletedCount = await purgeOrphanedNewsQuestions("2026-06-08");
+
+    expect(deletedCount).toBeGreaterThanOrEqual(1);
+    const [row] = await db.select().from(questions).where(eq(questions.id, question.id));
+    expect(row).toBeUndefined();
+  });
+
+  // The actual discriminator (file:line proof): questions.sourceStoryId
+  // IS NOT NULL is set ONLY by insertDraftStoryWithQuestion
+  // (src/server/news/repo.ts) - a lesson/quiz question never sets it
+  // (src/db/schema/questions.ts:59's own comment). This question has no
+  // sourceStoryId at all, simulating a lesson/quiz question, and must
+  // never be touched by the purge regardless of how old anything else is.
+  it("NEVER deletes a question with no sourceStoryId (a lesson/quiz question)", async () => {
+    const [lessonQuestion] = await db
+      .insert(questions)
+      .values({
+        format: "single_select",
+        sourceStoryId: null,
+        prompt: { en: "Lesson Q", hi: "x", hx: "x" },
+        explanation: { en: "x", hi: "x", hx: "x" },
+        payload: { options: [{ en: "A", hi: "x", hx: "x" }, { en: "B", hi: "x", hx: "x" }, { en: "C", hi: "x", hx: "x" }] },
+        answer: { correctIndex: 0 },
+        status: "published",
+      })
+      .returning();
+
+    await purgeOrphanedNewsQuestions("2099-01-01"); // an absurdly future cutoff - would match everything news-generated
+
+    const [row] = await db.select().from(questions).where(eq(questions.id, lessonQuestion.id));
+    expect(row).toBeDefined();
+  });
+
+  it("keeps a news-generated question that still has pulse_check_answers history, even past the cutoff", async () => {
+    const [user] = await db
+      .insert(users)
+      .values({ clerkUserId: uniqueClerkUserId("purge-q-keep"), clerkUpdatedAt: new Date() })
+      .returning();
+    const raw = await seedRaw(`purge-q-keep-${Date.now()}`);
+    const { story, question } = await insertDraftStoryWithQuestion({
+      rawId: raw.id,
+      category: "jobs_skills_startups",
+      impact: "neutral",
+      content: CONTENT,
+      jargon: JARGON,
+      outlet: "mock",
+      sourceUrl: raw.url,
+      qualityGrade: "A",
+      adviceLikeWarnings: [],
+      question: QUESTION,
+      newsDay: "2026-06-01",
+    });
+    await updateStoryStatusRow(story.id, "published");
+    const [edition] = await db.insert(newsEditions).values({ date: "2026-06-01", questionIds: [question.id] }).returning();
+    const [attempt] = await db.insert(pulseCheckAttempts).values({ userId: user.id, editionId: edition.id, status: "completed" }).returning();
+    await db.insert(pulseCheckAnswers).values({
+      attemptId: attempt.id,
+      questionId: question.id,
+      stepIndex: 1,
+      servedAt: new Date(),
+      timerSeconds: 20,
+      servedRevision: 0,
+    });
+
+    const deletedCount = await purgeOrphanedNewsQuestions("2026-06-08");
+
+    const [row] = await db.select().from(questions).where(eq(questions.id, question.id));
+    expect(row).toBeDefined(); // kept, despite being past the cutoff
+    expect(deletedCount).toBe(0);
+  });
+});
+
+describe("purgeOldNewsStories", () => {
+  it("deletes a story dated before the cutoff, cascading news_reads and nulling questions.sourceStoryId", async () => {
+    const [user] = await db
+      .insert(users)
+      .values({ clerkUserId: uniqueClerkUserId("purge-story"), clerkUpdatedAt: new Date() })
+      .returning();
+    const raw = await seedRaw(`purge-story-a-${Date.now()}`);
+    const { story, question } = await insertDraftStoryWithQuestion({
+      rawId: raw.id,
+      category: "global_markets",
+      impact: "neutral",
+      content: CONTENT,
+      jargon: JARGON,
+      outlet: "mock",
+      sourceUrl: raw.url,
+      qualityGrade: "A",
+      adviceLikeWarnings: [],
+      question: QUESTION,
+      newsDay: "2026-06-01",
+    });
+    await updateStoryStatusRow(story.id, "published");
+    await insertReadIfNew(user.id, story.id, 30);
+
+    const deletedCount = await purgeOldNewsStories("2026-06-08");
+
+    expect(deletedCount).toBeGreaterThanOrEqual(1);
+    const [refreshedStory] = await db.select().from(newsStories).where(eq(newsStories.id, story.id));
+    expect(refreshedStory).toBeUndefined();
+    const [refreshedQuestion] = await db.select().from(questions).where(eq(questions.id, question.id));
+    expect(refreshedQuestion.sourceStoryId).toBeNull(); // backlink nulled, question itself kept
+  });
+
+  it("never touches a story at or after the cutoff", async () => {
+    const raw = await seedRaw(`purge-story-keep-${Date.now()}`);
+    const story = await draftStory({
+      rawId: raw.id,
+      category: "upi_digital_payments",
+      impact: "neutral",
+      content: CONTENT,
+      jargon: JARGON,
+      outlet: "mock",
+      sourceUrl: raw.url,
+      qualityGrade: "A",
+      adviceLikeWarnings: [],
+      newsDay: "2026-06-10",
+    });
+
+    await purgeOldNewsStories("2026-06-08");
+
+    const [refreshed] = await db.select().from(newsStories).where(eq(newsStories.id, story.id));
+    expect(refreshed).toBeDefined();
+  });
+});
+
+describe("purgeOldNewsRaw", () => {
+  it("deletes a raw item created before the cutoff", async () => {
+    const externalId = `purge-raw-old-${Date.now()}`;
+    const [oldRaw] = await db
+      .insert(newsRaw)
+      .values({
+        source: "mock",
+        externalId,
+        url: `https://example.com/${externalId}`,
+        headline: "H",
+        summary: "S",
+        publishedAt: new Date(),
+        payload: {},
+        createdAt: new Date("2026-01-01T00:00:00.000Z"),
+      })
+      .returning();
+
+    const deletedCount = await purgeOldNewsRaw(new Date("2026-06-01T00:00:00.000Z"));
+
+    expect(deletedCount).toBeGreaterThanOrEqual(1);
+    const [refreshed] = await db.select().from(newsRaw).where(eq(newsRaw.id, oldRaw.id));
+    expect(refreshed).toBeUndefined();
+  });
+
+  it("never touches a raw item created at or after the cutoff", async () => {
+    const raw = await seedRaw(`purge-raw-keep-${Date.now()}`);
+
+    await purgeOldNewsRaw(new Date("2020-01-01T00:00:00.000Z")); // a cutoff in the past - raw is newer
+
+    const [refreshed] = await db.select().from(newsRaw).where(eq(newsRaw.id, raw.id));
+    expect(refreshed).toBeDefined();
   });
 });

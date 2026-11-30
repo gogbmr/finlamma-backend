@@ -23,7 +23,7 @@ export type NewsStoryDetail = {
   qualityGradeOverride: "A" | "B" | "C" | null;
   featured: boolean;
   adviceLikeWarnings: string[] | null;
-  status: "draft" | "published" | "hidden";
+  status: "draft" | "published" | "hidden" | "archived";
   topicName: string;
   publishedAt: Date | null;
 };

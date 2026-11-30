@@ -34,7 +34,7 @@ const STAFF = { id: "staff_1", roleId: "role_1" };
 const STORY = {
   id: "story_1",
   topicId: null,
-  category: "rbi_rates" as const,
+  category: "banking_rbi" as const,
   impact: "neutral" as const,
   content: {
     headline: { en: "RBI cuts rates", hi: "a", hx: "a" },
