@@ -135,6 +135,27 @@ describe("updateDoubtZoneAccessSettings", () => {
       }),
     );
   });
+
+  // doubt-zone-reply-tuning PART C: a learner's real Clerk email is always
+  // lowercase/trimmed - a staff-typed/pasted entry with different case or
+  // stray whitespace must still match it, so the STORED row is normalized
+  // regardless of what staff submitted.
+  it("trims, lowercases, and dedupes allowlistEmails before saving", async () => {
+    mockGetSettingJson.mockResolvedValueOnce(DEFAULT_DOUBT_ZONE_ACCESS_SETTINGS);
+    const submitted = {
+      enabledForEveryone: false,
+      allowlistEmails: [" Deepakbmr07@Gmail.com ", "deepakbmr07@gmail.com", "Other@Example.com"],
+    };
+
+    const result = await updateDoubtZoneAccessSettings(ACTOR, submitted, META);
+
+    const expected = { enabledForEveryone: false, allowlistEmails: ["deepakbmr07@gmail.com", "other@example.com"] };
+    expect(result).toEqual(expected);
+    expect(mockSetSettingJson).toHaveBeenCalledWith(DOUBT_ZONE_ACCESS_SETTINGS_KEY, expected, expect.any(String));
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: { previous: DEFAULT_DOUBT_ZONE_ACCESS_SETTINGS, next: expected } }),
+    );
+  });
 });
 
 describe("isDoubtZoneEnabledForUser", () => {
@@ -176,6 +197,32 @@ describe("isDoubtZoneEnabledForUser", () => {
 
     expect(await isDoubtZoneEnabledForUser(null)).toBe(false);
     expect(mockIsActiveStaffEmail).toHaveBeenCalledWith(null);
+  });
+
+  // doubt-zone-reply-tuning PART C: the comparison itself must be
+  // case/whitespace-insensitive, on BOTH sides - the incoming email (a
+  // learner's real Clerk email is always clean, but this must not rely on
+  // that) and the stored list (a row saved before this fix, or edited
+  // directly in the DB, must still match).
+  // No leading/trailing whitespace here deliberately - the stored row goes
+  // through DoubtZoneAccessSettingsSchema's z.string().email() on every
+  // read, which rejects a padded string outright (falling the whole
+  // settings read back to defaults, a separate and already-safe fail-
+  // closed behavior, not something this PART C fix changes). A different
+  // CASE alone, with no padding, is the real scenario this fix is for.
+  it("matches even when the stored list has different case than a clean incoming email", async () => {
+    mockGetSettingJson.mockResolvedValueOnce({
+      enabledForEveryone: false,
+      allowlistEmails: ["Deepakbmr07@Gmail.com"],
+    });
+
+    expect(await isDoubtZoneEnabledForUser("deepakbmr07@gmail.com")).toBe(true);
+  });
+
+  it("matches even when the incoming email has different case/whitespace than a clean stored entry", async () => {
+    mockGetSettingJson.mockResolvedValueOnce({ enabledForEveryone: false, allowlistEmails: ["deepakbmr07@gmail.com"] });
+
+    expect(await isDoubtZoneEnabledForUser(" Deepakbmr07@Gmail.com ")).toBe(true);
   });
 });
 

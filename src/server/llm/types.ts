@@ -40,7 +40,12 @@ export type LlmChatMessage = { role: "user" | "assistant"; content: string };
 
 export type LlmUsage = { promptTokens: number; completionTokens: number };
 
-export type LlmStreamResult = { aborted: boolean; text: string; usage: LlmUsage };
+// finishReason: same Groq/OpenAI "stop"/"length"/etc shape as
+// LlmToolCallResult's, null for Anthropic's stream only when the circuit
+// breaker aborted it before a stop_reason was ever assigned (doubt-zone-
+// reply-tuning - same truncation signature news drafting already uses
+// this field for, "length" means the reply cap was hit mid-generation).
+export type LlmStreamResult = { aborted: boolean; text: string; usage: LlmUsage; finishReason: string | null };
 
 // Thrown by a provider client specifically for HTTP 429. Callers never
 // retry on this internally (news relies on Inngest's own step retry/

@@ -36,6 +36,24 @@ export type DoubtZoneReplyOutcome =
   | { kind: "ok"; text: string }
   | { kind: "cut_for_advice_language"; partialText: string; matchedPhrases: string[] };
 
+// Measured against 5 real test messages on 2026-12-01 (SIP question, an
+// IPO-advice question, a phone-number message, a distress message, an
+// off-topic question), with the shortened prompt.ts rules and
+// reasoningEffort: "low" below already applied (temporary local script,
+// deleted after use - see the PR description for the full table).
+// finish_reason was "stop" (never "length") on all 5, with completions of
+// 89/84/78/83/40 tokens - comfortably under 400 even on the longest real
+// reply, since short answers (2-4 sentences, ~70 words) never come close
+// to needing what 1024 allowed.
+const REPLY_MAX_TOKENS = 400;
+
+// console.groq.com/docs/reasoning - gpt-oss models default to "medium"
+// reasoning_effort, which spends part of max_tokens on hidden reasoning
+// before the visible reply starts (fix-news-groq-drafting's root cause,
+// applied here too). "low" is the lowest Groq exposes; a short, direct
+// teen-friendly chat reply doesn't need "medium"'s deeper reasoning.
+const REASONING_EFFORT = "low" as const;
+
 // Streams the main chat reply, calling onDelta with the accumulated text so
 // far as it grows (the caller forwards this to the client, e.g. over SSE).
 // Goes through src/server/llm/provider.ts's streamLlmChatReply, which
@@ -59,7 +77,8 @@ export async function streamDoubtZoneReply(
     outcome = await streamLlmChatReply({
       systemPrompt: input.systemPrompt,
       messages: input.messages,
-      maxTokens: 1024,
+      maxTokens: REPLY_MAX_TOKENS,
+      reasoningEffort: REASONING_EFFORT,
       onDelta: (accumulated) => {
         if (cutMatches) return { abort: true };
         const matches = findAllDoubtZoneAdvicePhrases(accumulated);

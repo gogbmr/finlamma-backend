@@ -144,6 +144,11 @@ export async function streamGroqChatReply(opts: {
   systemPrompt: string;
   messages: LlmChatMessage[];
   maxTokens: number;
+  // console.groq.com/docs/reasoning - same news-drafting truncation lesson
+  // applied to the chat reply (doubt-zone-reply-tuning): "medium" (Groq's
+  // default when omitted) spends part of max_tokens on hidden reasoning
+  // before the visible reply even starts.
+  reasoningEffort?: LlmReasoningEffort;
   onDelta: (accumulatedText: string) => { abort: boolean };
 }): Promise<LlmStreamResult> {
   const controller = new AbortController();
@@ -155,6 +160,7 @@ export async function streamGroqChatReply(opts: {
       stream: true,
       stream_options: { include_usage: true },
       messages: [{ role: "system", content: opts.systemPrompt }, ...opts.messages],
+      ...(opts.reasoningEffort ? { reasoning_effort: opts.reasoningEffort } : {}),
     },
     controller.signal,
   );
@@ -163,6 +169,7 @@ export async function streamGroqChatReply(opts: {
   let accumulated = "";
   let aborted = false;
   let usage: LlmUsage = { promptTokens: 0, completionTokens: 0 };
+  let finishReason: string | null = null;
 
   for await (const line of iterateSseLines(response.body)) {
     if (!line.startsWith("data: ")) continue;
@@ -170,7 +177,7 @@ export async function streamGroqChatReply(opts: {
     if (payload === "[DONE]") break;
 
     let chunk: {
-      choices?: Array<{ delta?: { content?: string } }>;
+      choices?: Array<{ delta?: { content?: string }; finish_reason?: string | null }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
     try {
@@ -181,7 +188,10 @@ export async function streamGroqChatReply(opts: {
 
     if (chunk.usage) usage = usageFromResponse(chunk.usage);
 
-    const delta = chunk.choices?.[0]?.delta?.content;
+    const choice = chunk.choices?.[0];
+    if (choice?.finish_reason) finishReason = choice.finish_reason;
+
+    const delta = choice?.delta?.content;
     if (!delta) continue;
     accumulated += delta;
 
@@ -193,5 +203,5 @@ export async function streamGroqChatReply(opts: {
     }
   }
 
-  return { aborted, text: accumulated, usage };
+  return { aborted, text: accumulated, usage, finishReason };
 }
