@@ -15,6 +15,7 @@ import {
   LlmRateLimitedError,
   type LlmChatMessage,
   type LlmProviderKind,
+  type LlmReasoningEffort,
   type LlmStreamResult,
   type LlmToolCallResult,
   type LlmToolChoice,
@@ -63,12 +64,23 @@ function resolveLlmConfig(kind: LlmCallKind): ResolvedLlmConfig {
 
 export async function callLlmToolChoice(
   kind: LlmCallKind,
-  opts: { systemPrompt: string; userContent: string; tools: LlmToolDef[]; toolChoice: LlmToolChoice; maxTokens: number },
+  opts: {
+    systemPrompt: string;
+    userContent: string;
+    tools: LlmToolDef[];
+    toolChoice: LlmToolChoice;
+    maxTokens: number;
+    reasoningEffort?: LlmReasoningEffort;
+  },
 ): Promise<LlmToolCallResult> {
   const cfg = resolveLlmConfig(kind);
   const callOpts = { apiKey: cfg.apiKey, model: cfg.model, ...opts };
   return cfg.provider === "groq" ? callGroqToolChoice(callOpts) : callAnthropicToolChoice(callOpts);
 }
+
+export type LlmStructuredOutcome<T> =
+  | { ok: true; result: T; usage: LlmUsage; finishReason: string | null }
+  | { ok: false; lastError: string };
 
 // Structured-output calls validated with zod: invalid -> retry once ->
 // fail safely. `validate` returns null for "didn't match the expected
@@ -80,29 +92,43 @@ export async function callLlmToolChoice(
 // LlmRateLimitedError (429) is never retried here, on either attempt, and
 // always propagates immediately (news relies on Inngest's own step retry/
 // backoff for that; Doubt Zone's existing catch-all failure path already
-// produces its "try again" fallback regardless of cause).
+// produces its "try again" fallback regardless of cause). On total
+// failure, `lastError` carries a short, secret-free summary (never the raw
+// API key or request body) of the LAST attempt's problem, so a caller that
+// wants to persist why (news_raw.last_draft_error, fix-news-groq-drafting)
+// has something real to store instead of just "it failed".
 export async function callLlmToolChoiceWithRetry<T>(
   kind: LlmCallKind,
-  opts: { systemPrompt: string; userContent: string; tools: LlmToolDef[]; toolChoice: LlmToolChoice; maxTokens: number },
+  opts: {
+    systemPrompt: string;
+    userContent: string;
+    tools: LlmToolDef[];
+    toolChoice: LlmToolChoice;
+    maxTokens: number;
+    reasoningEffort?: LlmReasoningEffort;
+  },
   validate: (result: LlmToolCallResult) => T | null,
-): Promise<{ result: T; usage: LlmUsage } | null> {
+): Promise<LlmStructuredOutcome<T>> {
+  let lastError = "unknown error";
   for (let attempt = 1; attempt <= 2; attempt++) {
     let callResult: LlmToolCallResult;
     try {
       callResult = await callLlmToolChoice(kind, opts);
     } catch (err) {
       if (err instanceof LlmRateLimitedError) throw err;
-      if (attempt === 2) return null;
+      lastError = err instanceof Error ? err.message : String(err);
+      if (attempt === 2) return { ok: false, lastError };
       logInternalError(`llm.${kind}_call_failed`, err instanceof Error ? err : new Error(String(err)));
       continue;
     }
 
     const valid = validate(callResult);
-    if (valid !== null) return { result: valid, usage: callResult.usage };
-    if (attempt === 2) return null;
+    if (valid !== null) return { ok: true, result: valid, usage: callResult.usage, finishReason: callResult.finishReason };
+    lastError = `structured output failed validation (finish_reason=${callResult.finishReason})`;
+    if (attempt === 2) return { ok: false, lastError };
     logInternalError(`llm.${kind}_structured_output_invalid`, new Error("first attempt failed validation - retrying once"));
   }
-  return null;
+  return { ok: false, lastError };
 }
 
 // Doubt Zone's only streaming consumer - always resolves the "chat" kind

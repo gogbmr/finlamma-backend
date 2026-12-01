@@ -206,6 +206,21 @@ export default async function NewsDeskPage({
             value: "NewsData.io",
             hint: "D50 resolved (Phase 1) - falls back to mock fixtures in local dev/tests",
           },
+          {
+            label: "Draft failed",
+            value: kpis.draftFailedCount.toLocaleString("en-IN"),
+            hint: "Gave up after 2 failed attempts (fix-news-groq-drafting) - never retried again",
+          },
+          {
+            label: "Pending retry",
+            value: kpis.pendingRetryCount.toLocaleString("en-IN"),
+            hint: "Failed at least once, will be retried on tomorrow's run",
+          },
+          {
+            label: "Budget-skipped",
+            value: kpis.budgetExhaustedCount.toLocaleString("en-IN"),
+            hint: "Cut off by the daily token budget guard before drafting was even attempted",
+          },
         ]}
       />
 

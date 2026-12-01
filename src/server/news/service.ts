@@ -4,6 +4,7 @@ import type { requestMeta } from "@/lib/http";
 import { decodeCursor, encodeCursor, logInternalError } from "@/lib/http";
 import { istDateString } from "@/lib/ist-date";
 import { getSettingJson, setSettingJson } from "@/lib/settings";
+import { LlmRateLimitedError } from "@/server/llm/types";
 import { notifyUser } from "@/server/notifications/service";
 import { isFormatAppRenderable } from "@/server/questions/schemas";
 import { findAdviceLikePhrases } from "@/server/trading/advice-language";
@@ -34,8 +35,10 @@ import {
   listRecentlyEngagedNewsReaderIds,
   listRecentNewsEvents,
   listUndraftedRaw,
+  getNewsDraftFailureCounts,
   markRawItemSkipped,
   markStoryNotified,
+  recordDraftFailure,
   type NewsFeedCursor,
   updateStoryQualityOverrideRow,
   updateStoryStatusRow,
@@ -90,10 +93,16 @@ export async function ingestLatestNews(): Promise<{ inserted: number }> {
   return { inserted: inserted.length };
 }
 
+// usage (fix-news-groq-drafting item 5): real tokens spent on this item,
+// present even for a "skipped" (rejected) outcome - that's still a real,
+// token-costing API call. Absent on "failed" ONLY when the call never
+// returned a usable response at all (e.g. a thrown network error before
+// any usage was ever reported) - draftNewsStoryFromRaw still reports
+// whatever usage it has whenever a response came back at all.
 export type DraftOneRawItemResult =
-  | { outcome: "drafted"; storyId: string }
-  | { outcome: "skipped"; reason: string }
-  | { outcome: "failed" };
+  | { outcome: "drafted"; storyId: string; usage: { promptTokens: number; completionTokens: number } }
+  | { outcome: "skipped"; reason: string; usage: { promptTokens: number; completionTokens: number } }
+  | { outcome: "failed"; usage: null };
 
 // One raw item -> one draft news_stories row, quality-graded, advice-
 // language-checked, then AUTO-PUBLISHED - OR, if the AI drafting step
@@ -118,7 +127,7 @@ export type DraftOneRawItemResult =
 // step.run() - independent retries, and no single oversized step that
 // could time out processing every pending item in one go.
 export async function draftOneRawItem(
-  raw: RawNewsItem & { id: string; source: string },
+  raw: RawNewsItem & { id: string; source: string; draftAttempts: number },
   newsDay: string,
 ): Promise<DraftOneRawItemResult> {
   try {
@@ -126,7 +135,7 @@ export async function draftOneRawItem(
 
     if (result.rejected) {
       await markRawItemSkipped(raw.id, result.reason, result.explanation);
-      return { outcome: "skipped", reason: result.reason };
+      return { outcome: "skipped", reason: result.reason, usage: result.usage };
     }
     const draft = result.draft;
 
@@ -176,10 +185,29 @@ export async function draftOneRawItem(
       metadata: { category: draft.category, qualityGrade, adviceLikeWarningCount: adviceLikeWarnings.length },
     });
 
-    return { outcome: "drafted", storyId: story.id };
+    return { outcome: "drafted", storyId: story.id, usage: result.usage };
   } catch (err) {
+    // fix-news-groq-drafting item 4: a 429 must reach Inngest's own step
+    // retry/backoff (news-daily-edition.ts wraps each item's call in its
+    // own step.run()) rather than being swallowed here into a silent
+    // "failed" - that was the real bug: today's pacing/retry design was
+    // already correct at the provider.ts layer (never retries a 429
+    // internally), but this blanket catch threw it away before Inngest
+    // ever got a chance to retry the step.
+    if (err instanceof LlmRateLimitedError) throw err;
+
     logInternalError("news.draft_failed", err);
-    return { outcome: "failed" };
+    // fix-news-groq-drafting item 6: give up after 2 failed attempts
+    // (each attempt here already includes ai.ts's own internal retry-once,
+    // so this is up to 4 raw API calls total before giving up) - mark
+    // skipped with a reason a human can see in the admin pipeline, rather
+    // than retrying forever with no record but a console.error line.
+    const errorSummary = err instanceof Error ? err.message : String(err);
+    const newAttemptCount = await recordDraftFailure(raw.id, errorSummary);
+    if (newAttemptCount >= 2) {
+      await markRawItemSkipped(raw.id, "draft_failed", errorSummary.slice(0, 500));
+    }
+    return { outcome: "failed", usage: null };
   }
 }
 
@@ -374,12 +402,18 @@ export async function getNewsAuditLogForAdmin(limit = 25) {
   return listRecentNewsEvents(limit);
 }
 
+// fix-news-groq-drafting item 6: sequential awaits, not Promise.all - this
+// was already at 3 concurrent DB calls before this phase added a 4th
+// (getNewsDraftFailureCounts), and CLAUDE.md rule 15 draws the line at 3.
+// This function is itself one of 7 tasks the News Desk page already runs
+// through runWithConcurrencyLimit (page.tsx), so a Promise.all in here
+// would compound with that outer concurrency rather than add cleanly.
+// KPI tiles aren't latency-sensitive enough to need the connections.
 export async function getNewsKpisForAdmin() {
-  const [statusCounts, ingested, undrafted] = await Promise.all([
-    getStoryStatusCounts(),
-    getRawIngestedCount(),
-    getUndraftedRawCount(),
-  ]);
+  const statusCounts = await getStoryStatusCounts();
+  const ingested = await getRawIngestedCount();
+  const undrafted = await getUndraftedRawCount();
+  const failureCounts = await getNewsDraftFailureCounts();
   return {
     ingestedCount: ingested,
     undraftedCount: undrafted,
@@ -387,6 +421,12 @@ export async function getNewsKpisForAdmin() {
     publishedCount: statusCounts.published,
     hiddenCount: statusCounts.hidden,
     archivedCount: statusCounts.archived,
+    // fix-news-groq-drafting items 6+7: surfaces the new failure-tracking
+    // columns in the admin pipeline, so a run of silent 429s/truncations
+    // shows up as a number on the page instead of only in logs.
+    pendingRetryCount: failureCounts.pendingRetryCount,
+    draftFailedCount: failureCounts.draftFailedCount,
+    budgetExhaustedCount: failureCounts.budgetExhaustedCount,
   };
 }
 

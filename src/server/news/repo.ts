@@ -67,6 +67,26 @@ export async function markRawItemSkipped(
   await db.update(newsRaw).set({ skippedReason: reason, skippedExplanation: explanation }).where(eq(newsRaw.id, rawId));
 }
 
+// fix-news-groq-drafting: records one genuine drafting failure (never for
+// an LlmRateLimitedError - that's an Inngest-step-retry concern handled
+// before this is ever called, see news-daily-edition.ts) and returns the
+// new attempt count, so the caller (draftOneRawItem, service.ts) can
+// decide whether to give up (2 attempts) and call markRawItemSkipped with
+// reason "draft_failed". errorSummary is already a short, secret-free
+// string (provider.ts's lastError) - never the raw request/response body.
+export async function recordDraftFailure(rawId: string, errorSummary: string): Promise<number> {
+  const [row] = await db
+    .update(newsRaw)
+    .set({
+      draftAttempts: sql`${newsRaw.draftAttempts} + 1`,
+      lastDraftError: errorSummary.slice(0, 500),
+      lastDraftFailedAt: new Date(),
+    })
+    .where(eq(newsRaw.id, rawId))
+    .returning({ draftAttempts: newsRaw.draftAttempts });
+  return row?.draftAttempts ?? 0;
+}
+
 // Inserts the draft story AND its bundled AI-drafted "Quick Check" MCQ
 // (src/server/news/ai.ts) atomically - CLAUDE.md rule 5 (multi-table
 // writes in one transaction), so a failure between the two inserts never
@@ -202,6 +222,28 @@ export async function getUndraftedRawCount() {
     .leftJoin(newsStories, eq(newsStories.rawId, newsRaw.id))
     .where(isNull(newsStories.id));
   return Number(row?.n ?? 0);
+}
+
+// fix-news-groq-drafting item 6: the admin pipeline's failed/skipped KPI
+// tiles. "Pending retry" is draftAttempts > 0 but not yet given up
+// (skippedReason still null) - a real failure the daily job will retry
+// tomorrow, not a dead item. The other two are terminal: draftOneRawItem
+// gave up after 2 attempts, or the daily budget guard cut it off
+// (news-daily-edition.ts) before a draft was ever attempted today. One
+// grouped query (count(*) filter) instead of three separate COUNTs.
+export async function getNewsDraftFailureCounts() {
+  const [row] = await db
+    .select({
+      pendingRetryCount: sql<number>`count(*) filter (where ${newsRaw.draftAttempts} > 0 and ${newsRaw.skippedReason} is null)`,
+      draftFailedCount: sql<number>`count(*) filter (where ${newsRaw.skippedReason} = 'draft_failed')`,
+      budgetExhaustedCount: sql<number>`count(*) filter (where ${newsRaw.skippedReason} = 'daily_budget_exhausted')`,
+    })
+    .from(newsRaw);
+  return {
+    pendingRetryCount: Number(row?.pendingRetryCount ?? 0),
+    draftFailedCount: Number(row?.draftFailedCount ?? 0),
+    budgetExhaustedCount: Number(row?.budgetExhaustedCount ?? 0),
+  };
 }
 
 export type NewsFeedCursor = { publishedAt: string; id: string };

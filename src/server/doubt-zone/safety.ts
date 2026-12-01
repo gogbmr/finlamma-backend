@@ -85,7 +85,7 @@ export async function classifyMessageSafety(messageText: string): Promise<Safety
     },
   );
 
-  if (!outcome) {
+  if (!outcome.ok) {
     throw new AppError("SERVICE_UNAVAILABLE", "Safety classifier did not return a usable classification");
   }
   return outcome.result;

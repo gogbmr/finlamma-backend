@@ -3,7 +3,7 @@ import { logInternalError } from "@/lib/http";
 import { callLlmToolChoiceWithRetry } from "@/server/llm/provider";
 import type { LlmToolDef } from "@/server/llm/types";
 import type { RawNewsItem } from "./providers/types";
-import { NewsDraftAiOutputSchema, NewsDraftRejectionSchema, type NewsDraftResult } from "./schemas";
+import { NewsDraftAiOutputSchema, NewsDraftRejectionSchema, type NewsDraftOutcome, type NewsDraftResult } from "./schemas";
 
 // CLAUDE.md rule 11: every AI-drafted story is a draft (news_stories.status
 // defaults to "draft") until a staff member publishes it - this module only
@@ -36,7 +36,13 @@ const SUBMIT_DRAFT_TOOL: LlmToolDef = {
         properties: {
           headline: LOCALIZED_TEXT_SCHEMA,
           summary: LOCALIZED_TEXT_SCHEMA,
-          body: { type: "array", items: LOCALIZED_TEXT_SCHEMA, minItems: 2, maxItems: 4 },
+          // fix-news-groq-drafting: tightened from 2-4 to 1-2 - a real
+          // output-truncation bug traced to gpt-oss-20b running out of its
+          // output-token budget mid-generation (reasoning tokens eating
+          // into the same budget, plus a genuinely long 3-language, up-to-
+          // 4-paragraph draft). Shorter body is the content-side half of
+          // the fix; reasoningEffort: "low" below is the other half.
+          body: { type: "array", items: LOCALIZED_TEXT_SCHEMA, minItems: 1, maxItems: 2 },
         },
         required: ["headline", "summary", "body"],
         additionalProperties: false,
@@ -133,10 +139,12 @@ Call reject_news_item instead of drafting, with one of these reasons, when the i
   write a real explainer without inventing numbers, names or details that aren't there.
 
 Otherwise, call submit_news_draft:
-- Write a 2-3 paragraph simplified explainer in English (en), Hindi (hi), and Hinglish (hx - Hindi
-  content written in Latin script, casual tone). Write ONLY from the facts actually present in the
-  given title/description - never invent a number, name or date that isn't in the source; if the
-  source is thin, keep the explainer short rather than padding it with speculation.
+- Write a SHORT simplified explainer - at most 2 short paragraphs (1 is fine if the story is
+  simple) - in English (en), Hindi (hi), and Hinglish (hx - Hindi content written in Latin script,
+  casual tone). Write ONLY from the facts actually present in the given title/description - never
+  invent a number, name or date that isn't in the source; if the source is thin, keep the explainer
+  short rather than padding it with speculation. Be concise - a learner should be able to read the
+  whole thing in under 30 seconds.
 - Write a one-line summary in all three languages.
 - Pick exactly ONE finance/economics jargon term that appears in or is directly relevant to this
   story (e.g. "repo rate", "inflation", "IPO") and explain it in one simple sentence, in all three
@@ -157,13 +165,30 @@ Otherwise, call submit_news_draft:
 
 Do not include any other text in your response.`;
 
-// Output tokens capped lower than before (was 2048) - free-llm-groq:
-// the free tier's daily token budget is tight enough (200K TPD) that a
-// single day's ~50-item sweep needs a deliberately small per-call ceiling,
-// not just whatever the model would otherwise use. 1200 is comfortably
-// above what a 2-3 paragraph x3-language draft + a 3-language jargon term +
-// a 3-language 3-option question actually needs.
-const MAX_OUTPUT_TOKENS = 1200;
+// Measured against 3 real undrafted items on 2026-12-01, with this file's
+// shortened body (1-2 paragraphs) and reasoningEffort already applied
+// (temporary local script, deleted after use - see the PR description for
+// the full table). 2000 still truncated on 1 of 3 real calls (same
+// "tool_use_failed: Failed to parse tool call arguments as JSON" 400 this
+// branch is fixing). 2500 and 3000 both finished all 3 calls; 2500 is the
+// lower of the two with real headroom to spare - the largest actual
+// completion observed across every successful call (at any candidate) was
+// 1189 tokens, comfortably under 2500.
+const MAX_OUTPUT_TOKENS = 2500;
+
+// console.groq.com/docs/reasoning: openai/gpt-oss models default to
+// "medium" reasoning_effort, which spends part of max_tokens on hidden
+// reasoning BEFORE the actual tool-call output even starts - confirmed as
+// a real contributor to the truncation above (two of three real test
+// calls returned a "did not call a tool" 400 on their FIRST attempt, an
+// empty generation, consistent with reasoning alone exhausting the
+// budget). "low" is the lowest level Groq exposes; a forced single-tool
+// classification-style call like this doesn't need "medium"'s deeper
+// reasoning to write a short, factual explainer from the given headline/
+// summary - this is news-drafting-specific (not applied to Doubt Zone's
+// chat/safety calls, see docs on that call path for why their risk
+// profile differs).
+const REASONING_EFFORT = "low" as const;
 
 export async function draftNewsStoryFromRaw(raw: RawNewsItem): Promise<NewsDraftResult> {
   // Input is title + description only (raw.headline/raw.summary) - never
@@ -181,8 +206,9 @@ export async function draftNewsStoryFromRaw(raw: RawNewsItem): Promise<NewsDraft
       tools: [SUBMIT_DRAFT_TOOL, REJECT_NEWS_ITEM_TOOL],
       toolChoice: { type: "any" },
       maxTokens: MAX_OUTPUT_TOKENS,
+      reasoningEffort: REASONING_EFFORT,
     },
-    (toolCall): NewsDraftResult | null => {
+    (toolCall): NewsDraftOutcome | null => {
       if (toolCall.toolName === "reject_news_item") {
         const parsed = NewsDraftRejectionSchema.safeParse(toolCall.input);
         if (!parsed.success) return null;
@@ -197,10 +223,13 @@ export async function draftNewsStoryFromRaw(raw: RawNewsItem): Promise<NewsDraft
     },
   );
 
-  if (!outcome) {
-    logInternalError("news.ai_draft_shape_invalid_after_retry", new Error(`raw item ${raw.externalId}`));
-    throw new AppError("SERVICE_UNAVAILABLE", "News drafting model returned a malformed response twice in a row");
+  if (!outcome.ok) {
+    logInternalError("news.ai_draft_shape_invalid_after_retry", new Error(`raw item ${raw.externalId}: ${outcome.lastError}`));
+    // lastError is already a short, secret-free summary (provider.ts) -
+    // safe to put in a thrown message that draftOneRawItem (service.ts)
+    // persists to news_raw.last_draft_error (fix-news-groq-drafting item 6).
+    throw new AppError("SERVICE_UNAVAILABLE", `News drafting failed twice in a row: ${outcome.lastError}`);
   }
 
-  return outcome.result;
+  return { ...outcome.result, usage: outcome.usage };
 }

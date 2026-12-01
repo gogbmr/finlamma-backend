@@ -7,6 +7,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import {
   LlmRateLimitedError,
   type LlmChatMessage,
+  type LlmReasoningEffort,
   type LlmStreamResult,
   type LlmToolCallResult,
   type LlmToolChoice,
@@ -38,6 +39,9 @@ export async function callAnthropicToolChoice(opts: {
   tools: LlmToolDef[];
   toolChoice: LlmToolChoice;
   maxTokens: number;
+  // Groq-only (gpt-oss reasoning_effort) - no Anthropic equivalent, so
+  // this is accepted (for a shared call-site signature) and ignored.
+  reasoningEffort?: LlmReasoningEffort;
 }): Promise<LlmToolCallResult> {
   const client = new Anthropic({ apiKey: opts.apiKey });
 
@@ -57,9 +61,12 @@ export async function callAnthropicToolChoice(opts: {
   }
 
   const toolUse = response.content.find((block): block is Anthropic.ToolUseBlock => block.type === "tool_use");
-  if (!toolUse) throw new Error("Anthropic response did not include a tool call");
+  if (!toolUse) throw new Error(`Anthropic response did not include a tool call (stop_reason=${response.stop_reason})`);
 
-  return { toolName: toolUse.name, input: toolUse.input, usage: usageFrom(response.usage) };
+  // stop_reason "max_tokens" is Anthropic's own equivalent of Groq's
+  // finish_reason "length" - the same truncation signature, surfaced the
+  // same way regardless of provider.
+  return { toolName: toolUse.name, input: toolUse.input, usage: usageFrom(response.usage), finishReason: response.stop_reason };
 }
 
 export async function streamAnthropicChatReply(opts: {

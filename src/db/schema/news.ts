@@ -57,8 +57,18 @@ export const newsStoryStatusEnum = pgEnum("news_story_status", ["draft", "publis
 export const newsDeskPickKindEnum = pgEnum("news_desk_pick_kind", ["desk_pick", "exam_alert", "scam_watch"]);
 // Pre-publish safety gate (chat history, 2026-11-30): the AI drafting call's
 // only other outcome besides a draft - see src/server/news/ai.ts's
-// reject_news_item tool. Kept as its own enum, not free text, so it mirrors
-// NewsRejectionReasonSchema (src/server/news/schemas.ts) exactly.
+// reject_news_item tool. The first six values mirror
+// NewsRejectionReasonSchema (src/server/news/schemas.ts) exactly - that
+// schema deliberately stays at six, since it validates what the MODEL
+// itself can choose. The DB enum is a superset: "draft_failed" and
+// "daily_budget_exhausted" (fix-news-groq-drafting):
+// unlike the six AI-suitability reasons above (the model itself chose to
+// reject the item), these two are set by OUR OWN code, never the model -
+// "draft_failed" once draftAttempts below reaches its 2-try limit with a
+// genuine output/validation failure each time; "daily_budget_exhausted"
+// for a leftover item the daily job never got to before hitting its
+// estimated-token ceiling for the day (never retried tomorrow - by then
+// it's stale, see news-daily-edition.ts).
 export const newsRejectionReasonEnum = pgEnum("news_rejection_reason", [
   "not_finance_related",
   "unsuitable_for_minors",
@@ -66,6 +76,8 @@ export const newsRejectionReasonEnum = pgEnum("news_rejection_reason", [
   "party_politics",
   "unverified_rumour",
   "facts_too_thin",
+  "draft_failed",
+  "daily_budget_exhausted",
 ]);
 
 // Raw ingested items - never learner-visible, no status field at all. Source
@@ -90,6 +102,18 @@ export const newsRaw = pgTable(
     // ever created for it, it can never be published either.
     skippedReason: newsRejectionReasonEnum("skipped_reason"),
     skippedExplanation: text("skipped_explanation"),
+    // fix-news-groq-drafting: failure tracking, additive. draftAttempts
+    // counts genuine drafting failures only (a thrown LlmRateLimitedError
+    // is NOT counted here - that's an Inngest-step-retry concern, see
+    // news-daily-edition.ts, not a content/validation failure). Once it
+    // reaches 2, the item is marked skippedReason="draft_failed" and never
+    // attempted again. lastDraftError is a short, secret-free summary
+    // (never the raw request/response body or API key - see provider.ts's
+    // own comment on what `lastError` is allowed to contain) kept purely
+    // for a human looking at the pipeline; not used in any decision logic.
+    draftAttempts: integer("draft_attempts").default(0).notNull(),
+    lastDraftError: text("last_draft_error"),
+    lastDraftFailedAt: timestamp("last_draft_failed_at", { withTimezone: true }),
   },
   (t) => [uniqueIndex("news_raw_source_external_id_idx").on(t.source, t.externalId)],
 ).enableRLS();
