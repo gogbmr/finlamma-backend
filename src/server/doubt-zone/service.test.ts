@@ -69,7 +69,7 @@ const {
   streamReplyAndPersist,
 } = await import("./service");
 
-const USER = { id: "user_1", language: "en" as const };
+const USER = { id: "user_1", language: "en" as const, email: "learner@example.com" };
 const META = { ip: "1.2.3.4", userAgent: "test-agent" };
 const THREAD = {
   id: "thread_1",
@@ -316,6 +316,24 @@ describe("prepareMessage", () => {
     if (result.kind === "needs_reply") {
       expect(result.systemPrompt).toContain("Warm and encouraging.");
       expect(result.chatMessages.at(-1)).toEqual({ role: "user", content: "What is a mutual fund?" });
+    }
+  });
+
+  // The user's explicit requirement: never send a learner's phone/email/
+  // Aadhaar/PAN-like numbers or addresses to the provider. Checks BOTH
+  // call sites that reach a provider - the safety classifier, and the
+  // chat message ultimately sent for the main reply.
+  it("strips PII from the message before it reaches the safety classifier AND the chat messages sent for the reply", async () => {
+    mockClassifyMessageSafety.mockResolvedValueOnce({ category: "none", reason: "x" });
+
+    const result = await prepareMessage(USER, THREAD.id, "call me on 9876543210 about mutual funds", META);
+
+    expect(mockClassifyMessageSafety).toHaveBeenCalledWith("call me on [redacted-phone] about mutual funds");
+    if (result.kind === "needs_reply") {
+      expect(result.chatMessages.at(-1)).toEqual({
+        role: "user",
+        content: "call me on [redacted-phone] about mutual funds",
+      });
     }
   });
 

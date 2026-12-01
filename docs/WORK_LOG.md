@@ -3,6 +3,33 @@
 Running log of browser-testing-driven changes (see CLAUDE.md's "working mode" section).
 One entry per request: date, what was asked (short), files changed, status.
 
+## Open blockers (must be resolved before a specific rollout step)
+
+- **Doubt Zone: server-side open-quiz-question enforcement** (free-llm-groq, 2026-12-01).
+  Today the "never reveal/hint at an open quiz question's answer" rule
+  (`src/server/doubt-zone/prompt.ts`) is a system-prompt instruction only - there is no code that
+  looks up whether the user has an in-progress quiz/boss_quiz step and blocks/overrides a reply
+  that leaks it. This is acceptable for the current staff/allowlist-only rollout because the app
+  itself already hides Chat while a quiz question is open, so the instruction is a second layer
+  behind a real UI block, not the only thing standing between a learner and an answer. **Before
+  `doubt_zone_access.enabledForEveryone` can be turned on for everyone, this needs a real
+  server-side check** (look up the learner's current in-progress `quiz_attempts`/lesson step and
+  either refuse to reply or scrub the reply if it would reveal that question's answer) - a prompt
+  instruction alone is not enough once the UI-level protection can't be assumed for every caller
+  (e.g. a future web client, or direct API use).
+- **Doubt Zone: chat message retention policy** (free-llm-groq, 2026-12-01). `doubt_messages`
+  (`src/db/schema/doubt_zone.ts`) stores full message content indefinitely - no TTL, no purge job.
+  The only thing that ever touches stored content is account deletion's scrub (overwrites to
+  "[deleted]", never a time-based purge). This was left unchanged in free-llm-groq on the
+  founder's explicit instruction (don't add new storage/retention behavior without asking first).
+  **Needs a decision on a real TTL/purge policy for chat message content, and a lawyer's answer**
+  on what DPDP/data-retention law requires for a minor's chat history with an AI tutor, before
+  Doubt Zone goes beyond the current staff/allowlist test group.
+
+The admin Doubt Zone access editor (`/admin/doubt-zone`) shows a warning naming both items above
+whenever a staff member is about to turn `enabledForEveryone` on - remove the warning from the UI
+*and* this list together, in the same change, once each item is actually resolved.
+
 ## 2026-11-19 — Lessons admin page: view/edit/delete icons, dropdown filters, delete capability added
 
 **Asked:** Mirror the Worlds page redesign on `/admin/lessons` - remove the inline edit-below-table

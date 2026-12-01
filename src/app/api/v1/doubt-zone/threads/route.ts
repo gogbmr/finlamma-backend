@@ -79,7 +79,7 @@ export const POST = withErrors(async (req: Request) => {
   await requireFullAccess(user);
   const body = CreateThreadInputSchema.parse(await req.json());
   const thread = await createOrGetThread(
-    { id: user.id, language: user.language },
+    { id: user.id, language: user.language, email: user.email },
     body,
     requestMeta(req.headers),
   );

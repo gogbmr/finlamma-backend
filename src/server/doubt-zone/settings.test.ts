@@ -13,19 +13,32 @@ vi.mock("@/lib/activity-log", () => ({
   logActivity: (input: unknown) => mockLogActivity(input),
 }));
 
+const mockIsActiveStaffEmail = vi.fn();
+vi.mock("./repo", () => ({
+  isActiveStaffEmail: (email: unknown) => mockIsActiveStaffEmail(email),
+}));
+
 import {
-  getDoubtZoneEnabled,
+  getDoubtZoneAccessSettings,
   getDoubtZoneSafetySettings,
+  isDoubtZoneEnabledForUser,
   requireDoubtZoneEnabled,
+  updateDoubtZoneAccessSettings,
   updateDoubtZoneSafetySettings,
 } from "./settings";
-import { DEFAULT_DOUBT_ZONE_SAFETY_SETTINGS, DOUBT_ZONE_SAFETY_SETTINGS_KEY } from "./schemas";
+import {
+  DEFAULT_DOUBT_ZONE_ACCESS_SETTINGS,
+  DEFAULT_DOUBT_ZONE_SAFETY_SETTINGS,
+  DOUBT_ZONE_ACCESS_SETTINGS_KEY,
+  DOUBT_ZONE_SAFETY_SETTINGS_KEY,
+} from "./schemas";
 
 const ACTOR = { id: "staff_1" };
 const META = { ip: "1.2.3.4", userAgent: "test-agent" };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mockIsActiveStaffEmail.mockResolvedValue(false);
 });
 
 describe("getDoubtZoneSafetySettings", () => {
@@ -79,43 +92,112 @@ describe("updateDoubtZoneSafetySettings", () => {
   });
 });
 
-// App asks batch, item C4.
-describe("getDoubtZoneEnabled", () => {
-  it("defaults to false when unseeded", async () => {
+// App asks batch, item C4 (free-llm-groq: widened to a staff+allowlist
+// rollout gate - see schemas.ts's own comment on DoubtZoneAccessSettingsSchema).
+describe("getDoubtZoneAccessSettings", () => {
+  it("falls back to OFF/empty defaults when unseeded", async () => {
     mockGetSettingJson.mockResolvedValueOnce(null);
 
-    expect(await getDoubtZoneEnabled()).toBe(false);
+    expect(await getDoubtZoneAccessSettings()).toEqual(DEFAULT_DOUBT_ZONE_ACCESS_SETTINGS);
   });
 
-  it("defaults to false (fails closed) when the stored value isn't a boolean", async () => {
-    mockGetSettingJson.mockResolvedValueOnce("yes");
+  it("falls back to OFF/empty defaults (fails closed) when the stored value doesn't match the schema", async () => {
+    mockGetSettingJson.mockResolvedValueOnce({ enabledForEveryone: "yes" });
 
-    expect(await getDoubtZoneEnabled()).toBe(false);
+    expect(await getDoubtZoneAccessSettings()).toEqual(DEFAULT_DOUBT_ZONE_ACCESS_SETTINGS);
   });
 
-  it("returns the stored boolean once an admin has set it", async () => {
-    mockGetSettingJson.mockResolvedValueOnce(true);
+  it("returns the stored value once an admin has set it", async () => {
+    const custom = { enabledForEveryone: false, allowlistEmails: ["deepakbmr07@gmail.com"] };
+    mockGetSettingJson.mockResolvedValueOnce(custom);
 
-    expect(await getDoubtZoneEnabled()).toBe(true);
+    expect(await getDoubtZoneAccessSettings()).toEqual(custom);
+  });
+});
+
+describe("updateDoubtZoneAccessSettings", () => {
+  it("writes the new value and logs the change with before/after", async () => {
+    mockGetSettingJson.mockResolvedValueOnce(DEFAULT_DOUBT_ZONE_ACCESS_SETTINGS);
+    const next = { enabledForEveryone: false, allowlistEmails: ["deepakbmr07@gmail.com"] };
+
+    const result = await updateDoubtZoneAccessSettings(ACTOR, next, META);
+
+    expect(result).toEqual(next);
+    expect(mockSetSettingJson).toHaveBeenCalledWith(DOUBT_ZONE_ACCESS_SETTINGS_KEY, next, expect.any(String));
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorType: "staff",
+        actorId: "staff_1",
+        action: "settings.doubt_zone_access_updated",
+        targetType: "settings_kv",
+        targetId: DOUBT_ZONE_ACCESS_SETTINGS_KEY,
+        metadata: { previous: DEFAULT_DOUBT_ZONE_ACCESS_SETTINGS, next },
+      }),
+    );
+  });
+});
+
+describe("isDoubtZoneEnabledForUser", () => {
+  it("is false for an unrecognized email when nothing is enabled (default)", async () => {
+    mockGetSettingJson.mockResolvedValueOnce(DEFAULT_DOUBT_ZONE_ACCESS_SETTINGS);
+
+    expect(await isDoubtZoneEnabledForUser("random@example.com")).toBe(false);
+  });
+
+  it("is true for everyone once enabledForEveryone is on", async () => {
+    mockGetSettingJson.mockResolvedValueOnce({ enabledForEveryone: true, allowlistEmails: [] });
+
+    expect(await isDoubtZoneEnabledForUser("random@example.com")).toBe(true);
+  });
+
+  it("is true for an email on the allowlist, even with enabledForEveryone off", async () => {
+    mockGetSettingJson.mockResolvedValueOnce({ enabledForEveryone: false, allowlistEmails: ["deepakbmr07@gmail.com"] });
+
+    expect(await isDoubtZoneEnabledForUser("deepakbmr07@gmail.com")).toBe(true);
+  });
+
+  // The user's explicit requirement: everyone else stays OFF exactly as today.
+  it("is false for an email that is NOT on the allowlist, not staff, and enabledForEveryone is off", async () => {
+    mockGetSettingJson.mockResolvedValueOnce({ enabledForEveryone: false, allowlistEmails: ["deepakbmr07@gmail.com"] });
+    mockIsActiveStaffEmail.mockResolvedValueOnce(false);
+
+    expect(await isDoubtZoneEnabledForUser("someone-else@example.com")).toBe(false);
+  });
+
+  it("is true for an active staff member's email, even with enabledForEveryone off and an empty allowlist", async () => {
+    mockGetSettingJson.mockResolvedValueOnce(DEFAULT_DOUBT_ZONE_ACCESS_SETTINGS);
+    mockIsActiveStaffEmail.mockResolvedValueOnce(true);
+
+    expect(await isDoubtZoneEnabledForUser("staffer@finlamma.in")).toBe(true);
+  });
+
+  it("is false for a null email (no staff check possible) when nothing else is enabled", async () => {
+    mockGetSettingJson.mockResolvedValueOnce(DEFAULT_DOUBT_ZONE_ACCESS_SETTINGS);
+
+    expect(await isDoubtZoneEnabledForUser(null)).toBe(false);
+    expect(mockIsActiveStaffEmail).toHaveBeenCalledWith(null);
   });
 });
 
 describe("requireDoubtZoneEnabled", () => {
-  it("throws DOUBT_ZONE_DISABLED when the flag is off (unseeded default)", async () => {
+  it("throws DOUBT_ZONE_DISABLED when nothing allows this user (unseeded default)", async () => {
     mockGetSettingJson.mockResolvedValueOnce(null);
 
-    await expect(requireDoubtZoneEnabled()).rejects.toMatchObject({ code: "DOUBT_ZONE_DISABLED", status: 403 });
+    await expect(requireDoubtZoneEnabled("random@example.com")).rejects.toMatchObject({
+      code: "DOUBT_ZONE_DISABLED",
+      status: 403,
+    });
   });
 
-  it("throws DOUBT_ZONE_DISABLED when the flag is explicitly false", async () => {
-    mockGetSettingJson.mockResolvedValueOnce(false);
+  it("resolves without throwing when enabledForEveryone is true", async () => {
+    mockGetSettingJson.mockResolvedValueOnce({ enabledForEveryone: true, allowlistEmails: [] });
 
-    await expect(requireDoubtZoneEnabled()).rejects.toMatchObject({ code: "DOUBT_ZONE_DISABLED" });
+    await expect(requireDoubtZoneEnabled("random@example.com")).resolves.toBeUndefined();
   });
 
-  it("resolves without throwing when the flag is true", async () => {
-    mockGetSettingJson.mockResolvedValueOnce(true);
+  it("resolves without throwing for an allowlisted email", async () => {
+    mockGetSettingJson.mockResolvedValueOnce({ enabledForEveryone: false, allowlistEmails: ["deepakbmr07@gmail.com"] });
 
-    await expect(requireDoubtZoneEnabled()).resolves.toBeUndefined();
+    await expect(requireDoubtZoneEnabled("deepakbmr07@gmail.com")).resolves.toBeUndefined();
   });
 });

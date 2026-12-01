@@ -6,7 +6,7 @@ import { getSettingJson } from "@/lib/settings";
 import { isMinor } from "@/server/onboarding/service";
 import { getLessonFlowScoringSettings } from "@/server/settings/service";
 import { countLeadingClearedWorlds } from "@/server/worlds/service";
-import { getDoubtZoneEnabled } from "@/server/doubt-zone/settings";
+import { isDoubtZoneEnabledForUser } from "@/server/doubt-zone/settings";
 import { getRevenueCatProvider } from "./provider";
 import {
   findUserById,
@@ -206,7 +206,7 @@ export function treatAsMinorForMonetisation(dateOfBirth: string | null): boolean
   return isMinor(dateOfBirth);
 }
 
-export async function getMyMonetisationStatus(user: { id: string; dateOfBirth: string | null }) {
+export async function getMyMonetisationStatus(user: { id: string; dateOfBirth: string | null; email: string | null }) {
   // runWithConcurrencyLimit, not a bare Promise.all (CLAUDE.md rule 15,
   // docs/ARCHITECTURE.md D13/D72) - app ask C4's doubtZoneEnabled read
   // pushed this past 3 concurrent DB-querying calls.
@@ -215,7 +215,7 @@ export async function getMyMonetisationStatus(user: { id: string; dateOfBirth: s
       () => getEntitlementsForUser(user.id),
       () => getAdsSettings(),
       () => getLessonFlowScoringSettings(),
-      () => getDoubtZoneEnabled(),
+      () => isDoubtZoneEnabledForUser(user.email),
     ],
     DB_CONCURRENCY_LIMIT,
   );

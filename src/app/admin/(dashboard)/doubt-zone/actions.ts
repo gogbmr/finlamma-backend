@@ -4,6 +4,8 @@ import { headers } from "next/headers";
 import { requireStaff } from "@/lib/auth";
 import { AppError } from "@/lib/errors";
 import { requestMeta } from "@/lib/http";
+import { updateDoubtZoneAccessSettings } from "@/server/doubt-zone/settings";
+import type { DoubtZoneAccessSettings } from "@/server/doubt-zone/schemas";
 import { markFlaggedMessageReviewed, revealFlaggedMessageContent } from "@/server/doubt-zone/service";
 
 type RevealResult =
@@ -35,6 +37,27 @@ export async function markReviewedAction(messageId: string): Promise<ReviewResul
   try {
     const actor = await requireStaff("doubt_zone.edit");
     await markFlaggedMessageReviewed(actor, messageId, requestMeta(await headers()));
+    return { ok: true };
+  } catch (err) {
+    if (err instanceof AppError) return { ok: false, error: err.message };
+    throw err;
+  }
+}
+
+type AccessSettingsResult = { ok: true } | { ok: false; error: string };
+
+// free-llm-groq: the staff+allowlist rollout gate. doubt_zone.edit, same
+// permission tier as the moderation actions above - this is a narrower
+// trust bar than settings.edit (super_admin-only), deliberately, since
+// adding a test email to the allowlist is a routine Doubt Zone
+// operational action, not a founder-only money/safety-constant change the
+// way doubt_zone_safety's crisis-redirect text is.
+export async function updateDoubtZoneAccessSettingsAction(
+  input: DoubtZoneAccessSettings,
+): Promise<AccessSettingsResult> {
+  try {
+    const actor = await requireStaff("doubt_zone.edit");
+    await updateDoubtZoneAccessSettings(actor, input, requestMeta(await headers()));
     return { ok: true };
   } catch (err) {
     if (err instanceof AppError) return { ok: false, error: err.message };

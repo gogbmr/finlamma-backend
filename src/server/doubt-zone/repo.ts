@@ -1,6 +1,23 @@
 import { and, desc, eq, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { db } from "@/db/client";
-import { doubtMessages, doubtThreads, mentors, users, type DoubtMessageFlagCategory } from "@/db/schema";
+import { doubtMessages, doubtThreads, mentors, staffMembers, users, type DoubtMessageFlagCategory } from "@/db/schema";
+
+// "Staff" for Doubt Zone access (free-llm-groq's staff+allowlist rollout)
+// means a consumer account whose email matches an ACTIVE staff_members
+// row - the two Clerk apps (staff/admin vs consumer/learner, D2) are
+// entirely separate identity spaces, so there's no shared user id to
+// check; email is the only thing a staff member's own test learner
+// account and their staff_members row have in common. staffMembers.email
+// is nullable, so a staff row with no email on file never matches.
+export async function isActiveStaffEmail(email: string | null): Promise<boolean> {
+  if (!email) return false;
+  const [row] = await db
+    .select({ id: staffMembers.id })
+    .from(staffMembers)
+    .where(and(eq(staffMembers.email, email), eq(staffMembers.active, true)))
+    .limit(1);
+  return !!row;
+}
 
 export async function getThreadById(id: string) {
   const [row] = await db.select().from(doubtThreads).where(eq(doubtThreads.id, id)).limit(1);

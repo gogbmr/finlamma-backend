@@ -17,6 +17,16 @@ vi.mock("@/lib/settings", () => ({ getSettingJson: (key: string) => mockGetSetti
 const mockIsMinor = vi.fn();
 vi.mock("@/server/onboarding/service", () => ({ isMinor: (dob: string) => mockIsMinor(dob) }));
 
+// Mocked directly (not threaded through mockGetSettingJson) so this file
+// never has to pull in doubt-zone/repo's real isActiveStaffEmail, which
+// queries the real @/db/client - unmocked here, and this test's whole
+// point is "does getMyMonetisationStatus thread the value through", not
+// re-testing doubt-zone's own access logic (covered by settings.test.ts).
+const mockIsDoubtZoneEnabledForUser = vi.fn();
+vi.mock("@/server/doubt-zone/settings", () => ({
+  isDoubtZoneEnabledForUser: (email: unknown) => mockIsDoubtZoneEnabledForUser(email),
+}));
+
 const mockGetLessonFlowScoringSettings = vi.fn();
 vi.mock("@/server/settings/service", () => ({
   getLessonFlowScoringSettings: () => mockGetLessonFlowScoringSettings(),
@@ -53,7 +63,7 @@ const {
 // path" test below now exercises that check too (via mockIsMinor's default
 // of `false`, set in the outer beforeEach) rather than bypassing it the way
 // a dateOfBirth-less fixture used to.
-const USER = { id: "user-1", dateOfBirth: "1990-01-01" };
+const USER = { id: "user-1", dateOfBirth: "1990-01-01", email: "user1@example.com" };
 
 function makePayload(overrides: Record<string, unknown> = {}) {
   return {
@@ -271,29 +281,29 @@ describe("getMyMonetisationStatus", () => {
     mockRepo.getEntitlementsForUser.mockResolvedValue([]);
     mockCountLeadingClearedWorlds.mockResolvedValue({ cleared: 0, worldsToGo: 3 });
     mockIsMinor.mockReturnValue(true);
+    mockIsDoubtZoneEnabledForUser.mockResolvedValue(false);
   });
 
   // App asks batch, item C4.
   it("defaults doubtZoneEnabled to false when unseeded", async () => {
-    const result = await getMyMonetisationStatus({ id: "user-1", dateOfBirth: "2000-01-01" });
+    const result = await getMyMonetisationStatus({ id: "user-1", dateOfBirth: "2000-01-01", email: null });
 
     expect(result.doubtZoneEnabled).toBe(false);
   });
 
-  it("threads doubtZoneEnabled: true through once an admin has enabled it", async () => {
-    mockGetSettingJson.mockImplementation((key: string) =>
-      Promise.resolve(key === "doubt_zone_enabled" ? true : null),
-    );
+  it("threads doubtZoneEnabled: true through once the caller is allowed (admin-enabled, allowlisted or staff)", async () => {
+    mockIsDoubtZoneEnabledForUser.mockResolvedValueOnce(true);
 
-    const result = await getMyMonetisationStatus({ id: "user-1", dateOfBirth: "2000-01-01" });
+    const result = await getMyMonetisationStatus({ id: "user-1", dateOfBirth: "2000-01-01", email: "user1@example.com" });
 
     expect(result.doubtZoneEnabled).toBe(true);
+    expect(mockIsDoubtZoneEnabledForUser).toHaveBeenCalledWith("user1@example.com");
   });
 
   it("shows no ads before the configured world position is cleared, even with no entitlement", async () => {
     mockCountLeadingClearedWorlds.mockResolvedValueOnce({ cleared: 1, worldsToGo: 2 });
 
-    const result = await getMyMonetisationStatus({ id: "user-1", dateOfBirth: "2000-01-01" });
+    const result = await getMyMonetisationStatus({ id: "user-1", dateOfBirth: "2000-01-01", email: null });
 
     expect(result.showAds).toBe(false);
   });
@@ -301,7 +311,7 @@ describe("getMyMonetisationStatus", () => {
   it("shows ads once the world position is cleared and there's no active ad_free entitlement", async () => {
     mockCountLeadingClearedWorlds.mockResolvedValueOnce({ cleared: 3, worldsToGo: 0 });
 
-    const result = await getMyMonetisationStatus({ id: "user-1", dateOfBirth: "2000-01-01" });
+    const result = await getMyMonetisationStatus({ id: "user-1", dateOfBirth: "2000-01-01", email: null });
 
     expect(result.showAds).toBe(true);
   });
@@ -313,7 +323,7 @@ describe("getMyMonetisationStatus", () => {
       { entitlement: "ad_free", source: "revenuecat", expiresAt: future, raw: {} },
     ]);
 
-    const result = await getMyMonetisationStatus({ id: "user-1", dateOfBirth: "2000-01-01" });
+    const result = await getMyMonetisationStatus({ id: "user-1", dateOfBirth: "2000-01-01", email: null });
 
     expect(result.showAds).toBe(false);
     expect(result.entitlements).toEqual([
@@ -328,7 +338,7 @@ describe("getMyMonetisationStatus", () => {
       { entitlement: "ad_free", source: "revenuecat", expiresAt: past, raw: {} },
     ]);
 
-    const result = await getMyMonetisationStatus({ id: "user-1", dateOfBirth: "2000-01-01" });
+    const result = await getMyMonetisationStatus({ id: "user-1", dateOfBirth: "2000-01-01", email: null });
 
     expect(result.showAds).toBe(true);
     expect(result.entitlements[0]?.active).toBe(false);
@@ -337,7 +347,7 @@ describe("getMyMonetisationStatus", () => {
   it("requires non-personalized ads and blocks subscribing for a minor", async () => {
     mockIsMinor.mockReturnValueOnce(true);
 
-    const result = await getMyMonetisationStatus({ id: "user-1", dateOfBirth: "2015-01-01" });
+    const result = await getMyMonetisationStatus({ id: "user-1", dateOfBirth: "2015-01-01", email: null });
 
     expect(result.nonPersonalizedAdsRequired).toBe(true);
     expect(result.canSubscribe).toBe(false);
@@ -346,14 +356,14 @@ describe("getMyMonetisationStatus", () => {
   it("allows personalized ads and subscribing for a confirmed adult", async () => {
     mockIsMinor.mockReturnValueOnce(false);
 
-    const result = await getMyMonetisationStatus({ id: "user-1", dateOfBirth: "1990-01-01" });
+    const result = await getMyMonetisationStatus({ id: "user-1", dateOfBirth: "1990-01-01", email: null });
 
     expect(result.nonPersonalizedAdsRequired).toBe(false);
     expect(result.canSubscribe).toBe(true);
   });
 
   it("fails closed (non-personalized, can't subscribe) when dateOfBirth is missing", async () => {
-    const result = await getMyMonetisationStatus({ id: "user-1", dateOfBirth: null });
+    const result = await getMyMonetisationStatus({ id: "user-1", dateOfBirth: null, email: null });
 
     expect(mockIsMinor).not.toHaveBeenCalled();
     expect(result.nonPersonalizedAdsRequired).toBe(true);
