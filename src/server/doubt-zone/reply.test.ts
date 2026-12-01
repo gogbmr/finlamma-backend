@@ -81,6 +81,19 @@ describe("streamDoubtZoneReply", () => {
     expect(deltas).toEqual(["A stock ", "A stock is a share ", "A stock is a share of a company."]);
   });
 
+  // doubt-zone-reply-tuning: same truncation lesson as news drafting -
+  // "low" reasoning_effort and a lowered output cap (short answers never
+  // need 1024) on the one call that produces the learner-visible reply.
+  it("caps output tokens for short replies and sets reasoningEffort: low", async () => {
+    mockStreamGroqChatReply.mockImplementationOnce(fakeGroqStream(["A short reply."]));
+
+    await streamDoubtZoneReply({ systemPrompt: "s", messages: [] }, () => {});
+
+    expect(mockStreamGroqChatReply).toHaveBeenCalledWith(
+      expect.objectContaining({ maxTokens: 400, reasoningEffort: "low" }),
+    );
+  });
+
   // The user's explicit requirement: the Groq chat path MUST keep the
   // mid-stream advice-phrase abort - same behavior as reply.ts's own
   // onDelta circuit breaker now feeds into provider.ts's streamLlmChatReply
@@ -129,6 +142,7 @@ describe("streamDoubtZoneReply", () => {
         aborted: false,
         text: "hi there",
         usage: { promptTokens: 1, completionTokens: 1 },
+        finishReason: "end_turn",
       });
 
       const result = await streamDoubtZoneReply({ systemPrompt: "s", messages: [] }, () => {});

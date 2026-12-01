@@ -52,17 +52,19 @@ describe("classifyMessageSafety", () => {
     expect(result).toEqual({ category: "none", reason: "ordinary finance question" });
   });
 
-  // fix-news-groq-drafting: reasoningEffort: "low" is news-drafting-
-  // specific (ai.ts), not applied here - the safety classifier's truncation
-  // risk profile differs (see ai.test.ts's equivalent test for the
-  // positive case). Confirms the scoping didn't leak across call kinds.
-  it("does not set reasoningEffort - that fix is scoped to news drafting only", async () => {
+  // doubt-zone-reply-tuning: the fix-news-groq-drafting truncation lesson
+  // now also applies here (it was scoped to news-only before this phase -
+  // see that commit's test, now superseded) - a reasoning model spending
+  // part of its budget on hidden reasoning before classifying is exactly
+  // as real a truncation risk for this tiny tool call as it was for news.
+  it("sets reasoningEffort: low and a raised output budget that never truncates", async () => {
     mockCallGroqToolChoice.mockResolvedValueOnce(toolCallResult({ category: "none", reason: "x" }));
 
     await classifyMessageSafety("hi");
 
     const callArgs = mockCallGroqToolChoice.mock.calls[0][0];
-    expect(callArgs.reasoningEffort).toBeUndefined();
+    expect(callArgs.reasoningEffort).toBe("low");
+    expect(callArgs.maxTokens).toBeGreaterThan(256);
   });
 
   // Model separation (the user's explicit requirement): the safety

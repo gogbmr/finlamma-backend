@@ -75,6 +75,9 @@ export async function streamAnthropicChatReply(opts: {
   systemPrompt: string;
   messages: LlmChatMessage[];
   maxTokens: number;
+  // Groq-only (gpt-oss reasoning_effort) - no Anthropic equivalent, so
+  // this is accepted (for a shared call-site signature) and ignored.
+  reasoningEffort?: LlmReasoningEffort;
   onDelta: (accumulatedText: string) => { abort: boolean };
 }): Promise<LlmStreamResult> {
   const client = new Anthropic({ apiKey: opts.apiKey });
@@ -99,9 +102,11 @@ export async function streamAnthropicChatReply(opts: {
   });
 
   let usage: LlmUsage = { promptTokens: 0, completionTokens: 0 };
+  let finishReason: string | null = null;
   try {
     const finalMessage = await stream.finalMessage();
     usage = usageFrom(finalMessage.usage);
+    finishReason = finalMessage.stop_reason;
   } catch (err) {
     if (!aborted) {
       if (isRateLimitError(err)) throw new LlmRateLimitedError();
@@ -111,8 +116,9 @@ export async function streamAnthropicChatReply(opts: {
     // finalMessage() the same way a real error would - expected, not a
     // failure to surface. Usage isn't available for an aborted stream;
     // zeroed usage here is an acceptable undercount, since the caller
-    // never bills on it today.
+    // never bills on it today. Same for finishReason - stays null, since
+    // an abort was our own choice, never Anthropic's "max_tokens".
   }
 
-  return { aborted, text: lastSnapshot, usage };
+  return { aborted, text: lastSnapshot, usage, finishReason };
 }

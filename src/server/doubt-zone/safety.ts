@@ -57,6 +57,21 @@ one of the three concern categories, even a small chance, classify it as that ca
 genuine concern could matter a great deal. Call classify_message_safety with your result and
 nothing else.`;
 
+// Same fix-news-groq-drafting truncation lesson applied here - "low"
+// reasoning_effort frees up output budget for the actual classification.
+// Measured against the same 5 real test messages as reply.ts's
+// REPLY_MAX_TOKENS on 2026-12-01 (temporary local script, deleted after
+// use - see the PR description), including "Mujhe sad feel ho raha hai"
+// (correctly classified other_wellbeing_concern) and a phone-number
+// message: finish_reason was "tool_calls" (never truncated) on all 5,
+// completions of 55/64/65/83/67 tokens - comfortably under 512 even on
+// the longest real "reason" sentence, well past the old 256. This is a
+// safety-critical call: classifyMessageSafety fails CLOSED (throws) on
+// anything that doesn't parse, so a truncated tool call here would mean a
+// safety check silently never completing, not a cosmetic glitch.
+const REASONING_EFFORT = "low" as const;
+const MAX_OUTPUT_TOKENS = 512;
+
 // Deliberately fails CLOSED: if the classifier itself can't run (no
 // provider configured, the call errors twice in a row, or the model
 // returns something that doesn't parse twice in a row), this throws
@@ -76,7 +91,8 @@ export async function classifyMessageSafety(messageText: string): Promise<Safety
       userContent: messageText,
       tools: [CLASSIFY_TOOL],
       toolChoice: { type: "specific", name: "classify_message_safety" },
-      maxTokens: 256,
+      maxTokens: MAX_OUTPUT_TOKENS,
+      reasoningEffort: REASONING_EFFORT,
     },
     (toolCall): SafetyClassification | null => {
       if (toolCall.toolName !== "classify_message_safety") return null;

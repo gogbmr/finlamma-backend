@@ -16,6 +16,20 @@ import {
 
 type RequestMeta = ReturnType<typeof requestMeta>;
 
+// doubt-zone-reply-tuning PART C: a staff-entered email ("Deepakbmr07@gmail.com",
+// or one with stray leading/trailing spaces pasted in) must still match a
+// learner's real Clerk email, which is always lowercase/trimmed by the
+// time it reaches users.email - the allowlist check was previously a
+// case/whitespace-sensitive Array.includes with no normalization at
+// either end. Applied BOTH on save (updateDoubtZoneAccessSettings, so the
+// stored row is always clean) and on compare (isDoubtZoneEnabledForUser,
+// so a row saved before this fix, or edited directly in the DB, still
+// matches correctly) - correctness must never depend on the data already
+// being clean.
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
 // Falls back to DEFAULT_DOUBT_ZONE_SAFETY_SETTINGS if the row hasn't been
 // seeded, or a stored value no longer matches the current shape (e.g. after
 // a field was added) - a settings_kv shape drift must never silently
@@ -76,9 +90,16 @@ export async function updateDoubtZoneAccessSettings(
   meta: RequestMeta,
 ): Promise<DoubtZoneAccessSettings> {
   const previous = await getDoubtZoneAccessSettings();
+  // Normalize + dedupe on save, so the stored row is always clean
+  // regardless of how staff typed/pasted the list (see normalizeEmail's
+  // comment above).
+  const normalized: DoubtZoneAccessSettings = {
+    ...input,
+    allowlistEmails: Array.from(new Set(input.allowlistEmails.map(normalizeEmail))),
+  };
   await setSettingJson(
     DOUBT_ZONE_ACCESS_SETTINGS_KEY,
-    input,
+    normalized,
     "Doubt Zone access: enabledForEveryone (global on/off, default false) and allowlistEmails " +
       "(consumer accounts let in before a global rollout). A staff member's own test account is " +
       "always allowed too, checked separately by email against staff_members. Editable only by " +
@@ -91,11 +112,11 @@ export async function updateDoubtZoneAccessSettings(
     action: "settings.doubt_zone_access_updated",
     targetType: "settings_kv",
     targetId: DOUBT_ZONE_ACCESS_SETTINGS_KEY,
-    metadata: { previous, next: input },
+    metadata: { previous, next: normalized },
     ip: meta.ip,
     userAgent: meta.userAgent,
   });
-  return input;
+  return normalized;
 }
 
 // App asks batch, item C4 (free-llm-groq: per-user, not a single global
@@ -107,7 +128,14 @@ export async function updateDoubtZoneAccessSettings(
 export async function isDoubtZoneEnabledForUser(email: string | null): Promise<boolean> {
   const settings = await getDoubtZoneAccessSettings();
   if (settings.enabledForEveryone) return true;
-  if (email && settings.allowlistEmails.includes(email)) return true;
+  if (email) {
+    const normalizedEmail = normalizeEmail(email);
+    // Normalizes the stored list too (not just the incoming email) - a row
+    // saved before this fix, or edited directly in the DB, must still
+    // match correctly rather than silently failing a case/whitespace
+    // check forever.
+    if (settings.allowlistEmails.some((allowed) => normalizeEmail(allowed) === normalizedEmail)) return true;
+  }
   return isActiveStaffEmail(email);
 }
 
