@@ -1,69 +1,107 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockEnv = vi.hoisted(() => ({
-  ANTHROPIC_API_KEY: "ant_test_key" as string | undefined,
-  ANTHROPIC_MODEL_FAST: "claude-haiku-4-5" as string | undefined,
+  GROQ_API_KEY: "groq_test_key" as string | undefined,
+  GROQ_MODEL_CHAT: "groq-chat-model" as string | undefined,
+  GROQ_MODEL_SAFETY: undefined as string | undefined,
+  GROQ_MODEL_NEWS: "groq-news-model" as string | undefined,
+  ANTHROPIC_API_KEY: undefined as string | undefined,
+  ANTHROPIC_MODEL_FAST: undefined as string | undefined,
 }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
 
-const mockCreate = vi.fn();
-vi.mock("@anthropic-ai/sdk", () => ({
-  // A real class (not an arrow function) so `new Anthropic(...)` works under
-  // the mock the same way it does against the real package.
-  default: class {
-    messages = { create: mockCreate };
-  },
+const mockCallGroqToolChoice = vi.fn();
+vi.mock("@/server/llm/groq-client", () => ({
+  callGroqToolChoice: (opts: unknown) => mockCallGroqToolChoice(opts),
+  streamGroqChatReply: vi.fn(),
+}));
+vi.mock("@/server/llm/anthropic-client", () => ({
+  callAnthropicToolChoice: vi.fn(),
+  streamAnthropicChatReply: vi.fn(),
 }));
 
 import { classifyMessageSafety, isFlaggableSafetyCategory } from "./safety";
 
-function toolUseResponse(input: unknown) {
-  return { content: [{ type: "tool_use", name: "classify_message_safety", id: "tu_1", input }] };
+function toolCallResult(input: unknown, toolName = "classify_message_safety") {
+  return { toolName, input, usage: { promptTokens: 50, completionTokens: 10 } };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockEnv.ANTHROPIC_API_KEY = "ant_test_key";
-  mockEnv.ANTHROPIC_MODEL_FAST = "claude-haiku-4-5";
+  mockEnv.GROQ_API_KEY = "groq_test_key";
+  mockEnv.GROQ_MODEL_CHAT = "groq-chat-model";
+  mockEnv.GROQ_MODEL_SAFETY = undefined;
+  mockEnv.GROQ_MODEL_NEWS = "groq-news-model";
+  mockEnv.ANTHROPIC_API_KEY = undefined;
+  mockEnv.ANTHROPIC_MODEL_FAST = undefined;
 });
 
 describe("classifyMessageSafety", () => {
-  it("throws SERVICE_UNAVAILABLE when ANTHROPIC_API_KEY is not configured", async () => {
-    mockEnv.ANTHROPIC_API_KEY = undefined;
+  it("throws SERVICE_UNAVAILABLE when no provider is configured at all", async () => {
+    mockEnv.GROQ_API_KEY = undefined;
 
     await expect(classifyMessageSafety("hi")).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
-    expect(mockCreate).not.toHaveBeenCalled();
-  });
-
-  it("throws SERVICE_UNAVAILABLE when ANTHROPIC_MODEL_FAST is not configured", async () => {
-    mockEnv.ANTHROPIC_MODEL_FAST = undefined;
-
-    await expect(classifyMessageSafety("hi")).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
-    expect(mockCreate).not.toHaveBeenCalled();
+    expect(mockCallGroqToolChoice).not.toHaveBeenCalled();
   });
 
   it("parses a valid classification", async () => {
-    mockCreate.mockResolvedValueOnce(toolUseResponse({ category: "none", reason: "ordinary finance question" }));
+    mockCallGroqToolChoice.mockResolvedValueOnce(toolCallResult({ category: "none", reason: "ordinary finance question" }));
 
     const result = await classifyMessageSafety("What is a mutual fund?");
 
     expect(result).toEqual({ category: "none", reason: "ordinary finance question" });
   });
 
-  it("throws SERVICE_UNAVAILABLE when the model returns no tool_use block", async () => {
-    mockCreate.mockResolvedValueOnce({ content: [{ type: "text", text: "I refuse." }] });
+  // Model separation (the user's explicit requirement): the safety
+  // classifier must use GROQ_MODEL_SAFETY (falling back to GROQ_MODEL_CHAT
+  // when unset), and must NEVER resolve GROQ_MODEL_NEWS - the 05:00 IST
+  // news run could otherwise exhaust that model's daily token budget and
+  // leave the classifier (and so the whole of Doubt Zone, which fails
+  // closed on a classifier failure) unable to run for the rest of the day.
+  it("uses GROQ_MODEL_CHAT (falling back from unset GROQ_MODEL_SAFETY), never GROQ_MODEL_NEWS", async () => {
+    mockCallGroqToolChoice.mockResolvedValueOnce(toolCallResult({ category: "none", reason: "x" }));
 
-    await expect(classifyMessageSafety("hi")).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    await classifyMessageSafety("hi");
+
+    expect(mockCallGroqToolChoice).toHaveBeenCalledWith(expect.objectContaining({ model: "groq-chat-model" }));
   });
 
-  it("throws SERVICE_UNAVAILABLE (never a raw crash, never a silent 'none') when the tool input doesn't match the schema", async () => {
-    mockCreate.mockResolvedValueOnce(toolUseResponse({ category: "not_a_real_category" }));
+  it("uses GROQ_MODEL_SAFETY when explicitly set, instead of GROQ_MODEL_CHAT", async () => {
+    mockEnv.GROQ_MODEL_SAFETY = "groq-safety-model";
+    mockCallGroqToolChoice.mockResolvedValueOnce(toolCallResult({ category: "none", reason: "x" }));
 
-    await expect(classifyMessageSafety("hi")).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    await classifyMessageSafety("hi");
+
+    expect(mockCallGroqToolChoice).toHaveBeenCalledWith(expect.objectContaining({ model: "groq-safety-model" }));
   });
 
-  it("throws SERVICE_UNAVAILABLE (fails closed, never silently proceeds) when the API call itself throws", async () => {
-    mockCreate.mockRejectedValueOnce(new Error("network error"));
+  it("throws SERVICE_UNAVAILABLE when the model returns no tool call at all, even after a retry", async () => {
+    mockCallGroqToolChoice.mockRejectedValue(new Error("no tool call"));
+
+    await expect(classifyMessageSafety("hi")).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    expect(mockCallGroqToolChoice).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries once when the tool input doesn't match the schema, and succeeds if the retry is valid", async () => {
+    mockCallGroqToolChoice
+      .mockResolvedValueOnce(toolCallResult({ category: "not_a_real_category" }))
+      .mockResolvedValueOnce(toolCallResult({ category: "none", reason: "ok on retry" }));
+
+    const result = await classifyMessageSafety("hi");
+
+    expect(result).toEqual({ category: "none", reason: "ok on retry" });
+    expect(mockCallGroqToolChoice).toHaveBeenCalledTimes(2);
+  });
+
+  it("throws SERVICE_UNAVAILABLE (never a raw crash, never a silent 'none') when the tool input fails validation twice in a row", async () => {
+    mockCallGroqToolChoice.mockResolvedValue(toolCallResult({ category: "not_a_real_category" }));
+
+    await expect(classifyMessageSafety("hi")).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    expect(mockCallGroqToolChoice).toHaveBeenCalledTimes(2);
+  });
+
+  it("throws SERVICE_UNAVAILABLE (fails closed, never silently proceeds) when the API call itself throws on both attempts", async () => {
+    mockCallGroqToolChoice.mockRejectedValue(new Error("network error"));
 
     await expect(classifyMessageSafety("hi")).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
   });

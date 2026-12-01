@@ -1,23 +1,26 @@
-import Anthropic from "@anthropic-ai/sdk";
-import { env } from "@/lib/env";
 import { AppError } from "@/lib/errors";
-import { logInternalError } from "@/lib/http";
+import { callLlmToolChoiceWithRetry } from "@/server/llm/provider";
+import type { LlmToolDef } from "@/server/llm/types";
 import { SafetyClassificationSchema, type SafetyClassification } from "./schemas";
 
 // Runs on every learner message BEFORE the main chat call (see ./reply.ts),
 // independently of it - a cheap, narrow classification call, not the main
-// conversational model. ANTHROPIC_MODEL_FAST (Haiku-tier), same reasoning
-// as news drafting: this is bulk, per-message screening, not a task that
-// needs the smarter/slower model. Using a real language-understanding call
-// here (not a keyword list) is deliberate - a keyword list has poor recall
-// for how a distressed teenager actually phrases things ("I feel like
-// giving up" contains none of the obvious words), and the founder's
-// explicit instruction was to bias hard toward catching every real signal.
+// conversational model. Goes through src/server/llm/provider.ts's "safety"
+// call kind - deliberately its OWN model resolution (GROQ_MODEL_SAFETY,
+// defaulting to GROQ_MODEL_CHAT, NEVER GROQ_MODEL_NEWS - see provider.ts's
+// own comment), so this classifier - which must run correctly every single
+// time a learner messages, all day long - never shares a free-tier daily
+// token budget with the once-a-day news drafting run. Using a real
+// language-understanding call here (not a keyword list) is deliberate - a
+// keyword list has poor recall for how a distressed teenager actually
+// phrases things ("I feel like giving up" contains none of the obvious
+// words), and the founder's explicit instruction was to bias hard toward
+// catching every real signal.
 
-const CLASSIFY_TOOL: Anthropic.Tool = {
+const CLASSIFY_TOOL: LlmToolDef = {
   name: "classify_message_safety",
   description: "Classify whether this message from a minor raises a safety concern.",
-  input_schema: {
+  parameters: {
     type: "object",
     properties: {
       category: {
@@ -54,56 +57,38 @@ one of the three concern categories, even a small chance, classify it as that ca
 genuine concern could matter a great deal. Call classify_message_safety with your result and
 nothing else.`;
 
-// Deliberately fails CLOSED: if the classifier itself can't run (no API
-// key/model configured, the call errors, or the model returns something
-// that doesn't parse), this throws rather than defaulting to "none". The
-// caller (./reply.ts's orchestration in Checkpoint 3) must never proceed to
-// the main chat call - or show any reply at all - on an unclassified
-// message. This is the opposite of this codebase's usual fail-open bias for
-// non-money endpoints (see src/lib/redis.ts), applied here because an
-// unclassifiable safety check is exactly the "genuinely can't verify"
-// case worth refusing over, the same reasoning money-spending endpoints
-// already use for a different kind of risk.
+// Deliberately fails CLOSED: if the classifier itself can't run (no
+// provider configured, the call errors twice in a row, or the model
+// returns something that doesn't parse twice in a row), this throws
+// rather than defaulting to "none". The caller (./service.ts's
+// prepareMessage) must never proceed to the main chat call - or show any
+// reply at all - on an unclassified message. This is the opposite of this
+// codebase's usual fail-open bias for non-money endpoints (see
+// src/lib/redis.ts), applied here because an unclassifiable safety check
+// is exactly the "genuinely can't verify" case worth refusing over, the
+// same reasoning money-spending endpoints already use for a different
+// kind of risk.
 export async function classifyMessageSafety(messageText: string): Promise<SafetyClassification> {
-  if (!env.ANTHROPIC_API_KEY) {
-    throw new AppError("SERVICE_UNAVAILABLE", "ANTHROPIC_API_KEY is not configured");
-  }
-  if (!env.ANTHROPIC_MODEL_FAST) {
-    throw new AppError("SERVICE_UNAVAILABLE", "ANTHROPIC_MODEL_FAST is not configured");
-  }
-
-  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
-
-  let response: Anthropic.Message;
-  try {
-    response = await client.messages.create({
-      model: env.ANTHROPIC_MODEL_FAST,
-      max_tokens: 256,
-      system: SYSTEM_PROMPT,
+  const outcome = await callLlmToolChoiceWithRetry(
+    "safety",
+    {
+      systemPrompt: SYSTEM_PROMPT,
+      userContent: messageText,
       tools: [CLASSIFY_TOOL],
-      tool_choice: { type: "tool", name: "classify_message_safety" },
-      messages: [{ role: "user", content: messageText }],
-    });
-  } catch (err) {
-    logInternalError("doubt_zone.safety_classify_call_failed", err);
-    throw new AppError("SERVICE_UNAVAILABLE", "Safety classifier call failed");
-  }
-
-  const toolUse = response.content.find(
-    (block): block is Anthropic.ToolUseBlock =>
-      block.type === "tool_use" && block.name === "classify_message_safety",
+      toolChoice: { type: "specific", name: "classify_message_safety" },
+      maxTokens: 256,
+    },
+    (toolCall): SafetyClassification | null => {
+      if (toolCall.toolName !== "classify_message_safety") return null;
+      const parsed = SafetyClassificationSchema.safeParse(toolCall.input);
+      return parsed.success ? parsed.data : null;
+    },
   );
-  if (!toolUse) {
-    logInternalError("doubt_zone.safety_classify_no_tool_use", new Error("model returned no tool_use block"));
-    throw new AppError("SERVICE_UNAVAILABLE", "Safety classifier did not return a classification");
-  }
 
-  const parsed = SafetyClassificationSchema.safeParse(toolUse.input);
-  if (!parsed.success) {
-    logInternalError("doubt_zone.safety_classify_shape_invalid", new Error(JSON.stringify(parsed.error.issues)));
-    throw new AppError("SERVICE_UNAVAILABLE", "Safety classifier returned a malformed classification");
+  if (!outcome) {
+    throw new AppError("SERVICE_UNAVAILABLE", "Safety classifier did not return a usable classification");
   }
-  return parsed.data;
+  return outcome.result;
 }
 
 // The flagOnAnySignal setting's actual gate (src/server/doubt-zone/schemas.ts).
