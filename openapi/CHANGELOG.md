@@ -2,6 +2,35 @@
 
 Plain-English record of what changed in `openapi/openapi.json`, published via `/publish-contract`.
 
+## 2026-12-01 — v2.11.1
+
+Patch bump, catching up two merged branches that each ran `pnpm contract` ad hoc but never went
+through `/publish-contract`: `fix-news-groq-drafting` and `doubt-zone-reply-tuning`. **No
+operations added, removed or changed, and no field gained, lost or changed its required-ness** -
+the only contract-visible change at all is one new `description`/`example` on
+`DoubtZoneStreamLine.text` (the Doubt Zone message-streaming response), but it documents a real
+server-side bug fix, not just a cosmetic annotation:
+
+**`delta` events are now TRUE increments** - concatenating every `delta.text` in order, in full,
+equals the final message exactly. **Previously, the server wrongly sent the ACCUMULATED text so
+far in every `delta` event** (the full reply-so-far, not just the new piece); a client that
+appends each `delta.text` to what it already has - the correct, and only sensible, way to consume
+an incremental stream - displayed every chunk duplicated as a result (reported symptom: "ii'mi'm
+not able to..."). The stored message content was never affected (the server persists the final
+text directly, never the intermediate stream) - this was a wire-format bug only. An old app build
+keeps working completely unchanged by this contract edit; an app build that already worked around
+the duplication client-side should drop that workaround now that the server sends true increments.
+
+Everything else in both branches is real, but invisible to this contract because it's either
+internal server behavior or not part of the REST API surface at all:
+- News drafting (Inngest job, no endpoint): Groq reasoning-effort tuning, retry/pacing/daily
+  token-budget handling, and new internal failure-tracking columns on `news_raw` - none of this
+  is exposed through any `GET`/`POST` response shape.
+- Doubt Zone chat replies are now shorter and more directly on-topic (prompt tuning only - the
+  `POST /api/v1/doubt-zone/threads/{id}/messages` response shape is unchanged), and the
+  Doubt Zone allowlist's email matching is now case/whitespace-normalized (an admin-settings
+  behavior change, not part of this contract).
+
 ## 2026-11-30 — v2.11.0
 
 Minor bump: no operations added or removed, additive fields plus one new error response - every existing field stays as it was, so an old app build keeps working unchanged (except where noted below, which are real behavior changes, not contract breaks). Branch `news-real-source`.
