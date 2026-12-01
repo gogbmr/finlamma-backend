@@ -138,51 +138,51 @@ describe("callLlmToolChoiceWithRetry - invalid JSON -> retry once -> fail safely
   });
 
   it("returns the validated result on the first attempt when it's already valid", async () => {
-    mockCallGroqToolChoice.mockResolvedValueOnce({ toolName: "t", input: { ok: true }, usage: { promptTokens: 5, completionTokens: 5 } });
+    mockCallGroqToolChoice.mockResolvedValueOnce({ toolName: "t", input: { ok: true }, usage: { promptTokens: 5, completionTokens: 5 }, finishReason: "tool_calls" });
 
     const result = await callLlmToolChoiceWithRetry("news", CALL_OPTS, (r) => (r.input as { ok?: boolean }).ok ? "valid" : null);
 
-    expect(result).toEqual({ result: "valid", usage: { promptTokens: 5, completionTokens: 5 } });
+    expect(result).toEqual({ ok: true, result: "valid", usage: { promptTokens: 5, completionTokens: 5 }, finishReason: "tool_calls" });
     expect(mockCallGroqToolChoice).toHaveBeenCalledTimes(1);
   });
 
   it("retries exactly once when the first attempt fails validation, and succeeds if the retry is valid", async () => {
     mockCallGroqToolChoice
-      .mockResolvedValueOnce({ toolName: "t", input: { ok: false }, usage: { promptTokens: 1, completionTokens: 1 } })
-      .mockResolvedValueOnce({ toolName: "t", input: { ok: true }, usage: { promptTokens: 2, completionTokens: 2 } });
+      .mockResolvedValueOnce({ toolName: "t", input: { ok: false }, usage: { promptTokens: 1, completionTokens: 1 }, finishReason: "tool_calls" })
+      .mockResolvedValueOnce({ toolName: "t", input: { ok: true }, usage: { promptTokens: 2, completionTokens: 2 }, finishReason: "tool_calls" });
 
     const result = await callLlmToolChoiceWithRetry("news", CALL_OPTS, (r) => (r.input as { ok?: boolean }).ok ? "valid" : null);
 
-    expect(result).toEqual({ result: "valid", usage: { promptTokens: 2, completionTokens: 2 } });
+    expect(result).toEqual({ ok: true, result: "valid", usage: { promptTokens: 2, completionTokens: 2 }, finishReason: "tool_calls" });
     expect(mockCallGroqToolChoice).toHaveBeenCalledTimes(2);
   });
 
-  it("fails safely (returns null, never throws) when both the first attempt AND the retry fail validation", async () => {
-    mockCallGroqToolChoice.mockResolvedValue({ toolName: "t", input: { ok: false }, usage: { promptTokens: 1, completionTokens: 1 } });
+  it("fails safely ({ok: false}, never throws) when both the first attempt AND the retry fail validation", async () => {
+    mockCallGroqToolChoice.mockResolvedValue({ toolName: "t", input: { ok: false }, usage: { promptTokens: 1, completionTokens: 1 }, finishReason: "tool_calls" });
 
     const result = await callLlmToolChoiceWithRetry("news", CALL_OPTS, (r) => (r.input as { ok?: boolean }).ok ? "valid" : null);
 
-    expect(result).toBeNull();
+    expect(result.ok).toBe(false);
     expect(mockCallGroqToolChoice).toHaveBeenCalledTimes(2); // exactly one retry, never a loop
   });
 
   it("also retries once when the underlying call itself throws (e.g. no tool call at all) - not just a validation failure", async () => {
     mockCallGroqToolChoice
       .mockRejectedValueOnce(new Error("Groq response did not include a tool call"))
-      .mockResolvedValueOnce({ toolName: "t", input: { ok: true }, usage: { promptTokens: 3, completionTokens: 3 } });
+      .mockResolvedValueOnce({ toolName: "t", input: { ok: true }, usage: { promptTokens: 3, completionTokens: 3 }, finishReason: "tool_calls" });
 
     const result = await callLlmToolChoiceWithRetry("news", CALL_OPTS, (r) => (r.input as { ok?: boolean }).ok ? "valid" : null);
 
-    expect(result).toEqual({ result: "valid", usage: { promptTokens: 3, completionTokens: 3 } });
+    expect(result).toEqual({ ok: true, result: "valid", usage: { promptTokens: 3, completionTokens: 3 }, finishReason: "tool_calls" });
     expect(mockCallGroqToolChoice).toHaveBeenCalledTimes(2);
   });
 
-  it("fails safely (returns null) when the underlying call throws on both attempts", async () => {
+  it("fails safely ({ok: false}) with a real lastError when the underlying call throws on both attempts", async () => {
     mockCallGroqToolChoice.mockRejectedValue(new Error("Groq response did not include a tool call"));
 
     const result = await callLlmToolChoiceWithRetry("news", CALL_OPTS, () => "valid");
 
-    expect(result).toBeNull();
+    expect(result).toEqual({ ok: false, lastError: "Groq response did not include a tool call" });
     expect(mockCallGroqToolChoice).toHaveBeenCalledTimes(2);
   });
 });

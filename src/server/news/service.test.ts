@@ -58,8 +58,10 @@ const mockListReadStoryIdsForUser = vi.fn();
 const mockListRecentlyEngagedNewsReaderIds = vi.fn();
 const mockListRecentNewsEvents = vi.fn();
 const mockListUndraftedRaw = vi.fn();
+const mockGetNewsDraftFailureCounts = vi.fn();
 const mockMarkRawItemSkipped = vi.fn();
 const mockMarkStoryNotified = vi.fn();
+const mockRecordDraftFailure = vi.fn();
 const mockUpdateStoryQualityOverrideRow = vi.fn();
 const mockUpdateStoryStatusRow = vi.fn();
 const mockUpdateStoryTopicRow = vi.fn();
@@ -67,6 +69,7 @@ vi.mock("./repo", () => ({
   deleteBookmark: (userId: unknown, storyId: unknown) => mockDeleteBookmark(userId, storyId),
   getExistingBookmark: (userId: unknown, storyId: unknown) => mockGetExistingBookmark(userId, storyId),
   getExistingRead: (userId: unknown, storyId: unknown) => mockGetExistingRead(userId, storyId),
+  getNewsDraftFailureCounts: () => mockGetNewsDraftFailureCounts(),
   getPublishedStoryById: (id: unknown) => mockGetPublishedStoryById(id),
   getRawIngestedCount: () => mockGetRawIngestedCount(),
   getStoryById: (id: unknown) => mockGetStoryById(id),
@@ -89,6 +92,7 @@ vi.mock("./repo", () => ({
   markRawItemSkipped: (rawId: unknown, reason: unknown, explanation: unknown) =>
     mockMarkRawItemSkipped(rawId, reason, explanation),
   markStoryNotified: (id: unknown) => mockMarkStoryNotified(id),
+  recordDraftFailure: (rawId: unknown, errorSummary: unknown) => mockRecordDraftFailure(rawId, errorSummary),
   updateStoryQualityOverrideRow: (id: unknown, v: unknown) => mockUpdateStoryQualityOverrideRow(id, v),
   updateStoryStatusRow: (id: unknown, v: unknown) => mockUpdateStoryStatusRow(id, v),
   updateStoryTopicRow: (id: unknown, v: unknown) => mockUpdateStoryTopicRow(id, v),
@@ -99,9 +103,11 @@ vi.mock("@/server/notifications/service", () => ({
   notifyUser: (...args: unknown[]) => mockNotifyUser(...args),
 }));
 
+import { LlmRateLimitedError } from "@/server/llm/types";
 import {
   bookmarkNewsStory,
   broadcastPendingNewsNotifications,
+  draftOneRawItem,
   draftPendingStories,
   getNewsDeskPicksForApp,
   getNewsFeed,
@@ -126,6 +132,10 @@ beforeEach(() => {
   // to know about the A8 bookmark field at all.
   mockListBookmarkedStoryIdsForUser.mockResolvedValue(new Set());
   mockGetExistingBookmark.mockResolvedValue(null);
+  // Default: first recorded failure (never triggers the "give up after 2"
+  // skip path by itself) - tests that care about the give-up threshold
+  // override this explicitly.
+  mockRecordDraftFailure.mockResolvedValue(1);
 });
 
 describe("ingestLatestNews", () => {
@@ -151,6 +161,8 @@ const RAW_ITEM = {
   url: "https://example.com/a",
   headline: "H",
   summary: "S",
+  publishedAt: new Date("2026-09-28T04:00:00.000Z"),
+  draftAttempts: 0,
 };
 
 const DRAFT_OUTPUT = {
@@ -205,13 +217,43 @@ describe("draftPendingStories", () => {
   it("one item's AI failure is logged and skipped - never blocks the rest of the batch", async () => {
     mockListUndraftedRaw.mockResolvedValueOnce([RAW_ITEM, { ...RAW_ITEM, id: "raw_2", externalId: "b" }]);
     mockDraftNewsStoryFromRaw.mockRejectedValueOnce(new Error("model refused"));
-    mockDraftNewsStoryFromRaw.mockResolvedValueOnce({ rejected: false, draft: DRAFT_OUTPUT });
+    mockDraftNewsStoryFromRaw.mockResolvedValueOnce({ rejected: false, draft: DRAFT_OUTPUT, usage: { promptTokens: 1, completionTokens: 1 } });
     mockInsertDraftStoryWithQuestion.mockResolvedValueOnce({ story: { id: "story_2" }, question: { id: "q_2" } });
 
     const result = await draftPendingStories(10);
 
     expect(result).toEqual({ drafted: 1, skipped: 0, failed: 1 });
     expect(mockLogInternalError).toHaveBeenCalledWith("news.draft_failed", expect.any(Error));
+    // fix-news-groq-drafting item 6: the failure is recorded on the raw row,
+    // not just console-logged - this is what lets us give up after 2.
+    expect(mockRecordDraftFailure).toHaveBeenCalledWith("raw_1", "model refused");
+    // First recorded failure (mockRecordDraftFailure default returns 1) -
+    // not yet at the give-up threshold, so the item stays pending, not
+    // marked skipped.
+    expect(mockMarkRawItemSkipped).not.toHaveBeenCalled();
+  });
+
+  it("gives up after 2 recorded draft failures, marking the raw item skipped with reason draft_failed", async () => {
+    mockListUndraftedRaw.mockResolvedValueOnce([RAW_ITEM]);
+    mockDraftNewsStoryFromRaw.mockRejectedValueOnce(new Error("model refused again"));
+    mockRecordDraftFailure.mockResolvedValueOnce(2);
+
+    const result = await draftPendingStories(10);
+
+    expect(result).toEqual({ drafted: 0, skipped: 0, failed: 1 });
+    expect(mockMarkRawItemSkipped).toHaveBeenCalledWith("raw_1", "draft_failed", "model refused again");
+  });
+
+  // fix-news-groq-drafting item 4: a 429 must reach Inngest's own step
+  // retry/backoff, not be swallowed into a silent "failed" the way every
+  // other draft error is - this is the exact bug the daily job's pacing
+  // depends on being fixed.
+  it("propagates a rate-limit error instead of catching it, so the caller's own retry can handle it", async () => {
+    mockDraftNewsStoryFromRaw.mockRejectedValueOnce(new LlmRateLimitedError());
+
+    await expect(draftOneRawItem(RAW_ITEM, "2026-12-01")).rejects.toBeInstanceOf(LlmRateLimitedError);
+    expect(mockRecordDraftFailure).not.toHaveBeenCalled();
+    expect(mockMarkRawItemSkipped).not.toHaveBeenCalled();
   });
 
   it("caps the quality grade at C when an advice-like phrase is found", async () => {
@@ -258,10 +300,15 @@ describe("draftPendingStories", () => {
 });
 
 describe("getNewsKpisForAdmin", () => {
-  it("combines status counts with ingested/undrafted totals", async () => {
+  it("combines status counts with ingested/undrafted totals and the failure/skip breakdown", async () => {
     mockGetStoryStatusCounts.mockResolvedValueOnce({ draft: 2, published: 3, hidden: 1, archived: 5 });
     mockGetRawIngestedCount.mockResolvedValueOnce(10);
     mockGetUndraftedRawCount.mockResolvedValueOnce(4);
+    mockGetNewsDraftFailureCounts.mockResolvedValueOnce({
+      pendingRetryCount: 1,
+      draftFailedCount: 2,
+      budgetExhaustedCount: 3,
+    });
 
     const kpis = await getNewsKpisForAdmin();
 
@@ -272,6 +319,9 @@ describe("getNewsKpisForAdmin", () => {
       publishedCount: 3,
       hiddenCount: 1,
       archivedCount: 5,
+      pendingRetryCount: 1,
+      draftFailedCount: 2,
+      budgetExhaustedCount: 3,
     });
   });
 });

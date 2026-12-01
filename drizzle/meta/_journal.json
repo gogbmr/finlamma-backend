@@ -442,6 +442,13 @@
       "when": 1796028130106,
       "tag": "0062_lethal_leader",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1796126067427,
+      "tag": "0063_fixed_big_bertha",
+      "breakpoints": true
     }
   ]
 }
