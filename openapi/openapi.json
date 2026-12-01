@@ -1128,7 +1128,9 @@
                 ]
               },
               "text": {
-                "type": "string"
+                "type": "string",
+                "description": "An INCREMENT to append to what you already have, never the full reply so far - concatenating every delta's text, in order, equals the final message exactly.",
+                "example": " Systematic"
               }
             },
             "required": [

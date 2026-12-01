@@ -285,11 +285,25 @@ export async function streamReplyAndPersist(
 ): Promise<void> {
   const settings = await getDoubtZoneSafetySettings();
 
+  // doubt-zone-reply-tuning: streamDoubtZoneReply's onDelta fires with the
+  // CUMULATIVE text so far (by design - reply.ts's mid-stream advice-
+  // language scan needs the full text so far, since a phrase could span a
+  // chunk boundary). But a wire "delta" line must be an increment the app
+  // appends to what it already has (see DoubtZoneStreamLineSchema's own
+  // doc comment and the route's "discard any accumulated delta text" on
+  // `done` - that phrasing only makes sense if the app is accumulating
+  // deltas itself). Emitting the cumulative string under "delta" duplicated
+  // every chunk on the client ("ii'mi'm not...") - this slice is the fix,
+  // not a rename: keep the cumulative convention everywhere upstream, only
+  // convert to a true increment at this one egress point.
+  let lastEmittedLength = 0;
   let outcome: Awaited<ReturnType<typeof streamDoubtZoneReply>>;
   try {
-    outcome = await streamDoubtZoneReply({ systemPrompt: prepared.systemPrompt, messages: prepared.chatMessages }, (accumulated) =>
-      emit({ type: "delta", text: accumulated }),
-    );
+    outcome = await streamDoubtZoneReply({ systemPrompt: prepared.systemPrompt, messages: prepared.chatMessages }, (accumulated) => {
+      const newText = accumulated.slice(lastEmittedLength);
+      lastEmittedLength = accumulated.length;
+      if (newText) emit({ type: "delta", text: newText });
+    });
   } catch (err) {
     logInternalError("doubt_zone.stream_reply_failed_mid_stream", err);
     const replacementText = settings.temporaryUnavailableMessage[user.language];

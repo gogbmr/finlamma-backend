@@ -229,7 +229,21 @@ export type SendMessageInput = z.infer<typeof SendMessageInputSchema>;
 export const DoubtZoneStreamLineSchema = registry.register(
   "DoubtZoneStreamLine",
   z.union([
-    z.object({ type: z.literal("delta"), text: z.string() }),
+    z.object({
+      type: z.literal("delta"),
+      // doubt-zone-reply-tuning: an INCREMENT to append to what the client
+      // already has, never the full reply text so far - appending a
+      // cumulative snapshot instead duplicates every chunk on screen
+      // ("ii'mi'm not..."), the exact bug this field's wording now exists
+      // to prevent. Concatenating every delta's text, in order, must equal
+      // the final persisted message exactly.
+      text: z.string().openapi({
+        description:
+          "An INCREMENT to append to what you already have, never the full reply so far - concatenating every " +
+          "delta's text, in order, equals the final message exactly.",
+        example: " Systematic",
+      }),
+    }),
     z.object({
       type: z.literal("done"),
       messageId: z.string().uuid(),

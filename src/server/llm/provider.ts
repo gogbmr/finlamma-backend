@@ -141,6 +141,7 @@ export async function streamLlmChatReply(opts: {
   systemPrompt: string;
   messages: LlmChatMessage[];
   maxTokens: number;
+  reasoningEffort?: LlmReasoningEffort;
   onDelta: (accumulatedText: string) => { abort: boolean };
 }): Promise<LlmStreamResult> {
   const cfg = resolveLlmConfig("chat");

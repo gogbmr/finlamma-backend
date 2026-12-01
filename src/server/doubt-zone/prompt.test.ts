@@ -64,4 +64,31 @@ describe("buildDoubtZoneSystemPrompt", () => {
 
     expect(prompt).toContain("bring to a parent, guardian, or teacher");
   });
+
+  // doubt-zone-reply-tuning: short, simple, on-topic replies - style rules
+  // only, never a relaxation of any rule above.
+  describe("answer style rules", () => {
+    it("caps the answer length and asks for plain, teen-friendly language", () => {
+      const prompt = buildDoubtZoneSystemPrompt({ mentorPersona: "x", language: "en" });
+
+      expect(prompt).toContain("2 to 4 short sentences");
+      expect(prompt).toContain("about 70 words or fewer");
+      expect(prompt).toContain("simple, everyday words a 13-16 year old would use");
+      expect(prompt).toMatch(/At most one short, everyday Indian-life\s+example/);
+    });
+
+    it("forbids lists/headings and repeating the question unless asked", () => {
+      const prompt = buildDoubtZoneSystemPrompt({ mentorPersona: "x", language: "en" });
+
+      expect(prompt).toContain("No bullet points, numbered lists, or headings unless the learner specifically asks");
+      expect(prompt).toContain("Don't repeat or restate the learner's question back to them");
+    });
+
+    it("tightens the off-topic redirect to one short sentence, no partial answer first", () => {
+      const prompt = buildDoubtZoneSystemPrompt({ mentorPersona: "x", language: "en" });
+
+      expect(prompt).toMatch(/redirect in ONE\s+short sentence/);
+      expect(prompt).toContain("no partial answer to the off-topic question first");
+    });
+  });
 });

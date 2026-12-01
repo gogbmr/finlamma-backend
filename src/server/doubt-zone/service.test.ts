@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { DoubtZoneStreamLine } from "./service";
 import { DEFAULT_DOUBT_ZONE_SAFETY_SETTINGS } from "./schemas";
 
 const mockLogActivity = vi.fn();
@@ -369,6 +370,27 @@ describe("streamReplyAndPersist", () => {
       expect.objectContaining({ role: "assistant", content: "A mutual fund pools money from investors.", flagged: false }),
     );
     expect(lines.at(-1)).toEqual({ type: "done", messageId: "assistant_msg", replaced: false });
+  });
+
+  // doubt-zone-reply-tuning: streamDoubtZoneReply's onDelta fires with
+  // CUMULATIVE text (reply.ts needs the whole text so far for its advice-
+  // language scan) - this is the real regression test for the duplicated-
+  // text bug ("ii'mi'm not...") the app saw: each wire "delta" line must be
+  // only the NEW increment, concatenating back to the exact final text.
+  it("emits each delta as an increment, not the full accumulated text each time", async () => {
+    mockStreamDoubtZoneReply.mockImplementationOnce(async (_input: unknown, onDelta: (accumulated: string) => void) => {
+      onDelta("A");
+      onDelta("A mutual");
+      onDelta("A mutual fund.");
+      return { kind: "ok", text: "A mutual fund." };
+    });
+    const lines: DoubtZoneStreamLine[] = [];
+
+    await streamReplyAndPersist(USER, THREAD.id, PREPARED, (line) => lines.push(line), META);
+
+    const deltas = lines.filter((l) => l.type === "delta");
+    expect(deltas).toEqual([{ type: "delta", text: "A" }, { type: "delta", text: " mutual" }, { type: "delta", text: " fund." }]);
+    expect(deltas.map((d) => d.text).join("")).toBe("A mutual fund.");
   });
 
   it("cut for advice language: persists the fallback as flagged and emits replaced: true", async () => {
