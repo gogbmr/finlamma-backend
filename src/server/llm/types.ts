@@ -14,10 +14,26 @@ export type LlmToolDef = {
 
 export type LlmToolChoice = { type: "any" } | { type: "specific"; name: string };
 
+// Groq-only (console.groq.com/docs/reasoning): openai/gpt-oss models
+// default to "medium" reasoning_effort, which spends some of max_tokens on
+// hidden reasoning BEFORE the actual tool-call output - a real cause of
+// news drafting's output truncation (fix-news-groq-drafting). Anthropic's
+// client ignores this field entirely (Claude has no equivalent knob) -
+// it's typed on the shared call options so provider.ts can thread it
+// through for callers that need it (news), while callers that don't pass
+// it (safety, chat) get Groq's own default behavior unchanged.
+export type LlmReasoningEffort = "low" | "medium" | "high";
+
 export type LlmToolCallResult = {
   toolName: string;
   input: unknown;
   usage: LlmUsage;
+  // Groq/OpenAI-shape "stop"/"length"/"tool_calls"/etc - null for
+  // Anthropic (no equivalent field). "length" is the direct signature of
+  // the news-drafting truncation bug (fix-news-groq-drafting) - surfaced
+  // so a caller can tell "ran out of output budget" apart from any other
+  // failure in its own error/diagnostic logging.
+  finishReason: string | null;
 };
 
 export type LlmChatMessage = { role: "user" | "assistant"; content: string };

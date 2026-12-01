@@ -51,7 +51,7 @@ const VALID_DRAFT_INPUT = {
 };
 
 function toolCallResult(input: unknown, toolName = "submit_news_draft") {
-  return { toolName, input, usage: { promptTokens: 400, completionTokens: 300 } };
+  return { toolName, input, usage: { promptTokens: 400, completionTokens: 300 }, finishReason: "tool_calls" };
 }
 
 const VALID_REJECTION_INPUT = {
@@ -98,6 +98,13 @@ describe("draftNewsStoryFromRaw", () => {
         // Forces a call to ONE of the two tools - never plain text, never
         // "neither" (the pre-publish safety gate's whole premise).
         toolChoice: { type: "any" },
+        // fix-news-groq-drafting: news-specific, lowest Groq exposes for
+        // gpt-oss - reduces the hidden-reasoning token spend that was
+        // eating into the output budget and causing truncation.
+        reasoningEffort: "low",
+        // Real measured value (1200 truncated; 2500 is the lowest that
+        // finished every real test call with headroom - see ai.ts).
+        maxTokens: 2500,
         // Title + description only - never the full article body (NewsData's
         // free plan doesn't return one anyway, and this keeps prompt tokens
         // small against the 8K TPM free-tier ceiling).
@@ -156,7 +163,7 @@ describe("draftNewsStoryFromRaw", () => {
 
       const result = await draftNewsStoryFromRaw(RAW);
 
-      expect(result).toEqual({ rejected: true, ...VALID_REJECTION_INPUT });
+      expect(result).toEqual({ rejected: true, ...VALID_REJECTION_INPUT, usage: { promptTokens: 400, completionTokens: 300 } });
     });
 
     it.each([

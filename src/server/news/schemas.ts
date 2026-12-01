@@ -191,9 +191,21 @@ export const NewsDraftRejectionSchema = z.object({
 });
 export type NewsDraftRejection = z.infer<typeof NewsDraftRejectionSchema>;
 
-export type NewsDraftResult =
+// Split from NewsDraftResult below so ai.ts's validate callback (which
+// doesn't have usage in hand yet - that only comes from the OUTER
+// callLlmToolChoiceWithRetry result) can return this plain union. A
+// distributive `Omit<NewsDraftResult, "usage">` doesn't preserve the
+// discriminated union shape correctly across a `&`-intersected type, so
+// this is kept as its own named type instead.
+export type NewsDraftOutcome =
   | ({ rejected: true } & NewsDraftRejection)
   | { rejected: false; draft: NewsDraftAiOutput };
+
+// usage (fix-news-groq-drafting item 5): real prompt/completion tokens
+// from whichever attempt actually succeeded - threaded through so the
+// daily job (news-daily-edition.ts) can accumulate real spend toward its
+// per-run token budget guard, instead of a flat per-item estimate.
+export type NewsDraftResult = NewsDraftOutcome & { usage: { promptTokens: number; completionTokens: number } };
 
 // Admin: toggle a story's status (NW-37's instant publish/hidden toggle),
 // and optionally override the auto-computed quality grade.

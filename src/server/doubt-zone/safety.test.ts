@@ -23,7 +23,7 @@ vi.mock("@/server/llm/anthropic-client", () => ({
 import { classifyMessageSafety, isFlaggableSafetyCategory } from "./safety";
 
 function toolCallResult(input: unknown, toolName = "classify_message_safety") {
-  return { toolName, input, usage: { promptTokens: 50, completionTokens: 10 } };
+  return { toolName, input, usage: { promptTokens: 50, completionTokens: 10 }, finishReason: "tool_calls" };
 }
 
 beforeEach(() => {
@@ -50,6 +50,19 @@ describe("classifyMessageSafety", () => {
     const result = await classifyMessageSafety("What is a mutual fund?");
 
     expect(result).toEqual({ category: "none", reason: "ordinary finance question" });
+  });
+
+  // fix-news-groq-drafting: reasoningEffort: "low" is news-drafting-
+  // specific (ai.ts), not applied here - the safety classifier's truncation
+  // risk profile differs (see ai.test.ts's equivalent test for the
+  // positive case). Confirms the scoping didn't leak across call kinds.
+  it("does not set reasoningEffort - that fix is scoped to news drafting only", async () => {
+    mockCallGroqToolChoice.mockResolvedValueOnce(toolCallResult({ category: "none", reason: "x" }));
+
+    await classifyMessageSafety("hi");
+
+    const callArgs = mockCallGroqToolChoice.mock.calls[0][0];
+    expect(callArgs.reasoningEffort).toBeUndefined();
   });
 
   // Model separation (the user's explicit requirement): the safety
