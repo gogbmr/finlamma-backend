@@ -73,7 +73,7 @@ export const POST = withErrors(
     const user = await requireUser(req);
     await requireFullAccess(user);
     const { id, messageId } = ReportMessageParamsSchema.parse(await params);
-    await reportMessage({ id: user.id }, id, messageId, requestMeta(req.headers));
+    await reportMessage({ id: user.id, email: user.email }, id, messageId, requestMeta(req.headers));
     // Flat response - see src/app/api/v1/me/notification-prefs/route.ts.
     return NextResponse.json({ reported: true as const });
   },

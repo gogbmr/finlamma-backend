@@ -8,6 +8,8 @@ import {
   listFlaggedMessagesForAdmin,
   type DoubtMessageFlagCategory,
 } from "@/server/doubt-zone/admin-queries";
+import { getDoubtZoneAccessSettings } from "@/server/doubt-zone/settings";
+import { DoubtZoneAccessSettingsEditor } from "./doubt-zone-access-settings-editor";
 import { DoubtZoneModerationTable } from "./doubt-zone-moderation-table";
 
 // Task 3b follow-up (approved plan): real-DB pagination replacing the
@@ -51,6 +53,13 @@ export default async function DoubtZoneModerationPage({
     return <Forbidden message="You don't have permission to view flagged Doubt Zone messages." />;
   }
 
+  let canEditAccess = true;
+  try {
+    await requireStaff("doubt_zone.edit");
+  } catch {
+    canEditAccess = false;
+  }
+
   const params = await searchParams;
   const includeReviewed =
     (Array.isArray(params.includeReviewed) ? params.includeReviewed[0] : params.includeReviewed) === "1";
@@ -66,6 +75,7 @@ export default async function DoubtZoneModerationPage({
     flaggedFrom: from,
     flaggedTo: to,
   });
+  const accessSettings = await getDoubtZoneAccessSettings();
 
   return (
     <AdminGlassBackground>
@@ -77,6 +87,8 @@ export default async function DoubtZoneModerationPage({
             title="Doubt Zone moderation"
           />
         </div>
+
+        {canEditAccess && <DoubtZoneAccessSettingsEditor settings={accessSettings} />}
 
         <DoubtZoneModerationTable
           rows={paged.rows.map((r) => ({

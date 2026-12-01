@@ -34,9 +34,9 @@ import {
 } from "../src/server/competitions/service";
 import { DAILY_GOALS_SETTINGS_KEY, DEFAULT_DAILY_GOALS } from "../src/server/daily-goals/schemas";
 import {
-  DEFAULT_DOUBT_ZONE_ENABLED,
+  DEFAULT_DOUBT_ZONE_ACCESS_SETTINGS,
   DEFAULT_DOUBT_ZONE_SAFETY_SETTINGS,
-  DOUBT_ZONE_ENABLED_KEY,
+  DOUBT_ZONE_ACCESS_SETTINGS_KEY,
   DOUBT_ZONE_SAFETY_SETTINGS_KEY,
 } from "../src/server/doubt-zone/schemas";
 import {
@@ -183,13 +183,13 @@ const SETTINGS = [
       "cap). Editable only by super_admin (settings.manage), logged.",
   },
   {
-    key: DOUBT_ZONE_ENABLED_KEY,
-    value: DEFAULT_DOUBT_ZONE_ENABLED,
+    key: DOUBT_ZONE_ACCESS_SETTINGS_KEY,
+    value: DEFAULT_DOUBT_ZONE_ACCESS_SETTINGS,
     description:
-      "Doubt Zone feature on/off switch, independent of the safety-classifier settings above. " +
-      "Defaults to false (disabled) - seeded here at that same off default, so the switch is " +
-      "visible in /admin/settings without changing today's behavior. Editable only by " +
-      "super_admin (settings.manage), logged.",
+      "Doubt Zone access: enabledForEveryone (global on/off, independent of the safety-" +
+      "classifier settings above) and allowlistEmails. Defaults to off/empty - seeded here at " +
+      "that same default, so the switch is visible in /admin/doubt-zone without changing " +
+      "today's behavior. Editable only by doubt_zone.edit, logged.",
   },
   {
     key: ARENA_MIN_LEADERBOARD_POOL_SIZE_KEY,

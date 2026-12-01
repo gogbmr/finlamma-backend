@@ -1,17 +1,18 @@
-import Anthropic from "@anthropic-ai/sdk";
-import { env } from "@/lib/env";
 import { AppError } from "@/lib/errors";
 import { logInternalError } from "@/lib/http";
+import { callLlmToolChoiceWithRetry } from "@/server/llm/provider";
+import type { LlmToolDef } from "@/server/llm/types";
 import type { RawNewsItem } from "./providers/types";
 import { NewsDraftAiOutputSchema, NewsDraftRejectionSchema, type NewsDraftResult } from "./schemas";
 
 // CLAUDE.md rule 11: every AI-drafted story is a draft (news_stories.status
 // defaults to "draft") until a staff member publishes it - this module only
 // ever produces a draft, never anything learner-visible on its own.
-// ANTHROPIC_MODEL_FAST (Haiku-tier per src/lib/env.ts) does this bulk,
-// per-story simplification work - not a task that benefits from a smarter/
-// slower model, same reasoning docs/ECONOMY.md-adjacent bulk-content jobs
-// in this codebase already follow.
+// Goes through src/server/llm/provider.ts's "news" call kind - Groq
+// (GROQ_MODEL_NEWS) by default when GROQ_API_KEY is set, else Anthropic
+// (ANTHROPIC_MODEL_FAST), see getLlmProviderKind(). Either way this is
+// bulk, per-story work - not a task that benefits from a smarter/slower
+// model.
 
 const LOCALIZED_TEXT_SCHEMA = {
   type: "object" as const,
@@ -24,10 +25,10 @@ const LOCALIZED_TEXT_SCHEMA = {
   additionalProperties: false,
 };
 
-const SUBMIT_DRAFT_TOOL: Anthropic.Tool = {
+const SUBMIT_DRAFT_TOOL: LlmToolDef = {
   name: "submit_news_draft",
   description: "Submit the simplified, three-language news story draft.",
-  input_schema: {
+  parameters: {
     type: "object",
     properties: {
       content: {
@@ -82,14 +83,14 @@ const SUBMIT_DRAFT_TOOL: Anthropic.Tool = {
 
 // Pre-publish safety gate, added before auto-publish went live (chat
 // history, 2026-11-30): the ONLY way this model can decline a raw item.
-// Paired with tool_choice: {type: "any"} below, which forces a call to
+// Paired with toolChoice: { type: "any" } below, which forces a call to
 // SUBMIT_DRAFT_TOOL or this one - never plain text, never silently nothing.
-const REJECT_NEWS_ITEM_TOOL: Anthropic.Tool = {
+const REJECT_NEWS_ITEM_TOOL: LlmToolDef = {
   name: "reject_news_item",
   description:
     "Reject this raw item instead of drafting a story - call this when it isn't suitable to simplify and " +
     "publish for a 13+ Indian learner audience, or the facts given are too thin to explain without inventing.",
-  input_schema: {
+  parameters: {
     type: "object",
     properties: {
       reason: {
@@ -156,59 +157,50 @@ Otherwise, call submit_news_draft:
 
 Do not include any other text in your response.`;
 
+// Output tokens capped lower than before (was 2048) - free-llm-groq:
+// the free tier's daily token budget is tight enough (200K TPD) that a
+// single day's ~50-item sweep needs a deliberately small per-call ceiling,
+// not just whatever the model would otherwise use. 1200 is comfortably
+// above what a 2-3 paragraph x3-language draft + a 3-language jargon term +
+// a 3-language 3-option question actually needs.
+const MAX_OUTPUT_TOKENS = 1200;
+
 export async function draftNewsStoryFromRaw(raw: RawNewsItem): Promise<NewsDraftResult> {
-  if (!env.ANTHROPIC_API_KEY) {
-    throw new AppError("SERVICE_UNAVAILABLE", "ANTHROPIC_API_KEY is not configured");
-  }
-  if (!env.ANTHROPIC_MODEL_FAST) {
-    throw new AppError("SERVICE_UNAVAILABLE", "ANTHROPIC_MODEL_FAST is not configured");
-  }
+  // Input is title + description only (raw.headline/raw.summary) - never
+  // the full article body. This was already true before free-llm-groq
+  // (NewsData.io's free plan doesn't return full article text at all), and
+  // stays true now deliberately: it's also most of what keeps a single
+  // call's prompt tokens small against the free tier's 8K TPM ceiling.
+  const userContent = `Headline: ${raw.headline}\n\nSummary: ${raw.summary}`;
 
-  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const outcome = await callLlmToolChoiceWithRetry(
+    "news",
+    {
+      systemPrompt: SYSTEM_PROMPT,
+      userContent,
+      tools: [SUBMIT_DRAFT_TOOL, REJECT_NEWS_ITEM_TOOL],
+      toolChoice: { type: "any" },
+      maxTokens: MAX_OUTPUT_TOKENS,
+    },
+    (toolCall): NewsDraftResult | null => {
+      if (toolCall.toolName === "reject_news_item") {
+        const parsed = NewsDraftRejectionSchema.safeParse(toolCall.input);
+        if (!parsed.success) return null;
+        return { rejected: true, ...parsed.data };
+      }
+      if (toolCall.toolName === "submit_news_draft") {
+        const parsed = NewsDraftAiOutputSchema.safeParse(toolCall.input);
+        if (!parsed.success) return null;
+        return { rejected: false, draft: parsed.data };
+      }
+      return null;
+    },
+  );
 
-  const response = await client.messages.create({
-    model: env.ANTHROPIC_MODEL_FAST,
-    max_tokens: 2048,
-    system: SYSTEM_PROMPT,
-    tools: [SUBMIT_DRAFT_TOOL, REJECT_NEWS_ITEM_TOOL],
-    // Forces a call to ONE of the two tools above - never plain text, never
-    // "neither". See the REJECT_NEWS_ITEM_TOOL comment above.
-    tool_choice: { type: "any" },
-    messages: [
-      {
-        role: "user",
-        content: `Headline: ${raw.headline}\n\nSummary: ${raw.summary}`,
-      },
-    ],
-  });
-
-  const toolUse = response.content.find((block): block is Anthropic.ToolUseBlock => block.type === "tool_use");
-  if (!toolUse) {
-    throw new AppError("SERVICE_UNAVAILABLE", "News drafting model did not call a tool");
-  }
-
-  // The SDK's tolerant tool-input parser can hand back a structurally odd
-  // value even for a non-streaming, non-strict call - never trust it
-  // without a real Zod parse (same reasoning the skill's eager-input-
-  // streaming guidance gives for streamed tool input, applied here
-  // defensively even though this call isn't streamed).
-  if (toolUse.name === "reject_news_item") {
-    const parsed = NewsDraftRejectionSchema.safeParse(toolUse.input);
-    if (!parsed.success) {
-      logInternalError("news.ai_rejection_shape_invalid", new Error(JSON.stringify(parsed.error.issues)));
-      throw new AppError("SERVICE_UNAVAILABLE", "News drafting model returned a malformed rejection");
-    }
-    return { rejected: true, ...parsed.data };
+  if (!outcome) {
+    logInternalError("news.ai_draft_shape_invalid_after_retry", new Error(`raw item ${raw.externalId}`));
+    throw new AppError("SERVICE_UNAVAILABLE", "News drafting model returned a malformed response twice in a row");
   }
 
-  if (toolUse.name === "submit_news_draft") {
-    const parsed = NewsDraftAiOutputSchema.safeParse(toolUse.input);
-    if (!parsed.success) {
-      logInternalError("news.ai_draft_shape_invalid", new Error(JSON.stringify(parsed.error.issues)));
-      throw new AppError("SERVICE_UNAVAILABLE", "News drafting model returned a malformed draft");
-    }
-    return { rejected: false, draft: parsed.data };
-  }
-
-  throw new AppError("SERVICE_UNAVAILABLE", `News drafting model called an unexpected tool "${toolUse.name}"`);
+  return outcome.result;
 }

@@ -177,6 +177,23 @@ const envSchema = z.object({
   ANTHROPIC_MODEL_FAST: z.string().optional(),
   ANTHROPIC_MODEL_SMART: z.string().optional(),
 
+  // free-llm-groq: Groq's free tier (OpenAI-compatible REST, no SDK needed -
+  // src/server/llm/groq-client.ts uses the built-in fetch) as a no-cost
+  // alternative to Anthropic for both news drafting and Doubt Zone.
+  // LLM_PROVIDER picks which one src/server/llm/provider.ts actually calls;
+  // left unset, it defaults to "groq" if GROQ_API_KEY is present, else
+  // "anthropic" - see getLlmProviderKind(). GROQ_MODEL_SAFETY is its own
+  // optional var (defaults to GROQ_MODEL_CHAT if unset) specifically so the
+  // Doubt Zone safety classifier never shares a model - and so a daily
+  // token-budget - with news drafting (news runs once at 05:00 IST and
+  // could otherwise exhaust that model's free-tier TPD before Doubt Zone's
+  // fail-closed classifier gets a chance to run for the rest of the day).
+  LLM_PROVIDER: z.enum(["groq", "anthropic"]).optional(),
+  GROQ_API_KEY: z.string().optional(),
+  GROQ_MODEL_NEWS: z.string().optional(),
+  GROQ_MODEL_CHAT: z.string().optional(),
+  GROQ_MODEL_SAFETY: z.string().optional(),
+
   // Phase 1 (news-real-source), D50 resolved: NewsData.io is the licensed
   // news vendor (free plan - 200 credits/day, see
   // src/server/news/providers/newsdata.ts's credit accounting). Optional,

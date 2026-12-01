@@ -2,12 +2,15 @@ import { logActivity } from "@/lib/activity-log";
 import { AppError } from "@/lib/errors";
 import type { requestMeta } from "@/lib/http";
 import { getSettingJson, setSettingJson } from "@/lib/settings";
+import { isActiveStaffEmail } from "./repo";
 import {
-  DEFAULT_DOUBT_ZONE_ENABLED,
+  DEFAULT_DOUBT_ZONE_ACCESS_SETTINGS,
   DEFAULT_DOUBT_ZONE_SAFETY_SETTINGS,
-  DOUBT_ZONE_ENABLED_KEY,
+  DOUBT_ZONE_ACCESS_SETTINGS_KEY,
   DOUBT_ZONE_SAFETY_SETTINGS_KEY,
+  DoubtZoneAccessSettingsSchema,
   DoubtZoneSafetySettingsSchema,
+  type DoubtZoneAccessSettings,
   type DoubtZoneSafetySettings,
 } from "./schemas";
 
@@ -57,29 +60,67 @@ export async function updateDoubtZoneSafetySettings(
   return input;
 }
 
-// App asks batch, item C4: the server-side kill switch exposed to the app
-// via GET /me/entitlements's doubtZoneEnabled field. Defaults to false
-// (disabled) when unseeded or when a stored value isn't a plain boolean -
-// a shape drift must fail closed (feature off) the same way the safety
-// settings above fail to their safe default, never fail open.
-export async function getDoubtZoneEnabled(): Promise<boolean> {
-  const raw = await getSettingJson(DOUBT_ZONE_ENABLED_KEY);
-  return typeof raw === "boolean" ? raw : DEFAULT_DOUBT_ZONE_ENABLED;
+// Falls back to DEFAULT_DOUBT_ZONE_ACCESS_SETTINGS (both OFF/empty) on an
+// unseeded or shape-drifted row - same fail-closed posture as the safety
+// settings above.
+export async function getDoubtZoneAccessSettings(): Promise<DoubtZoneAccessSettings> {
+  const raw = await getSettingJson(DOUBT_ZONE_ACCESS_SETTINGS_KEY);
+  if (raw === null) return DEFAULT_DOUBT_ZONE_ACCESS_SETTINGS;
+  const parsed = DoubtZoneAccessSettingsSchema.safeParse(raw);
+  return parsed.success ? parsed.data : DEFAULT_DOUBT_ZONE_ACCESS_SETTINGS;
+}
+
+export async function updateDoubtZoneAccessSettings(
+  actor: { id: string },
+  input: DoubtZoneAccessSettings,
+  meta: RequestMeta,
+): Promise<DoubtZoneAccessSettings> {
+  const previous = await getDoubtZoneAccessSettings();
+  await setSettingJson(
+    DOUBT_ZONE_ACCESS_SETTINGS_KEY,
+    input,
+    "Doubt Zone access: enabledForEveryone (global on/off, default false) and allowlistEmails " +
+      "(consumer accounts let in before a global rollout). A staff member's own test account is " +
+      "always allowed too, checked separately by email against staff_members. Editable only by " +
+      "settings.edit, logged.",
+  );
+
+  await logActivity({
+    actorType: "staff",
+    actorId: actor.id,
+    action: "settings.doubt_zone_access_updated",
+    targetType: "settings_kv",
+    targetId: DOUBT_ZONE_ACCESS_SETTINGS_KEY,
+    metadata: { previous, next: input },
+    ip: meta.ip,
+    userAgent: meta.userAgent,
+  });
+  return input;
+}
+
+// App asks batch, item C4 (free-llm-groq: per-user, not a single global
+// flag): true when enabledForEveryone is on, OR this user's email is on
+// the allowlist, OR this user's email matches an active staff_members row.
+// Exposed to the app via GET /me/entitlements's doubtZoneEnabled field -
+// requireDoubtZoneEnabled below enforces the exact same check server-side,
+// reading the same settings_kv key, so the two can never disagree.
+export async function isDoubtZoneEnabledForUser(email: string | null): Promise<boolean> {
+  const settings = await getDoubtZoneAccessSettings();
+  if (settings.enabledForEveryone) return true;
+  if (email && settings.allowlistEmails.includes(email)) return true;
+  return isActiveStaffEmail(email);
 }
 
 // The actual server-side enforcement of the kill switch above - unlike
-// getDoubtZoneEnabled (a plain read, used by GET /me/entitlements to tell
-// the app whether to show the feature at all), this throws. Called first
-// thing, before any other work, in every learner-facing Doubt Zone service
-// function (src/server/doubt-zone/service.ts: createOrGetThread,
-// listThreadMessages, prepareMessage, reportMessage) so a flagged-off
-// feature can't be reached by calling the API directly even though the app
-// hides the UI for it - no AI call, no DB read/write, nothing. Both this
-// and getDoubtZoneEnabled read the exact same settings_kv key, so the
-// server's actual behavior and what GET /me/entitlements told the app can
-// never disagree.
-export async function requireDoubtZoneEnabled(): Promise<void> {
-  if (!(await getDoubtZoneEnabled())) {
+// isDoubtZoneEnabledForUser (a plain read, used by GET /me/entitlements to
+// tell the app whether to show the feature at all), this throws. Called
+// first thing, before any other work, in every learner-facing Doubt Zone
+// service function (src/server/doubt-zone/service.ts: createOrGetThread,
+// listThreadMessages, prepareMessage, reportMessage) so a not-yet-allowed
+// user can't reach the feature by calling the API directly even though the
+// app hides the UI for it - no AI call, no DB read/write, nothing.
+export async function requireDoubtZoneEnabled(email: string | null): Promise<void> {
+  if (!(await isDoubtZoneEnabledForUser(email))) {
     throw new AppError("DOUBT_ZONE_DISABLED", "Doubt Zone is not available right now");
   }
 }

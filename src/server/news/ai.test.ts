@@ -1,18 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockEnv = vi.hoisted(() => ({
-  ANTHROPIC_API_KEY: "ant_test_key" as string | undefined,
-  ANTHROPIC_MODEL_FAST: "claude-haiku-4-5" as string | undefined,
+  LLM_PROVIDER: undefined as "groq" | "anthropic" | undefined,
+  GROQ_API_KEY: "groq_test_key" as string | undefined,
+  GROQ_MODEL_NEWS: "groq-news-model" as string | undefined,
+  ANTHROPIC_API_KEY: undefined as string | undefined,
+  ANTHROPIC_MODEL_FAST: undefined as string | undefined,
 }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
 
-const mockCreate = vi.fn();
-vi.mock("@anthropic-ai/sdk", () => ({
-  // A real class (not an arrow function) so `new Anthropic(...)` works under
-  // the mock the same way it does against the real package.
-  default: class {
-    messages = { create: mockCreate };
-  },
+const mockCallGroqToolChoice = vi.fn();
+vi.mock("@/server/llm/groq-client", () => ({
+  callGroqToolChoice: (opts: unknown) => mockCallGroqToolChoice(opts),
+  streamGroqChatReply: vi.fn(),
+}));
+vi.mock("@/server/llm/anthropic-client", () => ({
+  callAnthropicToolChoice: vi.fn(),
+  streamAnthropicChatReply: vi.fn(),
 }));
 
 import { draftNewsStoryFromRaw } from "./ai";
@@ -46,10 +50,8 @@ const VALID_DRAFT_INPUT = {
   },
 };
 
-function toolUseResponse(input: unknown, name = "submit_news_draft") {
-  return {
-    content: [{ type: "tool_use", name, id: "tu_1", input }],
-  };
+function toolCallResult(input: unknown, toolName = "submit_news_draft") {
+  return { toolName, input, usage: { promptTokens: 400, completionTokens: 300 } };
 }
 
 const VALID_REJECTION_INPUT = {
@@ -59,27 +61,30 @@ const VALID_REJECTION_INPUT = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockEnv.ANTHROPIC_API_KEY = "ant_test_key";
-  mockEnv.ANTHROPIC_MODEL_FAST = "claude-haiku-4-5";
+  mockEnv.LLM_PROVIDER = undefined;
+  mockEnv.GROQ_API_KEY = "groq_test_key";
+  mockEnv.GROQ_MODEL_NEWS = "groq-news-model";
+  mockEnv.ANTHROPIC_API_KEY = undefined;
+  mockEnv.ANTHROPIC_MODEL_FAST = undefined;
 });
 
 describe("draftNewsStoryFromRaw", () => {
-  it("throws SERVICE_UNAVAILABLE when ANTHROPIC_API_KEY is not configured", async () => {
-    mockEnv.ANTHROPIC_API_KEY = undefined;
+  it("throws SERVICE_UNAVAILABLE when no provider is configured at all", async () => {
+    mockEnv.GROQ_API_KEY = undefined;
 
     await expect(draftNewsStoryFromRaw(RAW)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
-    expect(mockCreate).not.toHaveBeenCalled();
+    expect(mockCallGroqToolChoice).not.toHaveBeenCalled();
   });
 
-  it("throws SERVICE_UNAVAILABLE when ANTHROPIC_MODEL_FAST is not configured", async () => {
-    mockEnv.ANTHROPIC_MODEL_FAST = undefined;
+  it("throws SERVICE_UNAVAILABLE when GROQ_MODEL_NEWS is not configured", async () => {
+    mockEnv.GROQ_MODEL_NEWS = undefined;
 
     await expect(draftNewsStoryFromRaw(RAW)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
-    expect(mockCreate).not.toHaveBeenCalled();
+    expect(mockCallGroqToolChoice).not.toHaveBeenCalled();
   });
 
-  it("parses a valid submit_news_draft tool_use response into { rejected: false, draft }", async () => {
-    mockCreate.mockResolvedValueOnce(toolUseResponse(VALID_DRAFT_INPUT));
+  it("parses a valid submit_news_draft tool call into { rejected: false, draft }, sending only headline+summary", async () => {
+    mockCallGroqToolChoice.mockResolvedValueOnce(toolCallResult(VALID_DRAFT_INPUT));
 
     const result = await draftNewsStoryFromRaw(RAW);
 
@@ -87,35 +92,55 @@ describe("draftNewsStoryFromRaw", () => {
     if (result.rejected) throw new Error("unreachable");
     expect(result.draft.category).toBe("banking_rbi");
     expect(result.draft.jargon.term.en).toBe("repo rate");
-    expect(mockCreate).toHaveBeenCalledWith(
+    expect(mockCallGroqToolChoice).toHaveBeenCalledWith(
       expect.objectContaining({
-        model: "claude-haiku-4-5",
+        model: "groq-news-model",
         // Forces a call to ONE of the two tools - never plain text, never
         // "neither" (the pre-publish safety gate's whole premise).
-        tool_choice: { type: "any" },
+        toolChoice: { type: "any" },
+        // Title + description only - never the full article body (NewsData's
+        // free plan doesn't return one anyway, and this keeps prompt tokens
+        // small against the 8K TPM free-tier ceiling).
+        userContent: `Headline: ${RAW.headline}\n\nSummary: ${RAW.summary}`,
       }),
     );
   });
 
-  it("throws SERVICE_UNAVAILABLE when the model returns no tool_use block", async () => {
-    mockCreate.mockResolvedValueOnce({ content: [{ type: "text", text: "I refuse." }] });
+  it("throws SERVICE_UNAVAILABLE when the model returns no tool call at all, even after a retry", async () => {
+    mockCallGroqToolChoice.mockRejectedValue(new Error("Groq response did not include a tool call"));
 
     await expect(draftNewsStoryFromRaw(RAW)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
   });
 
-  it("throws SERVICE_UNAVAILABLE (never a raw crash) when the tool input doesn't match the schema", async () => {
-    mockCreate.mockResolvedValueOnce(toolUseResponse({ content: { headline: "not localized" } }));
+  // Structured output validated with zod; invalid -> retry once -> fail
+  // safely (never publish). This is the "invalid JSON" path end to end
+  // through draftNewsStoryFromRaw, not just provider.ts's generic retry
+  // helper (already unit-tested in src/server/llm/provider.test.ts).
+  it("retries once when the tool input doesn't match the schema, and succeeds if the retry is valid", async () => {
+    mockCallGroqToolChoice
+      .mockResolvedValueOnce(toolCallResult({ content: { headline: "not localized" } }))
+      .mockResolvedValueOnce(toolCallResult(VALID_DRAFT_INPUT));
+
+    const result = await draftNewsStoryFromRaw(RAW);
+
+    expect(result.rejected).toBe(false);
+    expect(mockCallGroqToolChoice).toHaveBeenCalledTimes(2);
+  });
+
+  it("throws SERVICE_UNAVAILABLE (never a raw crash, never publishes) when the tool input fails validation twice in a row", async () => {
+    mockCallGroqToolChoice.mockResolvedValue(toolCallResult({ content: { headline: "not localized" } }));
 
     await expect(draftNewsStoryFromRaw(RAW)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
+    expect(mockCallGroqToolChoice).toHaveBeenCalledTimes(2);
   });
 
   // Data-quality fix: a headline/summary/jargon/question field that's
   // present but blank is a different failure mode from a missing key -
   // LocalizedTextSchema alone ("is this a string?") lets "" through, so
   // this path needs its own non-empty check to reject it.
-  it("throws SERVICE_UNAVAILABLE when a localized field is an empty string", async () => {
-    mockCreate.mockResolvedValueOnce(
-      toolUseResponse({
+  it("treats an empty-string localized field as invalid (retries, then fails safely if still blank)", async () => {
+    mockCallGroqToolChoice.mockResolvedValue(
+      toolCallResult({
         ...VALID_DRAFT_INPUT,
         content: { ...VALID_DRAFT_INPUT.content, headline: { en: "", hi: "H", hx: "H" } },
       }),
@@ -126,8 +151,8 @@ describe("draftNewsStoryFromRaw", () => {
 
   // Pre-publish safety gate (chat history, 2026-11-30).
   describe("reject_news_item", () => {
-    it("parses a valid reject_news_item tool_use response into { rejected: true, reason, explanation }", async () => {
-      mockCreate.mockResolvedValueOnce(toolUseResponse(VALID_REJECTION_INPUT, "reject_news_item"));
+    it("parses a valid reject_news_item tool call into { rejected: true, reason, explanation }", async () => {
+      mockCallGroqToolChoice.mockResolvedValueOnce(toolCallResult(VALID_REJECTION_INPUT, "reject_news_item"));
 
       const result = await draftNewsStoryFromRaw(RAW);
 
@@ -142,32 +167,48 @@ describe("draftNewsStoryFromRaw", () => {
       "unverified_rumour",
       "facts_too_thin",
     ] as const)("accepts rejection reason %s", async (reason) => {
-      mockCreate.mockResolvedValueOnce(
-        toolUseResponse({ reason, explanation: "x" }, "reject_news_item"),
-      );
+      mockCallGroqToolChoice.mockResolvedValueOnce(toolCallResult({ reason, explanation: "x" }, "reject_news_item"));
       const result = await draftNewsStoryFromRaw(RAW);
       expect(result).toMatchObject({ rejected: true, reason });
     });
 
-    it("throws SERVICE_UNAVAILABLE (never a raw crash) when the rejection input doesn't match the schema", async () => {
-      mockCreate.mockResolvedValueOnce(toolUseResponse({ reason: "not_a_real_reason" }, "reject_news_item"));
+    it("throws SERVICE_UNAVAILABLE (never a raw crash) when the rejection input fails validation twice in a row", async () => {
+      mockCallGroqToolChoice.mockResolvedValue(toolCallResult({ reason: "not_a_real_reason" }, "reject_news_item"));
 
       await expect(draftNewsStoryFromRaw(RAW)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
     });
 
-    it("throws SERVICE_UNAVAILABLE if the model somehow calls a third, unknown tool", async () => {
-      mockCreate.mockResolvedValueOnce(toolUseResponse({}, "some_other_tool"));
+    it("throws SERVICE_UNAVAILABLE if the model somehow calls a third, unknown tool (both attempts)", async () => {
+      mockCallGroqToolChoice.mockResolvedValue(toolCallResult({}, "some_other_tool"));
 
       await expect(draftNewsStoryFromRaw(RAW)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
     });
 
     it("never produces a draft when rejected - the two outcomes are mutually exclusive", async () => {
-      mockCreate.mockResolvedValueOnce(toolUseResponse(VALID_REJECTION_INPUT, "reject_news_item"));
+      mockCallGroqToolChoice.mockResolvedValueOnce(toolCallResult(VALID_REJECTION_INPUT, "reject_news_item"));
 
       const result = await draftNewsStoryFromRaw(RAW);
 
       expect(result.rejected).toBe(true);
       expect("draft" in result).toBe(false);
+    });
+  });
+
+  describe("provider switch", () => {
+    it("uses the Anthropic client instead when GROQ_API_KEY is unset but ANTHROPIC_API_KEY is set", async () => {
+      mockEnv.GROQ_API_KEY = undefined;
+      mockEnv.ANTHROPIC_API_KEY = "ant_test_key";
+      mockEnv.ANTHROPIC_MODEL_FAST = "claude-haiku-4-5";
+      const anthropicModule = await import("@/server/llm/anthropic-client");
+      vi.mocked(anthropicModule.callAnthropicToolChoice).mockResolvedValueOnce(toolCallResult(VALID_DRAFT_INPUT));
+
+      const result = await draftNewsStoryFromRaw(RAW);
+
+      expect(result.rejected).toBe(false);
+      expect(mockCallGroqToolChoice).not.toHaveBeenCalled();
+      expect(anthropicModule.callAnthropicToolChoice).toHaveBeenCalledWith(
+        expect.objectContaining({ model: "claude-haiku-4-5" }),
+      );
     });
   });
 });

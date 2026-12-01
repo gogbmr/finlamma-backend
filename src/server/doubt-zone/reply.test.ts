@@ -1,54 +1,48 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockEnv = vi.hoisted(() => ({
-  ANTHROPIC_API_KEY: "ant_test_key" as string | undefined,
-  ANTHROPIC_MODEL_SMART: "claude-sonnet-test" as string | undefined,
+  GROQ_API_KEY: "groq_test_key" as string | undefined,
+  GROQ_MODEL_CHAT: "groq-chat-model" as string | undefined,
+  ANTHROPIC_API_KEY: undefined as string | undefined,
+  ANTHROPIC_MODEL_SMART: undefined as string | undefined,
 }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
 
-const mockStreamFn = vi.fn();
-vi.mock("@anthropic-ai/sdk", () => ({
-  default: class {
-    messages = { stream: mockStreamFn };
-  },
+const mockStreamGroqChatReply = vi.fn();
+vi.mock("@/server/llm/groq-client", () => ({
+  callGroqToolChoice: vi.fn(),
+  streamGroqChatReply: (opts: unknown) => mockStreamGroqChatReply(opts),
+}));
+vi.mock("@/server/llm/anthropic-client", () => ({
+  callAnthropicToolChoice: vi.fn(),
+  streamAnthropicChatReply: vi.fn(),
 }));
 
 import { findAllDoubtZoneAdvicePhrases, streamDoubtZoneReply } from "./reply";
 
-// A minimal fake of Anthropic's MessageStream: registers "text" listeners,
-// then replays `chunks` as cumulative snapshots when finalMessage() is
-// awaited - stopping early and rejecting if a listener called abort() on a
-// prior chunk, the same way the real SDK's abort() cuts an in-flight
-// stream short.
-function fakeStream(chunks: string[]) {
-  const listeners: Record<string, ((...args: unknown[]) => void)[]> = {};
-  let aborted = false;
-  const stream = {
-    on(event: string, cb: (...args: unknown[]) => void) {
-      (listeners[event] ??= []).push(cb);
-      return stream;
-    },
-    abort() {
-      aborted = true;
-    },
-    async finalMessage() {
-      let acc = "";
-      for (const chunk of chunks) {
-        if (aborted) break;
-        acc += chunk;
-        for (const cb of listeners.text ?? []) cb(chunk, acc);
-      }
-      if (aborted) throw new Error("aborted (simulated)");
-      return { content: [{ type: "text", text: acc }] };
-    },
+// A minimal fake matching streamGroqChatReply's real contract (src/server/
+// llm/groq-client.ts): replays `chunks`, calling opts.onDelta with each
+// cumulative snapshot, and stops/resolves (never throws) the moment
+// onDelta returns { abort: true } - exactly how the real SSE loop reacts
+// to the mid-stream advice-language circuit breaker in reply.ts.
+function fakeGroqStream(chunks: string[]) {
+  return async (opts: { onDelta: (accumulated: string) => { abort: boolean } }) => {
+    let acc = "";
+    for (const chunk of chunks) {
+      acc += chunk;
+      const decision = opts.onDelta(acc);
+      if (decision.abort) return { aborted: true, text: acc, usage: { promptTokens: 20, completionTokens: 15 } };
+    }
+    return { aborted: false, text: acc, usage: { promptTokens: 20, completionTokens: 15 } };
   };
-  return stream;
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockEnv.ANTHROPIC_API_KEY = "ant_test_key";
-  mockEnv.ANTHROPIC_MODEL_SMART = "claude-sonnet-test";
+  mockEnv.GROQ_API_KEY = "groq_test_key";
+  mockEnv.GROQ_MODEL_CHAT = "groq-chat-model";
+  mockEnv.ANTHROPIC_API_KEY = undefined;
+  mockEnv.ANTHROPIC_MODEL_SMART = undefined;
 });
 
 describe("findAllDoubtZoneAdvicePhrases", () => {
@@ -66,25 +60,17 @@ describe("findAllDoubtZoneAdvicePhrases", () => {
 });
 
 describe("streamDoubtZoneReply", () => {
-  it("throws SERVICE_UNAVAILABLE when ANTHROPIC_API_KEY is not configured", async () => {
-    mockEnv.ANTHROPIC_API_KEY = undefined;
+  it("throws SERVICE_UNAVAILABLE when no provider is configured at all", async () => {
+    mockEnv.GROQ_API_KEY = undefined;
 
     await expect(streamDoubtZoneReply({ systemPrompt: "s", messages: [] }, () => {})).rejects.toMatchObject({
       code: "SERVICE_UNAVAILABLE",
     });
-    expect(mockStreamFn).not.toHaveBeenCalled();
-  });
-
-  it("throws SERVICE_UNAVAILABLE when ANTHROPIC_MODEL_SMART is not configured", async () => {
-    mockEnv.ANTHROPIC_MODEL_SMART = undefined;
-
-    await expect(streamDoubtZoneReply({ systemPrompt: "s", messages: [] }, () => {})).rejects.toMatchObject({
-      code: "SERVICE_UNAVAILABLE",
-    });
+    expect(mockStreamGroqChatReply).not.toHaveBeenCalled();
   });
 
   it("streams accumulated deltas and resolves ok for clean text", async () => {
-    mockStreamFn.mockReturnValueOnce(fakeStream(["A stock ", "is a share ", "of a company."]));
+    mockStreamGroqChatReply.mockImplementationOnce(fakeGroqStream(["A stock ", "is a share ", "of a company."]));
     const deltas: string[] = [];
 
     const result = await streamDoubtZoneReply({ systemPrompt: "s", messages: [] }, (snapshot) =>
@@ -95,8 +81,14 @@ describe("streamDoubtZoneReply", () => {
     expect(deltas).toEqual(["A stock ", "A stock is a share ", "A stock is a share of a company."]);
   });
 
+  // The user's explicit requirement: the Groq chat path MUST keep the
+  // mid-stream advice-phrase abort - same behavior as reply.ts's own
+  // onDelta circuit breaker now feeds into provider.ts's streamLlmChatReply
+  // (src/server/doubt-zone/reply.ts, the onDelta callback passed to
+  // streamLlmChatReply), which either client (groq-client.ts's SSE loop or
+  // anthropic-client.ts's stream.abort()) honors identically.
   it("cuts the stream and reports matched phrases when advice-like language appears, never forwarding it", async () => {
-    mockStreamFn.mockReturnValueOnce(fakeStream(["Great question! ", "You should buy this stock today."]));
+    mockStreamGroqChatReply.mockImplementationOnce(fakeGroqStream(["Great question! ", "You should buy this stock today."]));
     const deltas: string[] = [];
 
     const result = await streamDoubtZoneReply({ systemPrompt: "s", messages: [] }, (snapshot) =>
@@ -110,15 +102,42 @@ describe("streamDoubtZoneReply", () => {
     expect(deltas.some((d) => d.toLowerCase().includes("you should buy"))).toBe(false);
   });
 
+  it("stops calling onDelta the instant advice-like language is detected, never forwarding even the triggering chunk", async () => {
+    mockStreamGroqChatReply.mockImplementationOnce(fakeGroqStream(["Safe part. ", "You should buy now.", " more text that must never stream"]));
+    const deltas: string[] = [];
+
+    await streamDoubtZoneReply({ systemPrompt: "s", messages: [] }, (snapshot) => deltas.push(snapshot));
+
+    expect(deltas).toEqual(["Safe part. "]);
+  });
+
   it("throws SERVICE_UNAVAILABLE (never a raw crash) on a real stream failure", async () => {
-    const stream = fakeStream([]);
-    stream.finalMessage = async () => {
-      throw new Error("network error");
-    };
-    mockStreamFn.mockReturnValueOnce(stream);
+    mockStreamGroqChatReply.mockRejectedValueOnce(new Error("network error"));
 
     await expect(streamDoubtZoneReply({ systemPrompt: "s", messages: [] }, () => {})).rejects.toMatchObject({
       code: "SERVICE_UNAVAILABLE",
+    });
+  });
+
+  describe("provider switch", () => {
+    it("uses the Anthropic client instead when GROQ_API_KEY is unset but ANTHROPIC_API_KEY is set", async () => {
+      mockEnv.GROQ_API_KEY = undefined;
+      mockEnv.ANTHROPIC_API_KEY = "ant_test_key";
+      mockEnv.ANTHROPIC_MODEL_SMART = "claude-sonnet-test";
+      const anthropicModule = await import("@/server/llm/anthropic-client");
+      vi.mocked(anthropicModule.streamAnthropicChatReply).mockResolvedValueOnce({
+        aborted: false,
+        text: "hi there",
+        usage: { promptTokens: 1, completionTokens: 1 },
+      });
+
+      const result = await streamDoubtZoneReply({ systemPrompt: "s", messages: [] }, () => {});
+
+      expect(result).toEqual({ kind: "ok", text: "hi there" });
+      expect(mockStreamGroqChatReply).not.toHaveBeenCalled();
+      expect(anthropicModule.streamAnthropicChatReply).toHaveBeenCalledWith(
+        expect.objectContaining({ model: "claude-sonnet-test" }),
+      );
     });
   });
 });

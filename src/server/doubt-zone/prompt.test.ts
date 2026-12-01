@@ -46,4 +46,22 @@ describe("buildDoubtZoneSystemPrompt", () => {
 
     expect(prompt.toLowerCase()).toContain("never ask for or store the learner's name");
   });
+
+  // free-llm-groq, point 2/open-quiz-question: prompt-only for the
+  // staff/allowlist rollout (the app already hides Chat while a quiz
+  // question is open - server-side enforcement is a documented blocker,
+  // docs/WORK_LOG.md, before this can go to everyone).
+  it("instructs the model to refuse revealing or hinting at an open quiz question's answer", () => {
+    const prompt = buildDoubtZoneSystemPrompt({ mentorPersona: "x", language: "en" });
+
+    expect(prompt.toLowerCase()).toContain("never reveal, confirm, hint at, or help work out that question's answer");
+  });
+
+  // free-llm-groq, point 6: real-money decisions get redirected to a
+  // parent/teacher, never answered directly even in general terms.
+  it("instructs the model to redirect real financial decisions to a parent/guardian/teacher", () => {
+    const prompt = buildDoubtZoneSystemPrompt({ mentorPersona: "x", language: "en" });
+
+    expect(prompt).toContain("bring to a parent, guardian, or teacher");
+  });
 });

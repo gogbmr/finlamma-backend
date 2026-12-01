@@ -186,7 +186,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const { id } = ThreadIdParamSchema.parse(await params);
     const body = SendMessageInputSchema.parse(await req.json());
     const meta = requestMeta(req.headers);
-    const doubtZoneUser = { id: user.id, language: user.language };
+    const doubtZoneUser = { id: user.id, language: user.language, email: user.email };
 
     const prepared = await prepareMessage(doubtZoneUser, id, body.content, meta);
 

@@ -5,6 +5,7 @@ import { checkRateLimit, DOUBT_ZONE_MESSAGE_RATE_LIMIT } from "@/lib/redis";
 import { getPublishedLesson } from "@/server/lessons/repo";
 import { getMentorById } from "@/server/mentors/repo";
 import { getWorldById } from "@/server/worlds/repo";
+import { stripPiiBeforeProviderCall } from "./pii-scrub";
 import { buildDoubtZoneSystemPrompt, type DoubtZoneLanguage } from "./prompt";
 import {
   findLessonThread,
@@ -27,7 +28,10 @@ import type { CreateThreadInput } from "./schemas";
 import { getDoubtZoneSafetySettings, requireDoubtZoneEnabled } from "./settings";
 
 type RequestMeta = ReturnType<typeof requestMeta>;
-type DoubtZoneUser = { id: string; language: DoubtZoneLanguage };
+// email: string | null - needed for the staff+allowlist access check
+// (requireDoubtZoneEnabled below), never sent to any LLM provider (see
+// pii-scrub.ts's own comment on what IS sent).
+type DoubtZoneUser = { id: string; language: DoubtZoneLanguage; email: string | null };
 
 export type DoubtZoneStreamLine =
   | { type: "delta"; text: string }
@@ -62,7 +66,7 @@ async function resolveMentorAndLessonContext(input: CreateThreadInput, language:
 }
 
 export async function createOrGetThread(user: DoubtZoneUser, input: CreateThreadInput, meta: RequestMeta) {
-  await requireDoubtZoneEnabled();
+  await requireDoubtZoneEnabled(user.email);
   const { mentorId, lessonId } = await resolveMentorAndLessonContext(input, user.language);
 
   const existing = lessonId
@@ -93,11 +97,11 @@ export async function createOrGetThread(user: DoubtZoneUser, input: CreateThread
 }
 
 export async function listThreadMessages(
-  user: { id: string },
+  user: { id: string; email: string | null },
   threadId: string,
   opts: { limit: number; cursor: string | null },
 ) {
-  await requireDoubtZoneEnabled();
+  await requireDoubtZoneEnabled(user.email);
   const thread = await getThreadById(threadId);
   if (!thread || thread.userId !== user.id) {
     throw new AppError("NOT_FOUND", "No Doubt Zone thread with this id");
@@ -138,7 +142,7 @@ export async function prepareMessage(
   content: string,
   meta: RequestMeta,
 ): Promise<PreparedMessage> {
-  await requireDoubtZoneEnabled();
+  await requireDoubtZoneEnabled(user.email);
   const thread = await getThreadById(threadId);
   if (!thread || thread.userId !== user.id) {
     throw new AppError("NOT_FOUND", "No Doubt Zone thread with this id");
@@ -183,9 +187,12 @@ export async function prepareMessage(
   // message (category "classifier_unavailable") so a human looks at it,
   // before the SERVICE_UNAVAILABLE error is re-thrown to the client
   // exactly as before.
+  // PII stripping happens here, right before the provider call - never on
+  // what's stored (learnerMessage above already persisted the real
+  // content) or on what the learner/staff later see.
   let classification: Awaited<ReturnType<typeof classifyMessageSafety>>;
   try {
-    classification = await classifyMessageSafety(content);
+    classification = await classifyMessageSafety(stripPiiBeforeProviderCall(content));
   } catch (err) {
     await markMessageFlagged(learnerMessage.id, "classifier_unavailable");
     await logActivity({
@@ -246,13 +253,18 @@ export async function prepareMessage(
     lessonTopic,
   });
 
+  // Same PII stripping as the safety classifier above, applied to every
+  // learner-role message sent to the provider - including history, since
+  // the full conversation (not just the newest message) goes out on every
+  // call. Assistant-role history is never stripped (the model was never
+  // given the learner's PII to begin with, so there's nothing to redact).
   const history = await listRecentMessages(threadId, RECENT_MESSAGE_HISTORY_LIMIT);
   const chatMessages: DoubtZoneChatMessage[] = [
     ...history.map((m) => ({
       role: (m.role === "learner" ? "user" : "assistant") as "user" | "assistant",
-      content: m.content,
+      content: m.role === "learner" ? stripPiiBeforeProviderCall(m.content) : m.content,
     })),
-    { role: "user", content },
+    { role: "user", content: stripPiiBeforeProviderCall(content) },
   ];
 
   return { kind: "needs_reply", systemPrompt, chatMessages };
@@ -346,12 +358,12 @@ export async function streamReplyAndPersist(
 // second report is still meaningful staff signal, so it's still logged,
 // just doesn't re-flip a flag that's already set.
 export async function reportMessage(
-  user: { id: string },
+  user: { id: string; email: string | null },
   threadId: string,
   messageId: string,
   meta: RequestMeta,
 ): Promise<void> {
-  await requireDoubtZoneEnabled();
+  await requireDoubtZoneEnabled(user.email);
   const thread = await getThreadById(threadId);
   if (!thread || thread.userId !== user.id) {
     throw new AppError("NOT_FOUND", "No Doubt Zone thread with this id");

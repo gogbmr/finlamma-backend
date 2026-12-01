@@ -115,12 +115,29 @@ export const DEFAULT_DOUBT_ZONE_SAFETY_SETTINGS: DoubtZoneSafetySettings = {
 
 export const DOUBT_ZONE_SAFETY_SETTINGS_KEY = "doubt_zone_safety";
 
-// App asks batch, item C4: a server-side kill switch for the whole Doubt
-// Zone feature, independent of the safety-classifier settings above.
-// Defaults to false (disabled) when unseeded - see
-// src/server/doubt-zone/settings.ts's getDoubtZoneEnabled.
-export const DOUBT_ZONE_ENABLED_KEY = "doubt_zone_enabled";
-export const DEFAULT_DOUBT_ZONE_ENABLED = false;
+// App asks batch, item C4 (free-llm-groq: widened from a plain boolean to
+// a staff+allowlist rollout gate) - a server-side kill switch for the
+// whole Doubt Zone feature, independent of the safety-classifier settings
+// above. `enabledForEveryone` is the actual global on/off (default false);
+// `allowlistEmails` lets specific consumer accounts in before that - see
+// src/server/doubt-zone/settings.ts's isDoubtZoneEnabledForUser. A staff
+// member is ALWAYS allowed too (checked separately, by email, against
+// staff_members - see src/server/doubt-zone/repo.ts's isActiveStaffEmail -
+// since the two Clerk apps share no user id), without needing to be added
+// to allowlistEmails. Per docs/WORK_LOG.md's open blocker: turning
+// enabledForEveryone on is not yet safe (no server-side open-quiz-question
+// enforcement exists yet, only a prompt instruction) - the admin editor
+// must warn about this, not just accept the flip silently.
+export const DoubtZoneAccessSettingsSchema = z.object({
+  enabledForEveryone: z.boolean(),
+  allowlistEmails: z.array(z.string().email()),
+});
+export type DoubtZoneAccessSettings = z.infer<typeof DoubtZoneAccessSettingsSchema>;
+export const DEFAULT_DOUBT_ZONE_ACCESS_SETTINGS: DoubtZoneAccessSettings = {
+  enabledForEveryone: false,
+  allowlistEmails: [],
+};
+export const DOUBT_ZONE_ACCESS_SETTINGS_KEY = "doubt_zone_access";
 
 // classifyMessageSafety's (./safety.ts) output shape.
 export const SafetyCategorySchema = z.enum([
