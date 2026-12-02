@@ -9,6 +9,7 @@ import { deleteObject, getCachedSignedDownloadUrl, uploadObject } from "@/lib/s3
 import { getSettingJson, setSettingJson } from "@/lib/settings";
 import { LlmRateLimitedError } from "@/server/llm/types";
 import { notifyUser } from "@/server/notifications/service";
+import { publishQuestionRowBySystem } from "@/server/questions/repo";
 import { isFormatAppRenderable } from "@/server/questions/schemas";
 import { findAdviceLikePhrases } from "@/server/trading/advice-language";
 import { draftNewsStoryFromRaw } from "./ai";
@@ -169,7 +170,7 @@ export async function draftOneRawItem(
       adviceLikeWarningCount: adviceLikeWarnings.length,
     });
 
-    const { story } = await insertDraftStoryWithQuestion({
+    const { story, question } = await insertDraftStoryWithQuestion({
       rawId: raw.id,
       category: draft.category,
       impact: draft.impact,
@@ -189,6 +190,23 @@ export async function draftOneRawItem(
     });
 
     await updateStoryStatusRow(story.id, "published");
+    // fix-pulse-check-edition: the bundled Pulse Check question must go
+    // live in the SAME moment as its story - CLAUDE.md rule 11's
+    // auto-publish carve-out covers this question too, not just the
+    // story text (it comes from the same AI drafting call, same
+    // suitability gate). Previously left at its default "draft" status
+    // forever, which meant listTodaysEligibleQuestionsByCategory's own
+    // eq(questions.status, "published") filter silently excluded EVERY
+    // news-sourced question from EVERY day's edition - see
+    // buildTodaysEdition (pulse-check/service.ts) and the PR description
+    // for the real incident this traces to (news_editions: 0 rows, ever).
+    const publishedQuestion = await publishQuestionRowBySystem(question.id);
+    if (!publishedQuestion) {
+      logInternalError(
+        "news.question_publish_failed",
+        new Error(`question ${question.id} for story ${story.id} was not in "draft" status when auto-publish ran`),
+      );
+    }
     await logActivity({
       actorType: "system",
       action: "news.story_auto_published",

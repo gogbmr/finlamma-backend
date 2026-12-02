@@ -9,6 +9,12 @@ vi.mock("@/lib/activity-log", () => ({
   logActivity: (input: unknown) => mockLogActivity(input),
 }));
 
+const mockLogInternalError = vi.fn();
+vi.mock("@/lib/http", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/http")>()),
+  logInternalError: (id: unknown, err: unknown) => mockLogInternalError(id, err),
+}));
+
 const mockGetSettingJson = vi.fn();
 const mockSetSettingJson = vi.fn();
 vi.mock("@/lib/settings", () => ({
@@ -82,6 +88,7 @@ vi.mock("./repo", () => ({
 
 import {
   buildTodaysEdition,
+  buildTodaysEditionSafely,
   finishAttempt,
   getCurrentPulseCheck,
   getPulseCheckEngagement,
@@ -165,10 +172,15 @@ describe("startAttempt", () => {
     expect(mockLogActivity).toHaveBeenCalledWith(expect.objectContaining({ action: "pulse_check.attempt_started" }));
   });
 
-  it("throws NOT_FOUND when no edition has ever been built", async () => {
+  // fix-pulse-check-edition: a dedicated code, not a generic NOT_FOUND -
+  // the app can show "check back later" copy instead of a not-found
+  // error. See GET /pulse-check/current, which reports the same state as
+  // editionId: null rather than throwing (it's a status read, not an
+  // action that can fail).
+  it("throws PULSE_CHECK_NOT_READY (never a generic NOT_FOUND) when no edition has ever been built", async () => {
     mockGetLatestEditionAtOrBefore.mockResolvedValueOnce(null);
 
-    await expect(startAttempt(USER, META, NOW)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(startAttempt(USER, META, NOW)).rejects.toMatchObject({ code: "PULSE_CHECK_NOT_READY", status: 404 });
     expect(mockInsertAttempt).not.toHaveBeenCalled();
   });
 
@@ -387,6 +399,40 @@ describe("buildTodaysEdition", () => {
     await buildTodaysEdition("2026-09-28");
 
     expect(mockInsertEditionIfNew).toHaveBeenCalledWith("2026-09-28", ["q1", "q2"]);
+  });
+});
+
+// fix-pulse-check-edition: the daily job's own wrapper - a real failure
+// here (DB error, etc) must be logged loudly, never silent, and must
+// never throw (the rest of that day's job - archive/purge - still needs
+// to run regardless of this failing).
+describe("buildTodaysEditionSafely", () => {
+  it("passes through a successful build unchanged", async () => {
+    mockListTodaysEligibleQuestionsByCategory.mockResolvedValueOnce([{ id: "q1" }]);
+    mockInsertEditionIfNew.mockResolvedValueOnce({ id: "edition_new", date: "2026-09-28", questionIds: ["q1"] });
+
+    const result = await buildTodaysEditionSafely("2026-09-28");
+
+    expect(result).toEqual({ id: "edition_new", date: "2026-09-28", questionIds: ["q1"] });
+    expect(mockLogInternalError).not.toHaveBeenCalled();
+  });
+
+  it("passes through null unchanged on a day with zero eligible questions (not an error)", async () => {
+    mockListTodaysEligibleQuestionsByCategory.mockResolvedValueOnce([]);
+
+    const result = await buildTodaysEditionSafely("2026-09-28");
+
+    expect(result).toBeNull();
+    expect(mockLogInternalError).not.toHaveBeenCalled();
+  });
+
+  it("catches a real failure, logs it loudly with a clear tag, and returns null instead of throwing", async () => {
+    mockListTodaysEligibleQuestionsByCategory.mockRejectedValueOnce(new Error("connection terminated"));
+
+    const result = await buildTodaysEditionSafely("2026-09-28");
+
+    expect(result).toBeNull();
+    expect(mockLogInternalError).toHaveBeenCalledWith("news.edition_build_failed", expect.any(Error));
   });
 });
 

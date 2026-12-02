@@ -13,8 +13,9 @@ registry.registerPath({
   description:
     "The CTA card's data: question count, per-question timer, max VM payout (best-case, before " +
     "D51's daily cap), and whether the caller already has an in-progress or completed attempt " +
-    "today. editionId is null if today's edition hasn't been built yet (no eligible questions " +
-    "published) - POST .../start builds it lazily on first use.",
+    "today. editionId is null if no edition has ever been built yet (the daily 05:00 IST job " +
+    "builds it - this endpoint never builds one itself, and neither does POST .../start, which " +
+    "throws PULSE_CHECK_NOT_READY in that case instead).",
   tags: ["Pulse Check"],
   security: [{ bearerAuth: [] }],
   responses: {

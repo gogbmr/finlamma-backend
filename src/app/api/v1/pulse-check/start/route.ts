@@ -47,11 +47,14 @@ registry.registerPath({
       },
     },
     404: {
-      description: "No Pulse Check edition has ever been built yet (the daily job hasn't run or has never succeeded)",
+      description:
+        "No Pulse Check edition has ever been built yet (the daily job hasn't run or has never " +
+        "succeeded) - PULSE_CHECK_NOT_READY, not a generic NOT_FOUND, so the app can show " +
+        "\"check back later\" copy rather than a not-found error.",
       content: {
         "application/json": {
           schema: ErrorResponseSchema,
-          example: { error: { code: "NOT_FOUND", message: "No Pulse Check questions are available yet today" } },
+          example: { error: { code: "PULSE_CHECK_NOT_READY", message: "No Pulse Check questions are available yet today" } },
         },
       },
     },
