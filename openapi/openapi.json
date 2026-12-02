@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Finlamma API",
-    "version": "2.12.0",
+    "version": "2.12.1",
     "description": "REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints."
   },
   "components": {
@@ -14335,7 +14335,7 @@
     "/api/v1/pulse-check/current": {
       "get": {
         "summary": "Get today's Pulse Check meta (NW-03)",
-        "description": "The CTA card's data: question count, per-question timer, max VM payout (best-case, before D51's daily cap), and whether the caller already has an in-progress or completed attempt today. editionId is null if today's edition hasn't been built yet (no eligible questions published) - POST .../start builds it lazily on first use.",
+        "description": "The CTA card's data: question count, per-question timer, max VM payout (best-case, before D51's daily cap), and whether the caller already has an in-progress or completed attempt today. editionId is null if no edition has ever been built yet (the daily 05:00 IST job builds it - this endpoint never builds one itself, and neither does POST .../start, which throws PULSE_CHECK_NOT_READY in that case instead).",
         "tags": [
           "Pulse Check"
         ],
@@ -14481,12 +14481,12 @@
             }
           },
           "404": {
-            "description": "No Pulse Check edition has ever been built yet (the daily job hasn't run or has never succeeded)",
+            "description": "No Pulse Check edition has ever been built yet (the daily job hasn't run or has never succeeded) - PULSE_CHECK_NOT_READY, not a generic NOT_FOUND, so the app can show \"check back later\" copy rather than a not-found error.",
             "content": {
               "application/json": {
                 "example": {
                   "error": {
-                    "code": "NOT_FOUND",
+                    "code": "PULSE_CHECK_NOT_READY",
                     "message": "No Pulse Check questions are available yet today"
                   }
                 },

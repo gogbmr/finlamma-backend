@@ -131,6 +131,15 @@ export const ErrorCode = {
   // scored zero correct answers, so there's nothing for a practice
   // attempt to replay - never a bare empty quiz.
   NOTHING_TO_PRACTICE: "NOTHING_TO_PRACTICE",
+
+  // fix-pulse-check-edition: thrown by startAttempt when there is
+  // genuinely no Pulse Check edition at all yet (the daily job hasn't
+  // built one today or ever) - distinct from NOT_FOUND specifically so
+  // the app can show "check back later" copy instead of a generic
+  // not-found error. GET /pulse-check/current never throws this - it
+  // reports the same state as editionId: null instead, since that
+  // endpoint is a plain status read, not an action that can fail.
+  PULSE_CHECK_NOT_READY: "PULSE_CHECK_NOT_READY",
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
@@ -184,6 +193,8 @@ const STATUS_BY_CODE: Record<ErrorCode, number> = {
   DOUBT_ZONE_DISABLED: 403,
 
   NOTHING_TO_PRACTICE: 409,
+
+  PULSE_CHECK_NOT_READY: 404,
 };
 
 export class AppError extends Error {

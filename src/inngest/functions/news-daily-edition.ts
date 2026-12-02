@@ -11,7 +11,7 @@ import {
 } from "@/server/news/repo";
 import { draftOneRawItem, ingestLatestNews } from "@/server/news/service";
 import { getEditionByDate, purgeOldNewsEditions } from "@/server/pulse-check/repo";
-import { buildTodaysEdition } from "@/server/pulse-check/service";
+import { buildTodaysEditionSafely } from "@/server/pulse-check/service";
 
 const PURGE_WINDOW_DAYS = 7;
 const MAX_RAW_ITEMS_PER_RUN = 50; // comfortably above the <=50/day cap (5/category x 10 categories)
@@ -120,7 +120,24 @@ export const newsDailyEditionJob = inngest.createFunction(
       }
     }
 
-    const edition = await step.run("build-edition", () => buildTodaysEdition(todayIst));
+    // buildTodaysEditionSafely (pulse-check/service.ts) already catches +
+    // logs a real failure here (DB error, etc) and returns null instead -
+    // this step can never take down the rest of this run (archive/purge
+    // below still need to happen regardless).
+    const edition = await step.run("build-edition", () => buildTodaysEditionSafely(todayIst));
+    // Zero eligible questions on a day where literally nothing was
+    // published is a legitimate, unremarkable null (classify.ts's
+    // keyword gate or the AI suitability gate rejected everything) - but
+    // zero eligible questions on a day stories WERE published is exactly
+    // the bug this branch fixes (news_editions: 0 rows, ever, despite
+    // stories publishing daily - see the PR description). Logged loudly
+    // either way the edition ends up missing, never silently.
+    if (!edition && drafted > 0) {
+      logInternalError(
+        "news.edition_build_produced_nothing",
+        new Error(`${drafted} stories published on ${todayIst} but buildTodaysEdition found zero eligible questions`),
+      );
+    }
 
     const archivedCount = await step.run("archive-previous-day", () => archiveStoriesBeforeToday(todayIst));
 

@@ -24,6 +24,11 @@ vi.mock("@/server/trading/advice-language", () => ({
   findAdviceLikePhrases: (text: unknown) => mockFindAdviceLikePhrases(text),
 }));
 
+const mockPublishQuestionRowBySystem = vi.fn();
+vi.mock("@/server/questions/repo", () => ({
+  publishQuestionRowBySystem: (id: unknown) => mockPublishQuestionRowBySystem(id),
+}));
+
 const mockUploadObject = vi.fn();
 const mockDeleteObject = vi.fn();
 const mockGetCachedSignedDownloadUrl = vi.fn();
@@ -154,6 +159,10 @@ beforeEach(() => {
   // news-images: a bare vi.fn() returns undefined, not a Promise - the
   // real deleteObject's .catch() cleanup call needs something awaitable.
   mockDeleteObject.mockResolvedValue(undefined);
+  // fix-pulse-check-edition: succeeds by default - tests covering the
+  // failure path (the question wasn't a draft when auto-publish ran)
+  // override this explicitly.
+  mockPublishQuestionRowBySystem.mockResolvedValue({ id: "q_1", status: "published" });
 });
 
 describe("ingestLatestNews", () => {
@@ -232,6 +241,23 @@ describe("draftPendingStories", () => {
         question: DRAFT_OUTPUT.question,
       }),
     );
+    // fix-pulse-check-edition: the bundled question must go live in the
+    // SAME moment as its story - otherwise listTodaysEligibleQuestions-
+    // ByCategory (pulse-check/repo.ts) silently excludes it from every
+    // day's edition forever (the real incident this traces to).
+    expect(mockPublishQuestionRowBySystem).toHaveBeenCalledWith("q_1");
+  });
+
+  it("logs loudly (never throws) if the bundled question somehow wasn't a draft when auto-publish ran", async () => {
+    mockListUndraftedRaw.mockResolvedValueOnce([RAW_ITEM]);
+    mockDraftNewsStoryFromRaw.mockResolvedValueOnce({ rejected: false, draft: DRAFT_OUTPUT });
+    mockInsertDraftStoryWithQuestion.mockResolvedValueOnce({ story: { id: "story_1" }, question: { id: "q_1" } });
+    mockPublishQuestionRowBySystem.mockResolvedValueOnce(null);
+
+    const result = await draftPendingStories(10);
+
+    expect(result).toEqual({ drafted: 1, skipped: 0, failed: 0 });
+    expect(mockLogInternalError).toHaveBeenCalledWith("news.question_publish_failed", expect.any(Error));
   });
 
   it("one item's AI failure is logged and skipped - never blocks the rest of the batch", async () => {

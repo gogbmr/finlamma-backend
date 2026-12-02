@@ -7,7 +7,7 @@ import { captureEvent } from "@/lib/analytics";
 import { AppError } from "@/lib/errors";
 import { getSettingJson, setSettingJson } from "@/lib/settings";
 import { logActivity } from "@/lib/activity-log";
-import type { requestMeta } from "@/lib/http";
+import { logInternalError, type requestMeta } from "@/lib/http";
 import { istDateStartUtc, istDateString } from "@/lib/ist-date";
 import { computePulseCheckAnswerScore } from "./scoring";
 import {
@@ -127,6 +127,22 @@ export async function buildTodaysEdition(todayIst: string) {
   return insertEditionIfNew(todayIst, questionIds);
 }
 
+// fix-pulse-check-edition: the daily job's own wrapper around
+// buildTodaysEdition - a real failure (DB error, etc) must never take
+// down the rest of that run (archive/purge still need to happen), and
+// must never be silent either. Separated from buildTodaysEdition itself
+// so this error-handling is unit-testable without needing Inngest's own
+// step.run machinery - news-daily-edition.ts just calls this inside its
+// "build-edition" step instead of buildTodaysEdition directly.
+export async function buildTodaysEditionSafely(todayIst: string): ReturnType<typeof buildTodaysEdition> {
+  try {
+    return await buildTodaysEdition(todayIst);
+  } catch (err) {
+    logInternalError("news.edition_build_failed", err);
+    return null;
+  }
+}
+
 // App asks batch, item A15: the next step to serve for an in-progress
 // attempt - the first served-but-not-yet-answered step if one exists
 // (resume into the exact same in-flight step, same idempotent-serve
@@ -186,7 +202,12 @@ export async function getCurrentPulseCheck(userId: string, at: Date = new Date()
 export async function startAttempt(user: { id: string }, meta: RequestMeta, at: Date = new Date()) {
   const edition = await resolveCurrentEdition(at);
   if (!edition) {
-    throw new AppError("NOT_FOUND", "No Pulse Check questions are available yet today");
+    // fix-pulse-check-edition: a dedicated code, not NOT_FOUND - this is a
+    // "the feature itself isn't ready yet" state (the daily job hasn't
+    // built an edition, today or ever), not "this specific resource id
+    // doesn't exist". The app can show "check back later" copy instead of
+    // a generic not-found error.
+    throw new AppError("PULSE_CHECK_NOT_READY", "No Pulse Check questions are available yet today");
   }
 
   const existing = await getInProgressAttempt(user.id, edition.id);
