@@ -84,6 +84,8 @@ async function seedRaw(externalId: string, source = "mock") {
       headline: `Headline ${externalId}`,
       summary: `Summary ${externalId}`,
       publishedAt: new Date("2026-09-28T04:00:00.000Z"),
+      imageUrl: null,
+      sourceName: null,
     },
   ]);
   return row;
@@ -104,6 +106,8 @@ describe("insertRawItemsIfNew", () => {
         headline: "Different headline this time",
         summary: "Different summary",
         publishedAt: new Date(),
+        imageUrl: null,
+        sourceName: null,
       },
     ]);
     expect(secondAttempt).toHaveLength(0);
@@ -126,6 +130,7 @@ describe("insertDraftStoryWithQuestion", () => {
       jargon: JARGON,
       outlet: "mock",
       sourceUrl: raw.url,
+      imageUrl: null,
       qualityGrade: "A",
       adviceLikeWarnings: [],
       question: QUESTION,
@@ -156,6 +161,7 @@ describe("listUndraftedRaw / insertDraftStory", () => {
       jargon: JARGON,
       outlet: "mock",
       sourceUrl: raw.url,
+      imageUrl: null,
       qualityGrade: "B",
       adviceLikeWarnings: [],
     });
@@ -202,6 +208,7 @@ describe("listAllStories / status + override + topic writes", () => {
       jargon: JARGON,
       outlet: "mock",
       sourceUrl: raw.url,
+      imageUrl: null,
       qualityGrade: "A",
       adviceLikeWarnings: [],
     });
@@ -221,6 +228,7 @@ describe("listAllStories / status + override + topic writes", () => {
       jargon: JARGON,
       outlet: "mock",
       sourceUrl: raw.url,
+      imageUrl: null,
       qualityGrade: "A",
       adviceLikeWarnings: [],
     });
@@ -240,6 +248,7 @@ describe("listAllStories / status + override + topic writes", () => {
       jargon: JARGON,
       outlet: "mock",
       sourceUrl: raw.url,
+      imageUrl: null,
       qualityGrade: "C",
       adviceLikeWarnings: ["guaranteed profit"],
     });
@@ -287,6 +296,7 @@ async function publishStory(externalIdSuffix: string) {
     jargon: JARGON,
     outlet: "mock",
     sourceUrl: raw.url,
+    imageUrl: null,
     qualityGrade: "A",
     adviceLikeWarnings: [],
   });
@@ -304,6 +314,7 @@ describe("listPublishedStories / getPublishedStoryById", () => {
       jargon: JARGON,
       outlet: "mock",
       sourceUrl: raw.url,
+      imageUrl: null,
       qualityGrade: "B",
       adviceLikeWarnings: [],
     });
@@ -324,6 +335,7 @@ describe("listPublishedStories / getPublishedStoryById", () => {
       jargon: JARGON,
       outlet: "mock",
       sourceUrl: raw.url,
+      imageUrl: null,
       qualityGrade: "A",
       adviceLikeWarnings: [],
     });
@@ -344,6 +356,7 @@ describe("listPublishedStories / getPublishedStoryById", () => {
       jargon: JARGON,
       outlet: "mock",
       sourceUrl: raw.url,
+      imageUrl: null,
       qualityGrade: "B",
       adviceLikeWarnings: [],
     });
@@ -494,6 +507,7 @@ describe("Phase 7: market_news notification broadcast", () => {
         jargon: JARGON,
         outlet: "Test",
         sourceUrl: "https://example.com",
+        imageUrl: null,
         qualityGrade: "A",
         adviceLikeWarnings: [],
       });
@@ -559,6 +573,7 @@ describe("archiveStoriesBeforeToday", () => {
       jargon: JARGON,
       outlet: "mock",
       sourceUrl: oldRaw.url,
+      imageUrl: null,
       qualityGrade: "A",
       adviceLikeWarnings: [],
       newsDay: "2026-06-01",
@@ -574,6 +589,7 @@ describe("archiveStoriesBeforeToday", () => {
       jargon: JARGON,
       outlet: "mock",
       sourceUrl: todayRaw.url,
+      imageUrl: null,
       qualityGrade: "A",
       adviceLikeWarnings: [],
       newsDay: "2026-06-08",
@@ -599,6 +615,7 @@ describe("archiveStoriesBeforeToday", () => {
       jargon: JARGON,
       outlet: "mock",
       sourceUrl: hiddenRaw.url,
+      imageUrl: null,
       qualityGrade: "C",
       adviceLikeWarnings: [],
       newsDay: "2026-06-01",
@@ -615,6 +632,7 @@ describe("archiveStoriesBeforeToday", () => {
       jargon: JARGON,
       outlet: "mock",
       sourceUrl: draftRaw.url,
+      imageUrl: null,
       qualityGrade: "B",
       adviceLikeWarnings: [],
       newsDay: "2026-06-01",
@@ -640,6 +658,7 @@ describe("purgeOrphanedNewsQuestions (must run before purgeOldNewsStories)", () 
       jargon: JARGON,
       outlet: "mock",
       sourceUrl: raw.url,
+      imageUrl: null,
       qualityGrade: "A",
       adviceLikeWarnings: [],
       newsDay: "2026-06-01",
@@ -652,6 +671,7 @@ describe("purgeOrphanedNewsQuestions (must run before purgeOldNewsStories)", () 
       jargon: JARGON,
       outlet: "mock",
       sourceUrl: raw.url,
+      imageUrl: null,
       qualityGrade: "A",
       adviceLikeWarnings: [],
       question: QUESTION,
@@ -706,6 +726,7 @@ describe("purgeOrphanedNewsQuestions (must run before purgeOldNewsStories)", () 
       jargon: JARGON,
       outlet: "mock",
       sourceUrl: raw.url,
+      imageUrl: null,
       qualityGrade: "A",
       adviceLikeWarnings: [],
       question: QUESTION,
@@ -746,6 +767,7 @@ describe("purgeOldNewsStories", () => {
       jargon: JARGON,
       outlet: "mock",
       sourceUrl: raw.url,
+      imageUrl: null,
       qualityGrade: "A",
       adviceLikeWarnings: [],
       question: QUESTION,
@@ -773,6 +795,7 @@ describe("purgeOldNewsStories", () => {
       jargon: JARGON,
       outlet: "mock",
       sourceUrl: raw.url,
+      imageUrl: null,
       qualityGrade: "A",
       adviceLikeWarnings: [],
       newsDay: "2026-06-10",

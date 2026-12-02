@@ -32,6 +32,8 @@ export async function insertRawItemsIfNew(source: string, items: RawNewsItem[]) 
         summary: item.summary,
         publishedAt: item.publishedAt,
         payload: {},
+        imageUrl: item.imageUrl,
+        sourceName: item.sourceName,
       })),
     )
     .onConflictDoNothing({ target: [newsRaw.source, newsRaw.externalId] })
@@ -105,6 +107,10 @@ export async function insertDraftStoryWithQuestion(input: {
   jargon: { term: LocalizedText; explanation: LocalizedText };
   outlet: string;
   sourceUrl: string;
+  // news-images: the publisher's own photo, copied verbatim from
+  // news_raw.imageUrl at draft time - already validated at ingest, never
+  // re-validated or altered here.
+  imageUrl: string | null;
   qualityGrade: "A" | "B" | "C";
   adviceLikeWarnings: string[];
   // Phase 1 (news-real-source): optional, defaults to today's IST date -
@@ -131,6 +137,7 @@ export async function insertDraftStoryWithQuestion(input: {
         jargon: input.jargon,
         outlet: input.outlet,
         sourceUrl: input.sourceUrl,
+        imageUrl: input.imageUrl,
         qualityGrade: input.qualityGrade,
         adviceLikeWarnings: input.adviceLikeWarnings,
         newsDay: input.newsDay ?? istDateString(new Date()),

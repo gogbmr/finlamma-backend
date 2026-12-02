@@ -2,6 +2,33 @@
 
 Plain-English record of what changed in `openapi/openapi.json`, published via `/publish-contract`.
 
+## 2026-12-02 — v2.12.0
+
+Minor bump: additive only, nothing removed or changed type/required-ness on an existing field -
+an old app build keeps working unchanged. Branch `news-images`.
+
+**`imageUrl` on `GET /api/v1/news/feed` and `GET /api/v1/news/{id}` is no longer always `null`.**
+Its type is unchanged (`string | null`, still required) - only the real VALUE changes, from
+"always null" to a resolved image. For the testing phase, resolution order is: the publisher's
+own photo (if the admin "use publisher photos" switch is on, default ON, and this story has
+one) -> this story's category default image -> the generic default image -> `null` (only
+possible if no generic default has been uploaded in admin News settings either).
+
+**Two new fields, both additive**, on the same two responses:
+- `imageSource`: `"publisher" | "category_default" | "generic_default" | null` - which fallback
+  produced `imageUrl`.
+- `imageCredit`: `string | null` - the outlet name, set ONLY when `imageSource` is `"publisher"`,
+  so the app can show "Photo: `<imageCredit>`" without needing to show an attribution line for a
+  default image. This is the real publisher ("The Times Of India"), not the generic provider tag
+  ("newsdata") `outlet` could show before this - a story's `outlet` field itself changed value
+  for the same reason (still the same field/type, just a more specific value going forward;
+  existing published stories keep whatever `outlet` they were drafted with).
+
+**Publisher photos are a testing-phase decision, not a go-live one** - see
+`docs/WORK_LOG.md`'s new open blocker: they must be turned off (or properly licensed) before
+launch, and nothing about them is safety-checked beyond the existing text-only AI suitability
+gate - an image itself is never scanned.
+
 ## 2026-12-01 — v2.11.1
 
 Patch bump, catching up two merged branches that each ran `pnpm contract` ad hoc but never went

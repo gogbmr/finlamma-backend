@@ -5,6 +5,14 @@ import { z } from "zod";
 import "@/lib/openapi";
 import { LocalizedTextSchema } from "@/server/shared/schemas";
 
+// news-images item 4: how imageUrl was resolved, server-side, for this
+// story - null only when every fallback (publisher photo, this story's
+// category default, the generic default) was unavailable, i.e. imageUrl
+// is also null. Lets the app show "Photo: <outlet>" only for a real
+// publisher photo (imageCredit is non-null in exactly that one case) and
+// nothing for a default image, which needs no credit.
+const NewsImageSourceSchema = z.enum(["publisher", "category_default", "generic_default"]).nullable();
+
 const StoryPreviewSchema = z.object({
   id: z.uuid(),
   headline: LocalizedTextSchema,
@@ -17,12 +25,24 @@ const StoryPreviewSchema = z.object({
   read: z.boolean().openapi({ description: "Whether the caller has already read this story" }),
   // App asks batch, item A8.
   bookmarked: z.boolean().openapi({ description: "Whether the caller has bookmarked this story" }),
-  // Phase 1 (news-real-source): always null for now - we never store a
-  // publisher's own image (copyright). The app shows a built-in per-category
-  // default image when this is null, which is every story today.
+  // news-images: resolved server-side as publisher photo (if the "use
+  // publisher photos" admin switch is on and this story has one) -> this
+  // story's category default -> the generic default -> null. Never null
+  // once at least a generic default has been uploaded in admin News
+  // settings. Testing-phase-only: see docs/WORK_LOG.md's open blocker on
+  // publisher photos before go-live.
   imageUrl: z.url().nullable().openapi({
-    description: "Always null today - we never store publisher images. The app should show a built-in per-category default when null.",
-    example: null,
+    description:
+      "Resolved image to show: publisher photo (if enabled and present) -> category default -> generic default -> null.",
+    example: "https://static.toiimg.com/thumb/.../136340718.jpg",
+  }),
+  imageSource: NewsImageSourceSchema.openapi({
+    description: "Which fallback produced imageUrl - see imageUrl's own description.",
+    example: "publisher",
+  }),
+  imageCredit: z.string().nullable().openapi({
+    description: "The outlet name, only when imageSource is \"publisher\" - the app should show \"Photo: <imageCredit>\". Null otherwise.",
+    example: "newsdata",
   }),
 }).openapi("NewsStoryPreview");
 
@@ -48,11 +68,20 @@ export const NewsStoryDetailResponseSchema = z.object({
   read: z.boolean(),
   // App asks batch, item A8.
   bookmarked: z.boolean().openapi({ description: "Whether the caller has bookmarked this story" }),
-  // Phase 1 (news-real-source): see NewsStoryPreview's imageUrl - same
-  // always-null-for-now reasoning.
+  // news-images: see NewsStoryPreview's imageUrl/imageSource/imageCredit -
+  // same resolution, same testing-phase-only caveat.
   imageUrl: z.url().nullable().openapi({
-    description: "Always null today - we never store publisher images. The app should show a built-in per-category default when null.",
-    example: null,
+    description:
+      "Resolved image to show: publisher photo (if enabled and present) -> category default -> generic default -> null.",
+    example: "https://static.toiimg.com/thumb/.../136340718.jpg",
+  }),
+  imageSource: NewsImageSourceSchema.openapi({
+    description: "Which fallback produced imageUrl - see imageUrl's own description.",
+    example: "publisher",
+  }),
+  imageCredit: z.string().nullable().openapi({
+    description: "The outlet name, only when imageSource is \"publisher\" - the app should show \"Photo: <imageCredit>\". Null otherwise.",
+    example: "newsdata",
   }),
   minReadSeconds: z
     .number()
@@ -107,6 +136,54 @@ export const NewsCategorySchema = z.enum([
   "upi_digital_payments",
 ]);
 export type NewsCategory = z.infer<typeof NewsCategorySchema>;
+
+// news-images item 1: validated once, at ingest time (providers/newsdata.ts),
+// before ever being written to news_raw.imageUrl - https only (rules out a
+// data: URI by construction, since that can never match this prefix), and a
+// sane length cap against a malformed/absurd vendor value. A value that
+// fails this is stored as null, never thrown - one bad image URL must never
+// block ingesting the rest of the day's batch, same posture as every other
+// defensive check against vendor data in this domain.
+const MAX_IMAGE_URL_LENGTH = 2048;
+export const PublisherImageUrlSchema = z
+  .string()
+  .trim()
+  .max(MAX_IMAGE_URL_LENGTH)
+  .url()
+  .refine((v) => v.toLowerCase().startsWith("https://"), { message: "Must be an https:// URL" });
+
+// news-images items 2+3: admin-managed default images (one per category +
+// one generic fallback) and the "use publisher photos" kill switch, bundled
+// into one settings_kv row - same "related toggles, one row" shape
+// doubt_zone_access already uses for enabledForEveryone + allowlistEmails.
+// Each image value is an S3 KEY into the existing private lesson-media
+// bucket (uploaded via the admin News settings page, same upload/storage
+// pattern as worlds.artKey/cardMediaKey - src/server/worlds/service.ts),
+// never a URL directly - resolved to a signed URL at serve time via
+// getCachedSignedDownloadUrl, same as those two.
+export const NewsImageSettingsSchema = z.object({
+  usePublisherPhotos: z.boolean(),
+  categoryDefaultImageKeys: z.object(
+    Object.fromEntries(NewsCategorySchema.options.map((c) => [c, z.string().nullable()])) as Record<
+      NewsCategory,
+      z.ZodNullable<z.ZodString>
+    >,
+  ),
+  genericDefaultImageKey: z.string().nullable(),
+});
+export type NewsImageSettings = z.infer<typeof NewsImageSettingsSchema>;
+// usePublisherPhotos defaults to true - the founder's explicit decision for
+// the testing phase (never the production default without a separate,
+// deliberate decision - see docs/WORK_LOG.md's new open blocker).
+export const DEFAULT_NEWS_IMAGE_SETTINGS: NewsImageSettings = {
+  usePublisherPhotos: true,
+  categoryDefaultImageKeys: Object.fromEntries(NewsCategorySchema.options.map((c) => [c, null])) as Record<
+    NewsCategory,
+    string | null
+  >,
+  genericDefaultImageKey: null,
+};
+export const NEWS_IMAGE_SETTINGS_KEY = "news_image_settings";
 
 export const NewsImpactSchema = z.enum(["good", "bad", "neutral"]);
 export const NewsQualityGradeSchema = z.enum(["A", "B", "C"]);

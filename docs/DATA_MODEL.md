@@ -333,12 +333,17 @@ skill for the full idempotency/reversal design)
   `TOPIC_MAP` (6 topics). Deliberately NOT the same list as `news_stories.category` below — category
   is a coarser feed-navigation concept (10 fixed values), topic is the finer pedagogical
   skill-grouping concept the report card and Pulse Check mastery bars roll up by.
-- `news_raw` (source, external_id, url, headline, summary, published_at, payload) — never
-  learner-visible; ingested by a mock provider today (D50 blocks a real vendor)
+- `news_raw` (source, external_id, url, headline, summary, published_at, payload, image_url
+  nullable — news-images: the vendor's own article photo URL, https-only-validated at ingest
+  time, copied verbatim to news_stories.image_url at draft time) — never learner-visible;
+  ingested by a mock provider today (D50 blocks a real vendor)
 - `news_stories` (raw_id, topic_id, category — fixed enum: RBI & Rates, Inflation, Stock Market
   Basics, IPOs & New Listings, Mutual Funds, Banking, Scams & Fraud, Government & Budget, Global
   Markets, Currency — impact good|bad|neutral, content jsonb {headline,summary,body[]} each
-  {en,hi,hx}, jargon jsonb {term,explanation}, outlet, source_url, quality_grade A|B|C
+  {en,hi,hx}, jargon jsonb {term,explanation}, outlet, source_url, image_url nullable — news-images:
+  the publisher's raw photo URL, copied from news_raw; GET /news/feed and /news/{id} resolve the
+  app-facing imageUrl from this against the admin "use publisher photos" switch and the category/
+  generic default images, never returning this raw value unconditionally, quality_grade A|B|C
   (auto-heuristic, `src/server/news/grading.ts`, staff-overridable via quality_grade_override),
   advice_like_warnings jsonb — the existing instrument-tip guardrail reused against AI drafts,
   status draft|published|hidden, notified_at nullable — Phase 7's market_news push broadcast job
