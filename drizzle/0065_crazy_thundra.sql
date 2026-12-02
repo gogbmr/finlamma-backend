@@ -1,0 +1,1 @@
+ALTER TABLE "news_raw" ADD COLUMN "source_name" text;

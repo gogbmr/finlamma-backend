@@ -47,6 +47,8 @@ async function draftStory(overrides: {
       headline: overrides.headlineEn,
       summary: "Summary",
       publishedAt: new Date("2026-09-28T04:00:00.000Z"),
+      imageUrl: null,
+      sourceName: null,
     },
   ]);
   const { story } = await insertDraftStoryWithQuestion({
@@ -65,6 +67,7 @@ async function draftStory(overrides: {
     jargon: { term: { en: "x", hi: "x", hx: "x" }, explanation: { en: "x", hi: "x", hx: "x" } },
     outlet: "Test Outlet",
     sourceUrl: `https://example.com/${externalId}`,
+    imageUrl: null,
     qualityGrade: "A",
     adviceLikeWarnings: [],
     newsDay: overrides.newsDay,

@@ -30,6 +30,26 @@ The admin Doubt Zone access editor (`/admin/doubt-zone`) shows a warning naming 
 whenever a staff member is about to turn `enabledForEveryone` on - remove the warning from the UI
 *and* this list together, in the same change, once each item is actually resolved.
 
+- **News: publisher photos, no image safety check** (news-images, 2026-12-02). For the testing
+  phase, `GET /api/v1/news/feed` and `GET /api/v1/news/{id}` can return a publisher's own article
+  photo URL (`imageUrl`, `imageSource: "publisher"`), hotlinked directly from the outlet's CDN -
+  gated behind an admin "use publisher photos" switch (`src/server/news/schemas.ts`'s
+  `NewsImageSettingsSchema`, default ON) that the founder explicitly chose ON for testing. Two
+  separate problems, either one enough to block a real launch on its own:
+  - **Licensing/copyright**: a publisher's photo has never been covered by any license this app
+    holds - using it is a testing-phase risk accepted deliberately, not a cleared one. **Before a
+    real launch, either turn `usePublisherPhotos` off (category/generic default images only,
+    which we do own/control) or get a real license/agreement with whichever outlets' photos are
+    actually in use.**
+  - **No safety check on the image itself**: the AI suitability gate (`src/server/news/ai.ts`'s
+    `reject_news_item`) and every other content check in this pipeline are text-only - nothing
+    ever looks at the image a publisher's `image_url` points to. A publisher's own editorial
+    photo for a real news story is a low-risk category in practice, but it is still genuinely
+    unchecked, unlike every word of text this pipeline shows a minor. **Needs a decision on
+    whether this needs an image-moderation step before `usePublisherPhotos` can ever default to
+    or stay on in production**, not just an assumption that publisher photos are safe because the
+    story text was checked.
+
 ## 2026-11-19 — Lessons admin page: view/edit/delete icons, dropdown filters, delete capability added
 
 **Asked:** Mirror the Worlds page redesign on `/admin/lessons` - remove the inline edit-below-table

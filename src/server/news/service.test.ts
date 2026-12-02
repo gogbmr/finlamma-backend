@@ -24,6 +24,15 @@ vi.mock("@/server/trading/advice-language", () => ({
   findAdviceLikePhrases: (text: unknown) => mockFindAdviceLikePhrases(text),
 }));
 
+const mockUploadObject = vi.fn();
+const mockDeleteObject = vi.fn();
+const mockGetCachedSignedDownloadUrl = vi.fn();
+vi.mock("@/lib/s3", () => ({
+  uploadObject: (key: unknown, body: unknown, contentType: unknown) => mockUploadObject(key, body, contentType),
+  deleteObject: (key: unknown) => mockDeleteObject(key),
+  getCachedSignedDownloadUrl: (key: unknown) => mockGetCachedSignedDownloadUrl(key),
+}));
+
 const mockDraftNewsStoryFromRaw = vi.fn();
 vi.mock("./ai", () => ({
   draftNewsStoryFromRaw: (raw: unknown) => mockDraftNewsStoryFromRaw(raw),
@@ -111,16 +120,22 @@ import {
   draftPendingStories,
   getNewsDeskPicksForApp,
   getNewsFeed,
+  getNewsImageSettings,
   getNewsKpisForAdmin,
   getNewsQuizGeneratorSettings,
   getNewsStoryDetail,
   ingestLatestNews,
   markNewsStoryRead,
+  removeNewsCategoryDefaultImage,
+  removeNewsGenericDefaultImage,
   unbookmarkNewsStory,
   updateNewsQuizGeneratorSettings,
   updateNewsStoryStatusForAdmin,
+  updateUsePublisherPhotos,
+  uploadNewsCategoryDefaultImage,
+  uploadNewsGenericDefaultImage,
 } from "./service";
-import { DEFAULT_NEWS_QUIZ_GENERATOR_SETTINGS, type NewsQuizGeneratorSettings } from "./schemas";
+import { DEFAULT_NEWS_IMAGE_SETTINGS, DEFAULT_NEWS_QUIZ_GENERATOR_SETTINGS, type NewsQuizGeneratorSettings } from "./schemas";
 
 const ACTOR = { id: "staff_1" };
 const META = { ip: "1.2.3.4", userAgent: "test-agent" };
@@ -136,6 +151,9 @@ beforeEach(() => {
   // skip path by itself) - tests that care about the give-up threshold
   // override this explicitly.
   mockRecordDraftFailure.mockResolvedValue(1);
+  // news-images: a bare vi.fn() returns undefined, not a Promise - the
+  // real deleteObject's .catch() cleanup call needs something awaitable.
+  mockDeleteObject.mockResolvedValue(undefined);
 });
 
 describe("ingestLatestNews", () => {
@@ -162,6 +180,8 @@ const RAW_ITEM = {
   headline: "H",
   summary: "S",
   publishedAt: new Date("2026-09-28T04:00:00.000Z"),
+  imageUrl: null,
+  sourceName: null,
   draftAttempts: 0,
 };
 
@@ -423,6 +443,105 @@ describe("news quiz generator settings", () => {
   );
 });
 
+const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+
+describe("news image settings", () => {
+  describe("getNewsImageSettings", () => {
+    it("falls back to defaults (usePublisherPhotos: true) when unseeded", async () => {
+      mockGetSettingJson.mockResolvedValueOnce(null);
+
+      expect(await getNewsImageSettings()).toEqual(DEFAULT_NEWS_IMAGE_SETTINGS);
+    });
+  });
+
+  describe("updateUsePublisherPhotos", () => {
+    it("flips the switch, preserving the existing image keys, and logs before/after", async () => {
+      const current = { ...DEFAULT_NEWS_IMAGE_SETTINGS, usePublisherPhotos: true };
+      mockGetSettingJson.mockResolvedValueOnce(current).mockResolvedValueOnce(current);
+
+      const result = await updateUsePublisherPhotos(ACTOR, false, META);
+
+      expect(result).toEqual({ ...current, usePublisherPhotos: false });
+      expect(mockSetSettingJson).toHaveBeenCalledWith(
+        "news_image_settings",
+        { ...current, usePublisherPhotos: false },
+        expect.any(String),
+      );
+      expect(mockLogActivity).toHaveBeenCalledWith(
+        expect.objectContaining({ action: "news.use_publisher_photos_updated" }),
+      );
+    });
+  });
+
+  describe("uploadNewsCategoryDefaultImage", () => {
+    it("rejects a file over 1MB", async () => {
+      const oversized = Buffer.concat([PNG_BYTES, Buffer.alloc(1024 * 1024)]);
+
+      await expect(
+        uploadNewsCategoryDefaultImage(ACTOR, "banking_rbi", { body: oversized }, META),
+      ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+      expect(mockUploadObject).not.toHaveBeenCalled();
+    });
+
+    it("rejects a file that doesn't sniff as PNG/JPEG/WebP (byte-sniffed, not by extension/Content-Type)", async () => {
+      const notAnImage = Buffer.from("<svg onload=alert(1)>");
+
+      await expect(
+        uploadNewsCategoryDefaultImage(ACTOR, "banking_rbi", { body: notAnImage }, META),
+      ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+      expect(mockUploadObject).not.toHaveBeenCalled();
+    });
+
+    it("uploads under a category-scoped key, saves it, and cleans up the previous object", async () => {
+      const current = { ...DEFAULT_NEWS_IMAGE_SETTINGS, categoryDefaultImageKeys: { ...DEFAULT_NEWS_IMAGE_SETTINGS.categoryDefaultImageKeys, banking_rbi: "news/category-defaults/banking_rbi/old.png" } };
+      mockGetSettingJson.mockResolvedValueOnce(current).mockResolvedValueOnce(current);
+
+      const result = await uploadNewsCategoryDefaultImage(ACTOR, "banking_rbi", { body: PNG_BYTES }, META);
+
+      expect(mockUploadObject).toHaveBeenCalledWith(
+        expect.stringMatching(/^news\/category-defaults\/banking_rbi\/.+\.png$/),
+        PNG_BYTES,
+        "image/png",
+      );
+      expect(result.categoryDefaultImageKeys.banking_rbi).toMatch(/^news\/category-defaults\/banking_rbi\/.+\.png$/);
+      expect(mockDeleteObject).toHaveBeenCalledWith("news/category-defaults/banking_rbi/old.png");
+    });
+  });
+
+  describe("removeNewsCategoryDefaultImage", () => {
+    it("clears the key and deletes the S3 object", async () => {
+      const current = { ...DEFAULT_NEWS_IMAGE_SETTINGS, categoryDefaultImageKeys: { ...DEFAULT_NEWS_IMAGE_SETTINGS.categoryDefaultImageKeys, banking_rbi: "news/category-defaults/banking_rbi/old.png" } };
+      mockGetSettingJson.mockResolvedValueOnce(current).mockResolvedValueOnce(current);
+
+      const result = await removeNewsCategoryDefaultImage(ACTOR, "banking_rbi", META);
+
+      expect(result.categoryDefaultImageKeys.banking_rbi).toBeNull();
+      expect(mockDeleteObject).toHaveBeenCalledWith("news/category-defaults/banking_rbi/old.png");
+    });
+  });
+
+  describe("uploadNewsGenericDefaultImage / removeNewsGenericDefaultImage", () => {
+    it("uploads under the generic key and saves it", async () => {
+      mockGetSettingJson.mockResolvedValueOnce(DEFAULT_NEWS_IMAGE_SETTINGS).mockResolvedValueOnce(DEFAULT_NEWS_IMAGE_SETTINGS);
+
+      const result = await uploadNewsGenericDefaultImage(ACTOR, { body: PNG_BYTES }, META);
+
+      expect(mockUploadObject).toHaveBeenCalledWith(expect.stringMatching(/^news\/generic-default\/.+\.png$/), PNG_BYTES, "image/png");
+      expect(result.genericDefaultImageKey).toMatch(/^news\/generic-default\/.+\.png$/);
+    });
+
+    it("removing clears the key and deletes the object", async () => {
+      const current = { ...DEFAULT_NEWS_IMAGE_SETTINGS, genericDefaultImageKey: "news/generic-default/old.png" };
+      mockGetSettingJson.mockResolvedValueOnce(current).mockResolvedValueOnce(current);
+
+      const result = await removeNewsGenericDefaultImage(ACTOR, META);
+
+      expect(result.genericDefaultImageKey).toBeNull();
+      expect(mockDeleteObject).toHaveBeenCalledWith("news/generic-default/old.png");
+    });
+  });
+});
+
 const PUBLISHED_STORY = {
   id: "story_1",
   content: {
@@ -481,15 +600,93 @@ describe("getNewsFeed", () => {
     expect(result.data[0].bookmarked).toBe(false);
   });
 
-  // Phase 1 (news-real-source): we never store a publisher's own image
-  // (copyright) - every feed item must report imageUrl: null for now.
-  it("every feed item reports imageUrl: null (we never store publisher images)", async () => {
-    mockListPublishedStories.mockResolvedValueOnce({ data: [PUBLISHED_STORY], nextCursor: null });
-    mockListReadStoryIdsForUser.mockResolvedValueOnce(new Set());
+  // news-images item 4: publisher photo -> category default -> generic
+  // default -> null, with imageSource/imageCredit reflecting exactly
+  // which one won.
+  describe("image resolution", () => {
+    beforeEach(() => {
+      mockListReadStoryIdsForUser.mockResolvedValue(new Set());
+    });
 
-    const result = await getNewsFeed("user_1", { limit: 20, cursor: null, category: null });
+    it("uses the publisher photo when the switch is on and the story has one, crediting the outlet", async () => {
+      mockGetSettingJson.mockResolvedValueOnce({ ...DEFAULT_NEWS_IMAGE_SETTINGS, usePublisherPhotos: true });
+      mockListPublishedStories.mockResolvedValueOnce({
+        data: [{ ...PUBLISHED_STORY, imageUrl: "https://cdn.example.com/photo.jpg" }],
+        nextCursor: null,
+      });
 
-    expect(result.data[0].imageUrl).toBeNull();
+      const result = await getNewsFeed("user_1", { limit: 20, cursor: null, category: null });
+
+      expect(result.data[0]).toMatchObject({
+        imageUrl: "https://cdn.example.com/photo.jpg",
+        imageSource: "publisher",
+        imageCredit: "mock",
+      });
+      expect(mockGetCachedSignedDownloadUrl).not.toHaveBeenCalled();
+    });
+
+    // The user's explicit requirement: the kill switch must be absolute.
+    it("never returns a publisher URL when the switch is off, even if the story has one", async () => {
+      mockGetSettingJson.mockResolvedValueOnce({ ...DEFAULT_NEWS_IMAGE_SETTINGS, usePublisherPhotos: false });
+      mockListPublishedStories.mockResolvedValueOnce({
+        data: [{ ...PUBLISHED_STORY, imageUrl: "https://cdn.example.com/photo.jpg" }],
+        nextCursor: null,
+      });
+
+      const result = await getNewsFeed("user_1", { limit: 20, cursor: null, category: null });
+
+      expect(result.data[0].imageUrl).not.toBe("https://cdn.example.com/photo.jpg");
+      expect(result.data[0].imageSource).not.toBe("publisher");
+    });
+
+    it("falls back to the category default when the switch is off", async () => {
+      mockGetSettingJson.mockResolvedValueOnce({
+        ...DEFAULT_NEWS_IMAGE_SETTINGS,
+        usePublisherPhotos: false,
+        categoryDefaultImageKeys: { ...DEFAULT_NEWS_IMAGE_SETTINGS.categoryDefaultImageKeys, banking_rbi: "news/category-defaults/banking_rbi/key.png" },
+      });
+      mockGetCachedSignedDownloadUrl.mockResolvedValueOnce("https://signed.example/banking.png");
+      mockListPublishedStories.mockResolvedValueOnce({
+        data: [{ ...PUBLISHED_STORY, imageUrl: "https://cdn.example.com/photo.jpg" }],
+        nextCursor: null,
+      });
+
+      const result = await getNewsFeed("user_1", { limit: 20, cursor: null, category: null });
+
+      expect(result.data[0]).toMatchObject({
+        imageUrl: "https://signed.example/banking.png",
+        imageSource: "category_default",
+        imageCredit: null,
+      });
+      expect(mockGetCachedSignedDownloadUrl).toHaveBeenCalledWith("news/category-defaults/banking_rbi/key.png");
+    });
+
+    it("falls back to the generic default when there's no publisher photo and no category default", async () => {
+      mockGetSettingJson.mockResolvedValueOnce({
+        ...DEFAULT_NEWS_IMAGE_SETTINGS,
+        usePublisherPhotos: true,
+        genericDefaultImageKey: "news/generic-default/key.png",
+      });
+      mockGetCachedSignedDownloadUrl.mockResolvedValueOnce("https://signed.example/generic.png");
+      mockListPublishedStories.mockResolvedValueOnce({ data: [PUBLISHED_STORY], nextCursor: null });
+
+      const result = await getNewsFeed("user_1", { limit: 20, cursor: null, category: null });
+
+      expect(result.data[0]).toMatchObject({
+        imageUrl: "https://signed.example/generic.png",
+        imageSource: "generic_default",
+        imageCredit: null,
+      });
+    });
+
+    it("is null, with a null imageSource, when nothing is available at all", async () => {
+      mockGetSettingJson.mockResolvedValueOnce(DEFAULT_NEWS_IMAGE_SETTINGS);
+      mockListPublishedStories.mockResolvedValueOnce({ data: [PUBLISHED_STORY], nextCursor: null });
+
+      const result = await getNewsFeed("user_1", { limit: 20, cursor: null, category: null });
+
+      expect(result.data[0]).toMatchObject({ imageUrl: null, imageSource: null, imageCredit: null });
+    });
   });
 
   // Data-quality fix: a row whose `content` doesn't satisfy the contract
@@ -540,8 +737,24 @@ describe("getNewsStoryDetail", () => {
     expect(result.minReadSeconds).toBe(20);
     expect(result.read).toBe(false);
     expect(result.bookmarked).toBe(false);
-    // Phase 1 (news-real-source): always null for now - no publisher images stored.
+    // news-images: same resolution as getNewsFeed (covered in depth
+    // there) - this just confirms the detail endpoint is wired to it too.
     expect(result.imageUrl).toBeNull();
+    expect(result.imageSource).toBeNull();
+  });
+
+  it("resolves a publisher photo here too, when the switch is on and the story has one", async () => {
+    mockGetSettingJson.mockResolvedValueOnce({ ...DEFAULT_NEWS_IMAGE_SETTINGS, usePublisherPhotos: true });
+    mockGetPublishedStoryById.mockResolvedValueOnce({ ...PUBLISHED_STORY, imageUrl: "https://cdn.example.com/photo.jpg" });
+    mockGetExistingRead.mockResolvedValueOnce(null);
+
+    const result = await getNewsStoryDetail("user_1", "story_1");
+
+    expect(result).toMatchObject({
+      imageUrl: "https://cdn.example.com/photo.jpg",
+      imageSource: "publisher",
+      imageCredit: "mock",
+    });
   });
 
   it("reports bookmarked: true once a bookmark exists (app ask A8)", async () => {

@@ -1,8 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { logActivity } from "@/lib/activity-log";
 import { AppError } from "@/lib/errors";
 import type { requestMeta } from "@/lib/http";
 import { decodeCursor, encodeCursor, logInternalError } from "@/lib/http";
+import { imageContentType, imageExtension, sniffImageType } from "@/lib/image";
 import { istDateString } from "@/lib/ist-date";
+import { deleteObject, getCachedSignedDownloadUrl, uploadObject } from "@/lib/s3";
 import { getSettingJson, setSettingJson } from "@/lib/settings";
 import { LlmRateLimitedError } from "@/server/llm/types";
 import { notifyUser } from "@/server/notifications/service";
@@ -46,10 +49,14 @@ import {
 } from "./repo";
 import type { NewsCategory } from "./schemas";
 import {
+  DEFAULT_NEWS_IMAGE_SETTINGS,
   DEFAULT_NEWS_QUIZ_GENERATOR_SETTINGS,
+  NEWS_IMAGE_SETTINGS_KEY,
   NEWS_QUIZ_GENERATOR_SETTINGS_KEY,
+  NewsImageSettingsSchema,
   NewsQuizGeneratorSettingsSchema,
   NewsStoryContentSchema,
+  type NewsImageSettings,
   type NewsQuizGeneratorSettings,
 } from "./schemas";
 
@@ -168,8 +175,13 @@ export async function draftOneRawItem(
       impact: draft.impact,
       content: draft.content,
       jargon: draft.jargon,
-      outlet: raw.source,
+      // news-images: the real publisher name for this article
+      // (resolved once at ingest time, providers/newsdata.ts), falling
+      // back to the generic provider key only if that's somehow null
+      // (e.g. a provider that never set it).
+      outlet: raw.sourceName ?? raw.source,
       sourceUrl: raw.url,
+      imageUrl: raw.imageUrl,
       qualityGrade,
       adviceLikeWarnings,
       question: draft.question,
@@ -295,20 +307,37 @@ export async function getNewsFeed(
     userId,
     data.map((s) => s.id),
   );
+  // news-images: one settings read + a per-request signed-URL memo for the
+  // whole page, not per story - see resolveNewsImage's own comment.
+  const imageSettings = await getNewsImageSettings();
+  const signedUrlCache = new Map<string, Promise<string>>();
+  // resolveNewsImage never queries Postgres - it only reads a Redis cache
+  // and locally presigns an S3 URL (no network call), neither of which
+  // touches src/db/client.ts's pool this check protects. The heuristic
+  // can't see that resolveNewsImage's only await is
+  // getCachedSignedDownloadUrl, so it flags this as an unbounded
+  // concurrent-query risk by shape alone.
+  // promise-all-db-concurrency-ok: no DB query in resolveNewsImage - Redis + local S3 presign only
+  const previews = await Promise.all(
+    data.map(async (s) => {
+      const image = await resolveNewsImage(s, imageSettings, signedUrlCache);
+      return {
+        id: s.id,
+        headline: s.content.headline,
+        summary: s.content.summary,
+        category: s.category,
+        impact: s.impact,
+        outlet: s.outlet,
+        featured: s.featured,
+        publishedAt: (s.publishedAt ?? s.createdAt).toISOString(),
+        read: readIds.has(s.id),
+        bookmarked: bookmarkedIds.has(s.id),
+        ...image,
+      };
+    }),
+  );
   return {
-    data: data.map((s) => ({
-      id: s.id,
-      headline: s.content.headline,
-      summary: s.content.summary,
-      category: s.category,
-      impact: s.impact,
-      outlet: s.outlet,
-      featured: s.featured,
-      publishedAt: (s.publishedAt ?? s.createdAt).toISOString(),
-      read: readIds.has(s.id),
-      bookmarked: bookmarkedIds.has(s.id),
-      imageUrl: null,
-    })),
+    data: previews,
     nextCursor: nextCursor ? encodeCursor(nextCursor) : null,
   };
 }
@@ -320,6 +349,9 @@ export async function getNewsStoryDetail(userId: string, id: string) {
   const existingRead = await getExistingRead(userId, id);
   // App asks batch, item A8.
   const existingBookmark = await getExistingBookmark(userId, id);
+  // news-images: see getNewsFeed's identical resolution.
+  const imageSettings = await getNewsImageSettings();
+  const image = await resolveNewsImage(story, imageSettings, new Map());
   return {
     id: story.id,
     headline: story.content.headline,
@@ -333,7 +365,7 @@ export async function getNewsStoryDetail(userId: string, id: string) {
     publishedAt: (story.publishedAt ?? story.createdAt).toISOString(),
     read: existingRead !== null,
     bookmarked: existingBookmark !== null,
-    imageUrl: null,
+    ...image,
     minReadSeconds: computeMinReadSeconds(story.content.body.map((p) => p.en)),
   };
 }
@@ -562,4 +594,222 @@ export async function updateNewsQuizGeneratorSettings(
     userAgent: meta.userAgent,
   });
   return input;
+}
+
+// --- news-images: admin-managed image settings (items 2+3) ---
+
+// Max for a category/generic default image - smaller than worlds'
+// MAX_IMAGE_BYTES (2MB) or card media (1.5MB) on purpose (founder decision):
+// a News Desk default image is shown at a small feed-card size, never
+// needs to be that large, and this keeps feed-page download cost bounded
+// across up to 20 items that could all be sharing one default.
+const MAX_NEWS_DEFAULT_IMAGE_BYTES = 1 * 1024 * 1024; // ~1MB
+
+export async function getNewsImageSettings(): Promise<NewsImageSettings> {
+  const raw = await getSettingJson(NEWS_IMAGE_SETTINGS_KEY);
+  if (raw === null) return DEFAULT_NEWS_IMAGE_SETTINGS;
+  const parsed = NewsImageSettingsSchema.safeParse(raw);
+  return parsed.success ? parsed.data : DEFAULT_NEWS_IMAGE_SETTINGS;
+}
+
+// Admin News settings page: the raw settings store S3 KEYS (private
+// bucket), never shown directly - this resolves each uploaded one to a
+// signed, cached preview URL the editor can render as an <img>, same
+// "resolve for display" step getWorldsForAdmin does for artUrl/cardMediaUrl.
+export async function getNewsImageSettingsForAdmin(): Promise<{
+  usePublisherPhotos: boolean;
+  categoryDefaultImageUrls: Record<NewsCategory, string | null>;
+  genericDefaultImageUrl: string | null;
+}> {
+  const settings = await getNewsImageSettings();
+  const categories = Object.keys(settings.categoryDefaultImageKeys) as NewsCategory[];
+  const categoryDefaultImageUrls = Object.fromEntries(
+    await Promise.all(
+      categories.map(async (c) => {
+        const key = settings.categoryDefaultImageKeys[c];
+        return [c, key ? await getCachedSignedDownloadUrl(key) : null] as const;
+      }),
+    ),
+  ) as Record<NewsCategory, string | null>;
+  const genericDefaultImageUrl = settings.genericDefaultImageKey
+    ? await getCachedSignedDownloadUrl(settings.genericDefaultImageKey)
+    : null;
+  return { usePublisherPhotos: settings.usePublisherPhotos, categoryDefaultImageUrls, genericDefaultImageUrl };
+}
+
+async function saveNewsImageSettings(
+  actor: { id: string },
+  next: NewsImageSettings,
+  action: string,
+  meta: RequestMeta,
+): Promise<NewsImageSettings> {
+  const previous = await getNewsImageSettings();
+  await setSettingJson(
+    NEWS_IMAGE_SETTINGS_KEY,
+    next,
+    "News image settings: the \"use publisher photos\" kill switch and the per-category/generic " +
+      "default image keys shown when a publisher photo isn't used - see GET /news/feed's " +
+      "imageUrl/imageSource/imageCredit. Editable only by settings.edit, logged.",
+  );
+  await logActivity({
+    actorType: "staff",
+    actorId: actor.id,
+    action,
+    targetType: "settings_kv",
+    targetId: NEWS_IMAGE_SETTINGS_KEY,
+    metadata: { previous, next },
+    ip: meta.ip,
+    userAgent: meta.userAgent,
+  });
+  return next;
+}
+
+// The kill switch alone - a plain boolean flip, same shape as every other
+// settings toggle in this codebase (doubt_zone_access.enabledForEveryone).
+export async function updateUsePublisherPhotos(
+  actor: { id: string },
+  usePublisherPhotos: boolean,
+  meta: RequestMeta,
+): Promise<NewsImageSettings> {
+  const current = await getNewsImageSettings();
+  return saveNewsImageSettings(actor, { ...current, usePublisherPhotos }, "news.use_publisher_photos_updated", meta);
+}
+
+// Never trusts a client-supplied Content-Type or filename extension - see
+// src/lib/image.ts and src/server/worlds/service.ts's uploadWorldArt,
+// which this mirrors exactly (byte-level sniff, GIF never allowed here).
+// A unique key per upload (never a fixed per-category path), so a replace
+// never clobbers the previous object in place - matches worlds' own
+// reasoning for the same choice.
+export async function uploadNewsCategoryDefaultImage(
+  actor: { id: string },
+  category: NewsCategory,
+  file: { body: Buffer },
+  meta: RequestMeta,
+): Promise<NewsImageSettings> {
+  if (file.body.byteLength > MAX_NEWS_DEFAULT_IMAGE_BYTES) {
+    throw new AppError("VALIDATION_FAILED", "Default image must be 1MB or smaller");
+  }
+  const detectedType = sniffImageType(file.body);
+  if (!detectedType) {
+    throw new AppError("VALIDATION_FAILED", "Default image must be a valid PNG, JPEG or WebP image");
+  }
+
+  const key = `news/category-defaults/${category}/${randomUUID()}.${imageExtension(detectedType)}`;
+  await uploadObject(key, file.body, imageContentType(detectedType));
+
+  const current = await getNewsImageSettings();
+  const previousKey = current.categoryDefaultImageKeys[category];
+  const next = await saveNewsImageSettings(
+    actor,
+    { ...current, categoryDefaultImageKeys: { ...current.categoryDefaultImageKeys, [category]: key } },
+    "news.category_default_image_uploaded",
+    meta,
+  );
+  // Best-effort cleanup of the replaced object - never blocks the upload
+  // itself on a delete failure (an orphaned S3 object costs storage, not
+  // correctness; a failed upload would).
+  if (previousKey) await deleteObject(previousKey).catch((err) => logInternalError("news.default_image_cleanup_failed", err));
+  return next;
+}
+
+export async function removeNewsCategoryDefaultImage(
+  actor: { id: string },
+  category: NewsCategory,
+  meta: RequestMeta,
+): Promise<NewsImageSettings> {
+  const current = await getNewsImageSettings();
+  const previousKey = current.categoryDefaultImageKeys[category];
+  const next = await saveNewsImageSettings(
+    actor,
+    { ...current, categoryDefaultImageKeys: { ...current.categoryDefaultImageKeys, [category]: null } },
+    "news.category_default_image_removed",
+    meta,
+  );
+  if (previousKey) await deleteObject(previousKey).catch((err) => logInternalError("news.default_image_cleanup_failed", err));
+  return next;
+}
+
+export async function uploadNewsGenericDefaultImage(
+  actor: { id: string },
+  file: { body: Buffer },
+  meta: RequestMeta,
+): Promise<NewsImageSettings> {
+  if (file.body.byteLength > MAX_NEWS_DEFAULT_IMAGE_BYTES) {
+    throw new AppError("VALIDATION_FAILED", "Default image must be 1MB or smaller");
+  }
+  const detectedType = sniffImageType(file.body);
+  if (!detectedType) {
+    throw new AppError("VALIDATION_FAILED", "Default image must be a valid PNG, JPEG or WebP image");
+  }
+
+  const key = `news/generic-default/${randomUUID()}.${imageExtension(detectedType)}`;
+  await uploadObject(key, file.body, imageContentType(detectedType));
+
+  const current = await getNewsImageSettings();
+  const previousKey = current.genericDefaultImageKey;
+  const next = await saveNewsImageSettings(
+    actor,
+    { ...current, genericDefaultImageKey: key },
+    "news.generic_default_image_uploaded",
+    meta,
+  );
+  if (previousKey) await deleteObject(previousKey).catch((err) => logInternalError("news.default_image_cleanup_failed", err));
+  return next;
+}
+
+export async function removeNewsGenericDefaultImage(
+  actor: { id: string },
+  meta: RequestMeta,
+): Promise<NewsImageSettings> {
+  const current = await getNewsImageSettings();
+  const previousKey = current.genericDefaultImageKey;
+  const next = await saveNewsImageSettings(
+    actor,
+    { ...current, genericDefaultImageKey: null },
+    "news.generic_default_image_removed",
+    meta,
+  );
+  if (previousKey) await deleteObject(previousKey).catch((err) => logInternalError("news.default_image_cleanup_failed", err));
+  return next;
+}
+
+// --- news-images item 4: serve-time resolution (GET /news/feed, /news/{id}) ---
+
+type ResolvedNewsImage = {
+  imageUrl: string | null;
+  imageSource: "publisher" | "category_default" | "generic_default" | null;
+  imageCredit: string | null;
+};
+
+// One signed-URL lookup per distinct S3 key actually needed for this
+// request, not per story - getCachedSignedDownloadUrl is already Redis-
+// cached, but a feed page can have several stories sharing one category's
+// default, so this avoids even the cache round-trip being repeated.
+async function resolveNewsImage(
+  story: { imageUrl: string | null; outlet: string; category: NewsCategory },
+  settings: NewsImageSettings,
+  signedUrlCache: Map<string, Promise<string>>,
+): Promise<ResolvedNewsImage> {
+  if (settings.usePublisherPhotos && story.imageUrl) {
+    return { imageUrl: story.imageUrl, imageSource: "publisher", imageCredit: story.outlet };
+  }
+
+  async function resolveKey(key: string): Promise<string> {
+    let cached = signedUrlCache.get(key);
+    if (!cached) {
+      cached = getCachedSignedDownloadUrl(key);
+      signedUrlCache.set(key, cached);
+    }
+    return cached;
+  }
+
+  const categoryKey = settings.categoryDefaultImageKeys[story.category];
+  if (categoryKey) {
+    return { imageUrl: await resolveKey(categoryKey), imageSource: "category_default", imageCredit: null };
+  }
+  if (settings.genericDefaultImageKey) {
+    return { imageUrl: await resolveKey(settings.genericDefaultImageKey), imageSource: "generic_default", imageCredit: null };
+  }
+  return { imageUrl: null, imageSource: null, imageCredit: null };
 }

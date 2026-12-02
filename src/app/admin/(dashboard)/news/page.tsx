@@ -17,6 +17,7 @@ import {
 } from "@/server/news/admin-queries";
 import {
   getNewsAuditLogForAdmin,
+  getNewsImageSettingsForAdmin,
   getNewsKpisForAdmin,
   getNewsQuizGeneratorSettings,
 } from "@/server/news/service";
@@ -26,6 +27,7 @@ import {
 } from "@/server/pulse-check/service";
 import { listActiveTopicsForPicker } from "@/server/topics/service";
 import { EngagementChart } from "./engagement-chart";
+import { NewsImageSettingsEditor } from "./news-image-settings-editor";
 import { PipelineTable } from "./pipeline-table";
 import { PulseCheckScoringEditor } from "./pulse-check-scoring-editor";
 import { QuizGeneratorSettingsEditor } from "./quiz-generator-settings-editor";
@@ -115,6 +117,7 @@ export default async function NewsDeskPage({
     pulseCheckScoring,
     engagement,
     recentEvents,
+    imageSettings,
   ] = await runWithConcurrencyLimit(
     [
       () => getNewsKpisForAdmin(),
@@ -135,17 +138,21 @@ export default async function NewsDeskPage({
       () => getPulseCheckScoring(),
       () => getPulseCheckEngagement(),
       () => getNewsAuditLogForAdmin(),
+      () => getNewsImageSettingsForAdmin(),
     ],
     // Deliberately below DB_CONCURRENCY_LIMIT (4, == src/db/client.ts's pool
     // max), not equal to it like every other call site: this is the one
-    // admin page batching 7 concurrent DB calls, and the admin shell layout
-    // wrapping every admin page (src/app/admin/(dashboard)/layout.tsx) needs
-    // up to 2 connections of its own concurrently with this page's own data
-    // fetching. At DB_CONCURRENCY_LIMIT (4) this page alone could claim the
-    // whole pool, leaving the layout's own 2 with nothing free - exactly the
-    // D13/D72 wedge (docs/ARCHITECTURE.md), reproduced 2026-11-19 on this
+    // admin page batching 8 concurrent DB-touching calls, and the admin shell
+    // layout wrapping every admin page (src/app/admin/(dashboard)/layout.tsx)
+    // needs up to 2 connections of its own concurrently with this page's own
+    // data fetching. At DB_CONCURRENCY_LIMIT (4) this page alone could claim
+    // the whole pool, leaving the layout's own 2 with nothing free - exactly
+    // the D13/D72 wedge (docs/ARCHITECTURE.md), reproduced 2026-11-19 on this
     // exact page. 2 leaves the layout's peak (2) comfortably covered within
     // a single request, at the cost of this one page loading a bit slower.
+    // Adding an 8th task here doesn't raise PEAK concurrency - the limit
+    // still bounds it to 2 workers pulling from a shared queue, more tasks
+    // just means more sequential batches under the same cap.
     2,
   );
   const stories = pipelinePage.rows;
@@ -259,6 +266,7 @@ export default async function NewsDeskPage({
       {canEditSettings && (
         <PulseCheckScoringEditor scoring={pulseCheckScoring} />
       )}
+      {canEditSettings && <NewsImageSettingsEditor settings={imageSettings} />}
 
       <div className="border-border space-y-2 border-t pt-6">
         <div className="flex items-center justify-between">

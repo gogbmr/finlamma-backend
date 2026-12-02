@@ -22,6 +22,8 @@ const MOCK_ITEMS: RawNewsItem[] = [
     summary:
       "The Reserve Bank of India's Monetary Policy Committee kept the repo rate unchanged at 5.50%, citing balanced growth and inflation risks.",
     publishedAt: FIXED_PUBLISHED_AT,
+    imageUrl: null,
+    sourceName: "Mock Wire",
   },
   {
     externalId: "mock-cpi-inflation-easing",
@@ -30,6 +32,8 @@ const MOCK_ITEMS: RawNewsItem[] = [
     summary:
       "India's CPI inflation cooled to 3.8% year-on-year, helped by lower vegetable and pulses prices, government data showed.",
     publishedAt: FIXED_PUBLISHED_AT,
+    imageUrl: null,
+    sourceName: "Mock Wire",
   },
   {
     externalId: "mock-nifty-record-close",
@@ -38,6 +42,8 @@ const MOCK_ITEMS: RawNewsItem[] = [
     summary:
       "The Nifty 50 index closed at a record high, led by gains in banking and IT stocks, as foreign investors continued buying.",
     publishedAt: FIXED_PUBLISHED_AT,
+    imageUrl: null,
+    sourceName: "Mock Wire",
   },
   {
     externalId: "mock-tcs-europe-deal",
@@ -46,6 +52,8 @@ const MOCK_ITEMS: RawNewsItem[] = [
     summary:
       "Tata Consultancy Services announced a large multi-year technology services contract with a European banking group.",
     publishedAt: FIXED_PUBLISHED_AT,
+    imageUrl: null,
+    sourceName: "Mock Wire",
   },
   {
     externalId: "mock-ev-maker-ipo-filing",
@@ -54,6 +62,8 @@ const MOCK_ITEMS: RawNewsItem[] = [
     summary:
       "An electric-vehicle manufacturer filed preliminary papers with SEBI for an initial public offering to fund factory expansion.",
     publishedAt: FIXED_PUBLISHED_AT,
+    imageUrl: null,
+    sourceName: "Mock Wire",
   },
   {
     externalId: "mock-auto-gst-rumour",
@@ -62,6 +72,8 @@ const MOCK_ITEMS: RawNewsItem[] = [
     summary:
       "Shares of auto manufacturers fell after social media speculation about a GST increase on vehicles; no official announcement was made.",
     publishedAt: FIXED_PUBLISHED_AT,
+    imageUrl: null,
+    sourceName: "Mock Wire",
   },
 ];
 
