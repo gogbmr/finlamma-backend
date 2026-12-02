@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Finlamma API",
-    "version": "2.11.1",
+    "version": "2.12.1",
     "description": "REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints."
   },
   "components": {
@@ -6522,8 +6522,30 @@
               "null"
             ],
             "format": "uri",
-            "description": "Always null today - we never store publisher images. The app should show a built-in per-category default when null.",
-            "example": null
+            "description": "Resolved image to show: publisher photo (if enabled and present) -> category default -> generic default -> null.",
+            "example": "https://static.toiimg.com/thumb/.../136340718.jpg"
+          },
+          "imageSource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "publisher",
+              "category_default",
+              "generic_default",
+              null
+            ],
+            "description": "Which fallback produced imageUrl - see imageUrl's own description.",
+            "example": "publisher"
+          },
+          "imageCredit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The outlet name, only when imageSource is \"publisher\" - the app should show \"Photo: <imageCredit>\". Null otherwise.",
+            "example": "newsdata"
           }
         },
         "required": [
@@ -6537,7 +6559,9 @@
           "publishedAt",
           "read",
           "bookmarked",
-          "imageUrl"
+          "imageUrl",
+          "imageSource",
+          "imageCredit"
         ]
       },
       "NewsStoryDetail": {
@@ -6695,8 +6719,30 @@
               "null"
             ],
             "format": "uri",
-            "description": "Always null today - we never store publisher images. The app should show a built-in per-category default when null.",
-            "example": null
+            "description": "Resolved image to show: publisher photo (if enabled and present) -> category default -> generic default -> null.",
+            "example": "https://static.toiimg.com/thumb/.../136340718.jpg"
+          },
+          "imageSource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "publisher",
+              "category_default",
+              "generic_default",
+              null
+            ],
+            "description": "Which fallback produced imageUrl - see imageUrl's own description.",
+            "example": "publisher"
+          },
+          "imageCredit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The outlet name, only when imageSource is \"publisher\" - the app should show \"Photo: <imageCredit>\". Null otherwise.",
+            "example": "newsdata"
           },
           "minReadSeconds": {
             "type": "integer",
@@ -6718,6 +6764,8 @@
           "read",
           "bookmarked",
           "imageUrl",
+          "imageSource",
+          "imageCredit",
           "minReadSeconds"
         ]
       },
@@ -14287,7 +14335,7 @@
     "/api/v1/pulse-check/current": {
       "get": {
         "summary": "Get today's Pulse Check meta (NW-03)",
-        "description": "The CTA card's data: question count, per-question timer, max VM payout (best-case, before D51's daily cap), and whether the caller already has an in-progress or completed attempt today. editionId is null if today's edition hasn't been built yet (no eligible questions published) - POST .../start builds it lazily on first use.",
+        "description": "The CTA card's data: question count, per-question timer, max VM payout (best-case, before D51's daily cap), and whether the caller already has an in-progress or completed attempt today. editionId is null if no edition has ever been built yet (the daily 05:00 IST job builds it - this endpoint never builds one itself, and neither does POST .../start, which throws PULSE_CHECK_NOT_READY in that case instead).",
         "tags": [
           "Pulse Check"
         ],
@@ -14433,12 +14481,12 @@
             }
           },
           "404": {
-            "description": "No Pulse Check edition has ever been built yet (the daily job hasn't run or has never succeeded)",
+            "description": "No Pulse Check edition has ever been built yet (the daily job hasn't run or has never succeeded) - PULSE_CHECK_NOT_READY, not a generic NOT_FOUND, so the app can show \"check back later\" copy rather than a not-found error.",
             "content": {
               "application/json": {
                 "example": {
                   "error": {
-                    "code": "NOT_FOUND",
+                    "code": "PULSE_CHECK_NOT_READY",
                     "message": "No Pulse Check questions are available yet today"
                   }
                 },

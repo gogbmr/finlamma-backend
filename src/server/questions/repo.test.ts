@@ -20,6 +20,7 @@ const {
   hotfixQuestionRow,
   insertDraftQuestion,
   publishQuestionRow,
+  publishQuestionRowBySystem,
   unpublishQuestionRow,
   updateDraftQuestion,
 } = await import("./repo");
@@ -141,6 +142,41 @@ describe("publishQuestionRow / unpublishQuestionRow", () => {
     expect(unpublished?.status).toBe("draft");
     expect(unpublished?.publishedAt).toBeNull();
     expect(unpublished?.publishedBy).toBeNull();
+  });
+});
+
+// fix-pulse-check-edition: the news daily job's auto-publish path for a
+// story's bundled Pulse Check question - no staff actor, so publishedBy
+// stays null, but otherwise identical to publishQuestionRow (same
+// revision bump + snapshot, so Pulse Check's own grading path finds a
+// matching revision).
+describe("publishQuestionRowBySystem", () => {
+  it("publishes a draft question with publishedBy null, bumping revision to 1 and snapshotting it", async () => {
+    const created = await insertDraftQuestion(draftInput());
+
+    const published = await publishQuestionRowBySystem(created.id);
+
+    expect(published?.status).toBe("published");
+    expect(published?.publishedBy).toBeNull();
+    expect(published?.publishedAt).toBeInstanceOf(Date);
+    expect(published?.revision).toBe(1);
+
+    const snapshot = await getQuestionRevision(created.id, 1);
+    expect(snapshot).toMatchObject({ questionId: created.id, revision: 1 });
+  });
+
+  it("returns null when the question is already published (not a draft)", async () => {
+    const created = await insertDraftQuestion(draftInput());
+    await publishQuestionRowBySystem(created.id);
+
+    const result = await publishQuestionRowBySystem(created.id);
+
+    expect(result).toBeNull();
+  });
+
+  it("returns null for a nonexistent question", async () => {
+    const result = await publishQuestionRowBySystem(randomUUID());
+    expect(result).toBeNull();
   });
 });
 

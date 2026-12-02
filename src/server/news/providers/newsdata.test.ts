@@ -29,6 +29,9 @@ type MockArticle = {
   title: string;
   description: string | null;
   pubDate: string;
+  image_url?: string | null;
+  source_name?: string | null;
+  source_id?: string | null;
 };
 
 function article(overrides: Partial<MockArticle> = {}): MockArticle {
@@ -124,6 +127,72 @@ describe("NewsDataProvider.fetchLatest", () => {
     mockEveryRequestReturns(sixBankingItems);
     const items = await new NewsDataProvider().fetchLatest();
     expect(items.length).toBeLessThanOrEqual(5);
+  });
+
+  // news-images.
+  describe("imageUrl", () => {
+    it("captures a valid https image_url", async () => {
+      mockEveryRequestReturns([article({ title: "RBI holds repo rate steady", image_url: "https://cdn.example.com/photo.jpg" })]);
+      const items = await new NewsDataProvider().fetchLatest();
+      expect(items.find((i) => i.externalId === "ext_1")?.imageUrl).toBe("https://cdn.example.com/photo.jpg");
+    });
+
+    it("stores null when the vendor has no image_url at all", async () => {
+      mockEveryRequestReturns([article({ title: "RBI holds repo rate steady", image_url: null })]);
+      const items = await new NewsDataProvider().fetchLatest();
+      expect(items.find((i) => i.externalId === "ext_1")?.imageUrl).toBeNull();
+    });
+
+    it("rejects (stores null for) a non-https image_url, never throwing or dropping the item", async () => {
+      mockEveryRequestReturns([
+        article({ title: "RBI holds repo rate steady", image_url: "http://cdn.example.com/photo.jpg" }),
+      ]);
+      const items = await new NewsDataProvider().fetchLatest();
+      const item = items.find((i) => i.externalId === "ext_1");
+      expect(item).toBeDefined();
+      expect(item?.imageUrl).toBeNull();
+    });
+
+    it("rejects (stores null for) a data: URI", async () => {
+      mockEveryRequestReturns([
+        article({ title: "RBI holds repo rate steady", image_url: "data:image/png;base64,abcd" }),
+      ]);
+      const items = await new NewsDataProvider().fetchLatest();
+      expect(items.find((i) => i.externalId === "ext_1")?.imageUrl).toBeNull();
+    });
+  });
+
+  // news-images: outlet resolution (service.ts uses this as the story's
+  // outlet, falling back to the provider key only if this itself is null).
+  describe("sourceName", () => {
+    it("uses source_name when present", async () => {
+      mockEveryRequestReturns([
+        article({ title: "RBI holds repo rate steady", source_name: "The Times Of India", source_id: "toi" }),
+      ]);
+      const items = await new NewsDataProvider().fetchLatest();
+      expect(items.find((i) => i.externalId === "ext_1")?.sourceName).toBe("The Times Of India");
+    });
+
+    it("falls back to source_id when source_name is absent", async () => {
+      mockEveryRequestReturns([
+        article({ title: "RBI holds repo rate steady", source_name: null, source_id: "toi" }),
+      ]);
+      const items = await new NewsDataProvider().fetchLatest();
+      expect(items.find((i) => i.externalId === "ext_1")?.sourceName).toBe("toi");
+    });
+
+    it("falls back to the article URL's domain when neither source_name nor source_id is present", async () => {
+      mockEveryRequestReturns([
+        article({
+          title: "RBI holds repo rate steady",
+          link: "https://timesofindia.indiatimes.com/some/article",
+          source_name: null,
+          source_id: null,
+        }),
+      ]);
+      const items = await new NewsDataProvider().fetchLatest();
+      expect(items.find((i) => i.externalId === "ext_1")?.sourceName).toBe("timesofindia.indiatimes.com");
+    });
   });
 
   it("one category's request failing never blocks the other 9", async () => {

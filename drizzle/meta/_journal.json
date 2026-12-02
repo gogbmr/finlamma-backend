@@ -449,6 +449,20 @@
       "when": 1796126067427,
       "tag": "0063_fixed_big_bertha",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1796186377640,
+      "tag": "0064_whole_hulk",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1796187381851,
+      "tag": "0065_crazy_thundra",
+      "breakpoints": true
     }
   ]
 }

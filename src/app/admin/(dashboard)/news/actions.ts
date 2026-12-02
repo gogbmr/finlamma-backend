@@ -7,15 +7,21 @@ import { requireStaff } from "@/lib/auth";
 import { AppError } from "@/lib/errors";
 import { requestMeta } from "@/lib/http";
 import {
+  NewsCategorySchema,
   NewsQualityGradeSchema,
   NewsQuizGeneratorSettingsSchema,
   NewsStoryStatusSchema,
 } from "@/server/news/schemas";
 import {
+  removeNewsCategoryDefaultImage,
+  removeNewsGenericDefaultImage,
   updateNewsQuizGeneratorSettings,
   updateNewsStoryQualityOverrideForAdmin,
   updateNewsStoryStatusForAdmin,
   updateNewsStoryTopicForAdmin,
+  updateUsePublisherPhotos,
+  uploadNewsCategoryDefaultImage,
+  uploadNewsGenericDefaultImage,
 } from "@/server/news/service";
 import { PulseCheckScoringSchema } from "@/server/pulse-check/schemas";
 import { updatePulseCheckScoring } from "@/server/pulse-check/service";
@@ -88,6 +94,63 @@ export async function updatePulseCheckScoringAction(input: unknown): Promise<Act
     const actor = await requireStaff("settings.edit");
     const parsed = PulseCheckScoringSchema.parse(input);
     await updatePulseCheckScoring(actor, parsed, requestMeta(await headers()));
+    revalidatePath("/admin/news");
+  });
+}
+
+// news-images: settings.edit - same global trust bar as the quiz generator
+// settings above, since this changes what every learner's feed looks like,
+// not a single story's content.
+export async function updateUsePublisherPhotosAction(usePublisherPhotos: unknown): Promise<ActionResult> {
+  return runAction(async () => {
+    const actor = await requireStaff("settings.edit");
+    if (typeof usePublisherPhotos !== "boolean") throw new AppError("VALIDATION_FAILED", "Expected a boolean");
+    await updateUsePublisherPhotos(actor, usePublisherPhotos, requestMeta(await headers()));
+    revalidatePath("/admin/news");
+  });
+}
+
+// No Content-Type/extension/size check here on purpose - see
+// src/app/admin/(dashboard)/worlds/actions.ts's uploadWorldArtAction,
+// which this mirrors exactly. The real checks (byte-level format sniff,
+// 1MB cap) are uploadNewsCategoryDefaultImage's own (src/server/news/
+// service.ts).
+export async function uploadNewsCategoryDefaultImageAction(formData: FormData): Promise<ActionResult> {
+  return runAction(async () => {
+    const actor = await requireStaff("settings.edit");
+    const category = NewsCategorySchema.parse(formData.get("category"));
+    const file = formData.get("file");
+    if (!(file instanceof File)) throw new AppError("VALIDATION_FAILED", "No file provided");
+    const body = Buffer.from(await file.arrayBuffer());
+    await uploadNewsCategoryDefaultImage(actor, category, { body }, requestMeta(await headers()));
+    revalidatePath("/admin/news");
+  });
+}
+
+export async function removeNewsCategoryDefaultImageAction(category: unknown): Promise<ActionResult> {
+  return runAction(async () => {
+    const actor = await requireStaff("settings.edit");
+    const parsed = NewsCategorySchema.parse(category);
+    await removeNewsCategoryDefaultImage(actor, parsed, requestMeta(await headers()));
+    revalidatePath("/admin/news");
+  });
+}
+
+export async function uploadNewsGenericDefaultImageAction(formData: FormData): Promise<ActionResult> {
+  return runAction(async () => {
+    const actor = await requireStaff("settings.edit");
+    const file = formData.get("file");
+    if (!(file instanceof File)) throw new AppError("VALIDATION_FAILED", "No file provided");
+    const body = Buffer.from(await file.arrayBuffer());
+    await uploadNewsGenericDefaultImage(actor, { body }, requestMeta(await headers()));
+    revalidatePath("/admin/news");
+  });
+}
+
+export async function removeNewsGenericDefaultImageAction(): Promise<ActionResult> {
+  return runAction(async () => {
+    const actor = await requireStaff("settings.edit");
+    await removeNewsGenericDefaultImage(actor, requestMeta(await headers()));
     revalidatePath("/admin/news");
   });
 }

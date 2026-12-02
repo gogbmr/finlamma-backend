@@ -1,6 +1,6 @@
 # Finlamma API — Endpoint Reference
 
-> Generated from `openapi/openapi.json` (version 2.11.1) on 2026-12-01.
+> Generated from `openapi/openapi.json` (version 2.12.1) on 2026-12-02.
 > Do not edit by hand. Regenerate with the contract script.
 
 REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints.
@@ -4542,7 +4542,9 @@ Published stories only, newest first, cursor-paginated. Each row includes whethe
       "publishedAt": "2026-01-01T00:00:00.000Z",
       "read": true,
       "bookmarked": true,
-      "imageUrl": null
+      "imageUrl": "https://static.toiimg.com/thumb/.../136340718.jpg",
+      "imageSource": "publisher",
+      "imageCredit": "newsdata"
     }
   ],
   "nextCursor": "string"
@@ -4642,7 +4644,9 @@ Full body, jargon term and the minimum read time (minReadSeconds) the app must r
   "publishedAt": "2026-01-01T00:00:00.000Z",
   "read": true,
   "bookmarked": true,
-  "imageUrl": null,
+  "imageUrl": "https://static.toiimg.com/thumb/.../136340718.jpg",
+  "imageSource": "publisher",
+  "imageCredit": "newsdata",
   "minReadSeconds": 25
 }
 ```
@@ -4944,7 +4948,7 @@ Staff-curated highlight cards (Desk Pick / Exam Alert / Scam Watch), shown separ
 
 **Get today's Pulse Check meta (NW-03)**
 
-The CTA card's data: question count, per-question timer, max VM payout (best-case, before D51's daily cap), and whether the caller already has an in-progress or completed attempt today. editionId is null if today's edition hasn't been built yet (no eligible questions published) - POST .../start builds it lazily on first use.
+The CTA card's data: question count, per-question timer, max VM payout (best-case, before D51's daily cap), and whether the caller already has an in-progress or completed attempt today. editionId is null if no edition has ever been built yet (the daily 05:00 IST job builds it - this endpoint never builds one itself, and neither does POST .../start, which throws PULSE_CHECK_NOT_READY in that case instead).
 
 **Auth:** bearerAuth
 
@@ -5041,12 +5045,12 @@ Resolves the latest already-built edition (the daily 05:00 IST job builds it - t
 }
 ```
 
-- **404** — No Pulse Check edition has ever been built yet (the daily job hasn't run or has never succeeded)
+- **404** — No Pulse Check edition has ever been built yet (the daily job hasn't run or has never succeeded) - PULSE_CHECK_NOT_READY, not a generic NOT_FOUND, so the app can show "check back later" copy rather than a not-found error.
 
 ```json
 {
   "error": {
-    "code": "NOT_FOUND",
+    "code": "PULSE_CHECK_NOT_READY",
     "message": "No Pulse Check questions are available yet today"
   }
 }

@@ -27,6 +27,8 @@ const RAW = {
   headline: "RBI holds repo rate at 5.50%",
   summary: "The RBI's MPC kept the repo rate unchanged.",
   publishedAt: new Date("2026-09-28T04:00:00.000Z"),
+  imageUrl: null,
+  sourceName: null,
 };
 
 const VALID_DRAFT_INPUT = {

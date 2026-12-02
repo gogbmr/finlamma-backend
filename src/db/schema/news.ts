@@ -95,6 +95,28 @@ export const newsRaw = pgTable(
     summary: text("summary").notNull(),
     publishedAt: timestamp("published_at", { withTimezone: true }).notNull(),
     payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    // news-images: the publisher's own photo URL, captured from the
+    // vendor's image_url field (NewsData.io - confirmed on our plan, see
+    // the PR description for a real response sample) at ingest time.
+    // Validated https-only/sane-length in the application layer
+    // (PublisherImageUrlSchema, schemas.ts) BEFORE this is ever written -
+    // a malformed/non-https value from the vendor is stored as null, never
+    // thrown (one bad item's image never blocks ingesting the rest of the
+    // batch). Copied verbatim to news_stories.imageUrl at draft time -
+    // never re-validated or altered by the AI drafting step, since it's
+    // vendor metadata, not something the model drafts.
+    imageUrl: text("image_url"),
+    // news-images: the real publisher name for this specific article -
+    // NewsData.io's source_name, falling back to source_id, then the
+    // article URL's own domain if neither is present (resolved ONCE at
+    // ingest time, in providers/newsdata.ts, where the full raw article is
+    // still in scope - never re-derived later). Copied to news_stories.outlet
+    // at draft time (falling back to raw.source - the generic provider key,
+    // "newsdata"/"mock" - only if this is somehow still null), replacing the
+    // old always-"newsdata" outlet with the actual outlet a learner is
+    // reading. Also exactly what imageCredit reports on a story whose image
+    // came from a publisher photo (service.ts's resolveNewsImage).
+    sourceName: text("source_name"),
     // Both null until the AI drafting step rejects this item (never set for
     // an item that was successfully drafted). listUndraftedRaw (repo.ts)
     // excludes any row with skippedReason set, so a rejected item is never
@@ -140,6 +162,17 @@ export const newsStories = pgTable(
     jargon: jsonb("jargon").$type<{ term: LocalizedText; explanation: LocalizedText }>(),
     outlet: text("outlet").notNull(), // attribution shown on every card/detail (NW-11)
     sourceUrl: text("source_url").notNull(),
+    // news-images: copied verbatim from news_raw.imageUrl at draft time -
+    // see that column's comment. Null for every story drafted before this
+    // feature shipped (backfill isn't possible: news_raw.payload has
+    // always been stored as `{}`, so the vendor's image_url was never
+    // captured for any existing row - these fall through to the category/
+    // generic default at serve time, same as a story whose vendor item
+    // simply had no image). Not the final URL the app sees - GET /news/
+    // feed and /news/{id} resolve this against the "use publisher photos"
+    // kill switch and the category/generic defaults (see getNewsImage-
+    // Settings, settings.ts) before ever returning it as `imageUrl`.
+    imageUrl: text("image_url"),
     qualityGrade: newsQualityGradeEnum("quality_grade").notNull(), // auto heuristic
     qualityGradeOverride: newsQualityGradeEnum("quality_grade_override"), // staff override (NW-37)
     featured: boolean("featured").default(false).notNull(),

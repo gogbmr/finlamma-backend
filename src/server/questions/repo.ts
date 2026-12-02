@@ -88,6 +88,33 @@ export async function publishQuestionRow(id: string, staffId: string) {
   });
 }
 
+// fix-pulse-check-edition: mirrors publishQuestionRow exactly (same
+// revision-bump + snapshot, so Pulse Check's own serve/grade path -
+// getQuestionRevisionForGrading, pulse-check/service.ts - finds a
+// matching snapshot the same way it would for a staff-published
+// question) but with publishedBy left null, since this is called from
+// draftOneRawItem (news/service.ts) right alongside the story's own
+// auto-publish - CLAUDE.md rule 11's carve-out, no staff actor exists for
+// either write. Never used for a staff-authored question; that's still
+// publishQuestionRow, with a real staffId.
+export async function publishQuestionRowBySystem(id: string) {
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(questions)
+      .set({
+        status: "published",
+        publishedAt: new Date(),
+        publishedBy: null,
+        revision: sql`${questions.revision} + 1`,
+      })
+      .where(and(eq(questions.id, id), eq(questions.status, "draft")))
+      .returning();
+    if (!row) return null;
+    await snapshotQuestionRevision(tx, row);
+    return row;
+  });
+}
+
 // D20 (docs/ARCHITECTURE.md): only updates a question that's currently
 // PUBLISHED (the opposite guard from updateDraftQuestion) - returns null if
 // the row doesn't exist or is a draft, so the service layer can turn that

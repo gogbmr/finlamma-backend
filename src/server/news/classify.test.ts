@@ -10,6 +10,8 @@ function item(overrides: Partial<RawNewsItem> = {}): RawNewsItem {
     headline: "H",
     summary: "S",
     publishedAt: new Date("2026-01-01T00:00:00.000Z"),
+    imageUrl: null,
+    sourceName: null,
     ...overrides,
   };
 }

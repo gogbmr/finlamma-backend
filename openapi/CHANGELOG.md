@@ -2,6 +2,56 @@
 
 Plain-English record of what changed in `openapi/openapi.json`, published via `/publish-contract`.
 
+## 2026-12-02 — v2.12.1
+
+Patch bump: no field or operation shape changed (`code` is, and stays, a plain `string` with no
+enum), but `POST /api/v1/pulse-check/start`'s documented 404 example changes value, which is a
+real behavior change worth a version bump of its own. Branch `fix-pulse-check-edition`.
+
+**`POST /api/v1/pulse-check/start`'s 404 for "no edition built yet" now returns
+`code: "PULSE_CHECK_NOT_READY"`, not the generic `code: "NOT_FOUND"` it returned before.** Same
+HTTP status (404), same response shape - only the `code` value changes. **If the app checks
+`error.code === "NOT_FOUND"` to detect this specific case today, update that check to
+`"PULSE_CHECK_NOT_READY"`** - any other NOT_FOUND handling on this endpoint (e.g. a truly
+malformed request) is unaffected, since this was the only case that endpoint ever used NOT_FOUND
+for. `GET /api/v1/pulse-check/current` is unchanged in shape - `editionId: null` already meant
+"no edition built yet" and still does; its description text was just corrected (it previously,
+incorrectly, said `POST .../start` builds an edition lazily on first use - it never has).
+
+Root cause this traces to: the daily job published each story's STORY row but never its bundled
+Pulse Check QUESTION row, which silently kept every news-sourced question at `status: "draft"`
+forever - so `news_editions` has had zero rows since the feature existed, despite stories
+publishing normally every day. Fixed server-side (the question now auto-publishes alongside its
+story); not a contract-visible change on its own, but it's why `PULSE_CHECK_NOT_READY` needed to
+become a real, reachable, documented case rather than a theoretical one.
+
+## 2026-12-02 — v2.12.0
+
+Minor bump: additive only, nothing removed or changed type/required-ness on an existing field -
+an old app build keeps working unchanged. Branch `news-images`.
+
+**`imageUrl` on `GET /api/v1/news/feed` and `GET /api/v1/news/{id}` is no longer always `null`.**
+Its type is unchanged (`string | null`, still required) - only the real VALUE changes, from
+"always null" to a resolved image. For the testing phase, resolution order is: the publisher's
+own photo (if the admin "use publisher photos" switch is on, default ON, and this story has
+one) -> this story's category default image -> the generic default image -> `null` (only
+possible if no generic default has been uploaded in admin News settings either).
+
+**Two new fields, both additive**, on the same two responses:
+- `imageSource`: `"publisher" | "category_default" | "generic_default" | null` - which fallback
+  produced `imageUrl`.
+- `imageCredit`: `string | null` - the outlet name, set ONLY when `imageSource` is `"publisher"`,
+  so the app can show "Photo: `<imageCredit>`" without needing to show an attribution line for a
+  default image. This is the real publisher ("The Times Of India"), not the generic provider tag
+  ("newsdata") `outlet` could show before this - a story's `outlet` field itself changed value
+  for the same reason (still the same field/type, just a more specific value going forward;
+  existing published stories keep whatever `outlet` they were drafted with).
+
+**Publisher photos are a testing-phase decision, not a go-live one** - see
+`docs/WORK_LOG.md`'s new open blocker: they must be turned off (or properly licensed) before
+launch, and nothing about them is safety-checked beyond the existing text-only AI suitability
+gate - an image itself is never scanned.
+
 ## 2026-12-01 — v2.11.1
 
 Patch bump, catching up two merged branches that each ran `pnpm contract` ad hoc but never went

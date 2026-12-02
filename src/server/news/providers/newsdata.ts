@@ -3,6 +3,7 @@ import { AppError } from "@/lib/errors";
 import { logInternalError } from "@/lib/http";
 import { CATEGORY_KEYWORDS, capPerCategory, classifyRawNewsItem } from "../classify";
 import type { NewsCategory } from "../schemas";
+import { PublisherImageUrlSchema } from "../schemas";
 import type { NewsProvider, RawNewsItem } from "./types";
 
 const NEWSDATA_LATEST_URL = "https://newsdata.io/api/1/latest";
@@ -14,7 +15,43 @@ type NewsDataArticle = {
   title: string;
   description: string | null;
   pubDate: string; // "YYYY-MM-DD HH:MM:SS", always UTC per pubDateTZ - see parsePubDate below
+  // news-images: confirmed present on our plan via a real test call
+  // (see the PR description for a full sample response) - nullable, the
+  // publisher's own article photo.
+  image_url?: string | null;
+  // The human-readable publisher name ("The Times Of India") - source_id
+  // ("toi") is the fallback when this is absent, since it's at least a
+  // stable short label, never the provider key this file's own NewsProvider
+  // implementation is tagged with ("newsdata").
+  source_name?: string | null;
+  source_id?: string | null;
 };
+
+// news-images: validates+normalizes a vendor image URL to what
+// RawNewsItem.imageUrl promises (https-only, sane length) or null - never
+// throws, since one article's bad/missing image must never block
+// ingesting the rest of the batch.
+function resolveImageUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const parsed = PublisherImageUrlSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+// news-images: source_name -> source_id -> the article URL's own domain
+// (NewsData always includes `link`, so this never actually falls through
+// to null in practice) - resolved ONCE here, where the full raw article is
+// still in scope, never re-derived downstream. This becomes the story's
+// outlet at draft time (service.ts), replacing the old always-"newsdata"
+// value with the real publisher a learner is reading.
+function resolveSourceName(article: NewsDataArticle): string | null {
+  if (article.source_name) return article.source_name;
+  if (article.source_id) return article.source_id;
+  try {
+    return new URL(article.link).hostname;
+  } catch {
+    return null;
+  }
+}
 
 type NewsDataResponse = {
   status: string;
@@ -66,6 +103,8 @@ async function fetchCategoryCandidates(category: NewsCategory): Promise<RawNewsI
     headline: article.title,
     summary: article.description ?? article.title,
     publishedAt: parsePubDate(article.pubDate),
+    imageUrl: resolveImageUrl(article.image_url),
+    sourceName: resolveSourceName(article),
   }));
   return items.filter((item) => classifyRawNewsItem(item, category) === category);
 }
