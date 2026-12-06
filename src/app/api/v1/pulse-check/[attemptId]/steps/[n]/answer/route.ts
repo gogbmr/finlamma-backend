@@ -19,9 +19,13 @@ registry.registerPath({
   description:
     "Server-graded and server-timed, same anti-cheat design as lesson-flow's steps/{n}/answer " +
     "(docs/ARCHITECTURE.md D21) - the elapsed time used for the speed bonus/timeout is measured " +
-    "from this step's serve time, never a client-reported value. Idempotent: submitting again " +
-    "for an already-answered step returns the exact original graded result, no re-scoring. This " +
-    "is the only response that reveals this question's correct answer and explanation.",
+    "from this step's serve time, never a client-reported value (plus a 2s latency grace, same " +
+    "as lessons, so a slow network/cold start doesn't falsely time out a fast tap). Idempotent: " +
+    "submitting again for an already-answered step returns the exact original graded result, no " +
+    "re-scoring. This is the only response that reveals this question's correct answer and " +
+    "explanation. pulse-check-per-answer-rewards: a correct, non-practice answer credits 20 VM " +
+    "immediately here, under today's daily cap - finishing the quiz is no longer required to " +
+    "earn it; vmAwarded/vmAwardedPaise in the response are the real, already-credited amount.",
   tags: ["Pulse Check"],
   security: [{ bearerAuth: [] }],
   request: {
@@ -96,6 +100,15 @@ export const POST = withErrors(
   async (req: Request, { params }: { params: Promise<{ attemptId: string; n: string }> }) => {
     const user = await requireUser(req);
     await requireFullAccess(user);
+    // failOpen: true, unchanged - but this endpoint now credits
+    // vmoney_ledger (pulse-check-per-answer-rewards), so the obvious
+    // question is "why not flip this to fail-closed like money-affecting
+    // endpoints usually are." Deliberately not: money safety here is
+    // structural - a user-row lock, an in-transaction daily-cap check, and
+    // vmoney_ledger's per-question unique index (gradeAnswerAndCreditTx,
+    // repo.ts) - not the rate limiter. Failing closed would make Pulse
+    // Check randomly break on an Upstash Redis timeout (observed in this
+    // environment), for protection the structural layer already provides.
     const { allowed } = await checkRateLimit(user.id, PULSE_CHECK_STEP_RATE_LIMIT, true);
     if (!allowed) {
       throw new AppError("RATE_LIMITED", "Too many requests - slow down and try again shortly");

@@ -12,7 +12,7 @@ import { istDateStartUtc, istDateString } from "@/lib/ist-date";
 import { selectEditionQuestionIds } from "./edition-fill";
 import { computePulseCheckAnswerScore } from "./scoring";
 import {
-  finishAttemptTx,
+  finishNonPracticeAttemptTx,
   getActiveUserCount,
   getAnswerByStep,
   getAttemptById,
@@ -24,13 +24,14 @@ import {
   getQuestionForServing,
   getQuestionRevisionForGrading,
   getStoryHeadline,
-  gradeAnswerRowIfUnanswered,
+  gradeAnswerAndCreditTx,
   insertAttempt,
   insertEditionIfNew,
   insertServedAnswerIfNew,
   listAnswersForAttempt,
   listTodaysEligibleQuestions,
   markPracticeAttemptCompleted,
+  sumPulseCheckVmCreditedToday,
 } from "./repo";
 import {
   DEFAULT_PULSE_CHECK_SCORING,
@@ -188,6 +189,12 @@ export async function getCurrentPulseCheck(userId: string, at: Date = new Date()
   const baseVmPerQuestionPaise = quizSettings.baseVmPerQuestion * VM_TO_LEDGER_PAISE;
   const maxVmPayout = computeMaxVmPayout(quizSettings.questionCount, quizSettings.baseVmPerQuestion, scoring);
   const practiceQuestionCount = completed ? await countPracticeEligibleQuestions(completed.id) : 0;
+  // pulse-check-per-answer-rewards: real, already-credited VM for today -
+  // so the app can show "you've earned X VM today" live, as answers are
+  // graded, not just at finish. A separate await (not folded into the
+  // Promise.all above) - rule 15 caps bare Promise.all at 2 concurrent
+  // DB-querying calls in this codebase, and that one is already at 2.
+  const vmEarnedTodayPaise = await sumPulseCheckVmCreditedToday(userId, at);
 
   return {
     editionId: edition?.id ?? null,
@@ -200,6 +207,11 @@ export async function getCurrentPulseCheck(userId: string, at: Date = new Date()
     baseVmPerQuestionPaise,
     maxVmPayout,
     maxVmPayoutPaise: maxVmPayout * VM_TO_LEDGER_PAISE,
+    // pulse-check-per-answer-rewards: real credited-so-far total for today
+    // (IST), across every Pulse Check attempt/edition, old and new
+    // sourceType rows alike (sumPulseCheckVmCreditedToday's own comment).
+    vmEarnedToday: Math.round(vmEarnedTodayPaise / VM_TO_LEDGER_PAISE),
+    vmEarnedTodayPaise,
     alreadyCompletedToday: completed !== null,
     inProgressAttemptId: inProgress?.id ?? null,
     // App asks batch, item A15: null when there's nothing to resume.
@@ -464,13 +476,27 @@ export async function submitAnswer(
     baseVm: attempt.isPractice ? 0 : quizSettings.baseVmPerQuestion,
   });
 
-  const graded = await gradeAnswerRowIfUnanswered(attemptId, stepIndex, {
-    submittedAnswer: parsedAnswer.data,
-    isCorrect: score.isCorrect,
-    timedOut: score.timedOut,
-    speedBonusAwarded: score.speedBonusAwarded,
-    comboAfter: score.comboAfter,
-    vmAwardedPaise: score.vmAwarded * VM_TO_LEDGER_PAISE,
+  // pulse-check-per-answer-rewards: MONEY RULE CHANGE - a correct answer in
+  // a non-practice attempt credits 20 VM right here, in the same
+  // transaction as the grade itself (gradeAnswerAndCreditTx's own comment
+  // in repo.ts has the full idempotency/locking design). Finishing the
+  // quiz is no longer required for a correct answer to pay out.
+  const graded = await gradeAnswerAndCreditTx({
+    attemptId,
+    stepIndex,
+    userId: user.id,
+    questionId: question.id,
+    isPractice: attempt.isPractice,
+    dailyCapPaise: scoring.dailyVmCap * VM_TO_LEDGER_PAISE,
+    at,
+    result: {
+      submittedAnswer: parsedAnswer.data,
+      isCorrect: score.isCorrect,
+      timedOut: score.timedOut,
+      speedBonusAwarded: score.speedBonusAwarded,
+      comboAfter: score.comboAfter,
+      theoreticalVmPaise: score.vmAwarded * VM_TO_LEDGER_PAISE,
+    },
   });
   // Lost a race with a concurrent identical request - re-read and return
   // whatever the winner actually stored, never re-score.
@@ -503,18 +529,18 @@ export async function submitAnswer(
   };
 }
 
-// D51 (docs/ARCHITECTURE.md): applies the global vm_issuance_multiplier
-// once, to the attempt's total (PRODUCT_SPEC.md §2 - it "scales every VM
-// award at the moment it's issued", not just reward_rules ones), then
-// clamps to what's left of today's daily cap. Crediting is idempotent via
-// vmoney_ledger's (userId, sourceType, sourceId) unique index keyed on
-// editionId (not attemptId) - so however many attempts a learner starts at
-// one edition, only the first one that actually earns a nonzero amount
-// ever successfully credits; every later one (even a better-scoring retry)
-// conflicts and credits nothing, matching "retries earn nothing". An
-// attempt that legitimately earns 0 (every answer wrong) does NOT consume
-// that one slot - nothing was credited, so there's nothing to protect
-// against re-earning.
+// pulse-check-per-answer-rewards: VM is now credited per correct answer, at
+// submit time (gradeAnswerAndCreditTx, repo.ts) - finish no longer credits
+// anything new. Crediting is idempotent via vmoney_ledger's (userId,
+// sourceType, sourceId) unique index keyed on questionId (a question
+// belongs to at most one edition ever, so questionId alone is already
+// unique per edition - see gradeAnswerAndCreditTx's comment for the full
+// proof) - a resubmit, a retry, or the same answer graded from two devices
+// all attempt the same insert and only the first one credits. This
+// function's only remaining money-related job is the finish-time safety
+// net (finishNonPracticeAttemptTx's comment) - everything below about
+// edition/attempt lookups and expiry exists to find the right answer rows
+// to run that safety net over, not to compute a new credit itself.
 export async function finishAttempt(user: { id: string }, attemptId: string, meta: RequestMeta, at: Date = new Date()) {
   const attempt = await requireOwnAttempt(user, attemptId);
 
@@ -536,10 +562,11 @@ export async function finishAttempt(user: { id: string }, attemptId: string, met
   // D51 root-cause fix: this is what actually closes the cap race at its
   // source - a stale in_progress attempt (left open past its edition's
   // currency, Checkpoint 3) can never reach the credit path below.
-  // finishAttemptTx's own daily-cap sum is keyed on calendar day
-  // (istDateStartUtc), not edition identity, so this check and that sum
+  // sumPulseCheckVmCreditedTodayTx's own daily-cap sum is keyed on calendar
+  // day (istDateStartUtc), not edition identity, so this check and that sum
   // are independent safety nets, not one relying on the other - combined
-  // with the transactional lock in finishAttemptTx, which stops a race
+  // with the transactional lock gradeAnswerAndCreditTx/
+  // finishNonPracticeAttemptTx take, which stops a race
   // between any two in_progress attempts for this user, VM can only ever
   // be credited up to the daily cap, full stop. See
   // requireCurrentEditionAttempt's comment above for the fuller reasoning.
@@ -597,34 +624,30 @@ export async function finishAttempt(user: { id: string }, attemptId: string, met
   }
 
   const scoring = await getPulseCheckScoring();
-  const sumAnswersPaise = answers.reduce((sum, a) => sum + (a.vmAwardedPaise ?? 0), 0);
-  const allCorrectBonusPaise = allCorrect ? scoring.allCorrectBonusVm * VM_TO_LEDGER_PAISE : 0;
-  // D51 amendment: Pulse Check is exempted from the global
-  // vm_issuance_multiplier - 20 VM/correct is a fixed reward, not scaled
-  // by promo events. Recorded as 1 (not the real global value) on the
-  // ledger row so an admin reviewing vmoney_ledger sees this was a
-  // deliberate exemption, not a bug. Every other vm_issuance_multiplier
-  // call site (lessons, competitions, badges, Arena) is unchanged.
-  const multiplier = 1;
-  const rawVmEarnedPaise = Math.round((sumAnswersPaise + allCorrectBonusPaise) * multiplier);
   const dailyCapPaise = scoring.dailyVmCap * VM_TO_LEDGER_PAISE;
 
-  // Everything from here on (reading today's already-credited total,
-  // clamping to the cap, marking the attempt completed, crediting the
-  // ledger) happens inside one locked transaction - see finishAttemptTx's
-  // comment in repo.ts for why the lock has to come before the read.
-  const { completed, totalVmAwardedPaise, dailyCapReached } = await finishAttemptTx({
+  // pulse-check-per-answer-rewards: VM is credited per-answer, at submit
+  // time (gradeAnswerAndCreditTx, repo.ts) - finish no longer computes or
+  // credits anything NEW. This call's only remaining job is the safety net
+  // described on finishNonPracticeAttemptTx's own comment (covers an
+  // attempt that straddled this change's deploy, or any rare failed
+  // per-answer credit) - for a normal attempt every answer is already
+  // credited, so this just confirms that and marks the attempt completed.
+  const { completed, totalVmAwardedPaise, dailyCapReached } = await finishNonPracticeAttemptTx({
     userId: user.id,
     attemptId,
-    editionId: edition.id,
     at,
     dailyCapPaise,
     accuracyPct,
     bestCombo,
-    allCorrectBonusAwarded: allCorrect,
-    rawVmEarnedPaise,
-    multiplierApplied: multiplier,
+    answers: answers.map((a) => ({
+      id: a.id,
+      questionId: a.questionId,
+      isCorrect: a.isCorrect,
+      vmAwardedPaise: a.vmAwardedPaise,
+    })),
   });
+  const rawVmEarnedPaise = totalVmAwardedPaise; // always equal now - no bonuses, no separate clamp
 
   if (completed) {
     await recordPulseCheckActivity(user.id, at);
@@ -651,7 +674,7 @@ export async function finishAttempt(user: { id: string }, attemptId: string, met
   return {
     accuracyPct: finalAttempt?.accuracyPct ?? accuracyPct,
     bestCombo: finalAttempt?.bestCombo ?? bestCombo,
-    allCorrectBonusAwarded: finalAttempt?.allCorrectBonusAwarded ?? allCorrect,
+    allCorrectBonusAwarded: finalAttempt?.allCorrectBonusAwarded ?? false, // D51: no bonuses exist
     rawVmEarnedPaise: finalAttempt?.rawVmEarnedPaise ?? rawVmEarnedPaise,
     totalVmAwardedPaise: finalAttempt?.totalVmAwardedPaise ?? totalVmAwardedPaise,
     dailyCapReached: finalAttempt?.dailyCapReached ?? dailyCapReached,
