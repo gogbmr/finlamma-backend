@@ -2,6 +2,34 @@
 
 Plain-English record of what changed in `openapi/openapi.json`, published via `/publish-contract`.
 
+## 2026-12-06 — v2.13.0
+
+Minor bump: additive only, nothing removed or changed type/required-ness on an existing field -
+an old app build keeps working unchanged. Branch `pulse-check-per-answer-rewards`.
+
+**MONEY RULE CHANGE: Pulse Check now credits 20 VM per correct answer immediately when it's
+submitted, not only when the quiz is finished.** `POST .../steps/{n}/answer`'s `vmAwarded`/
+`vmAwardedPaise` are unchanged in shape, but their VALUE semantics change - they're now the real,
+already-credited amount (the ledger credit happens in the same database transaction as the grade),
+not a theoretical pending one. Wrong, timed-out, or practice-attempt answers still score 0, same
+as before. `POST .../finish` no longer credits anything new for an answer already credited at
+submit time - it only marks the attempt completed and runs a safety net for any correct answer
+still missing its ledger row (covers an attempt graded under the old code, or any rare failed
+per-answer credit); its response shape (`rawVmEarnedPaise`, `totalVmAwardedPaise`,
+`dailyCapReached`, etc.) is unchanged, and the two now always agree (no bonuses exist). Today's
+200 VM/day cap (admin-editable) is unchanged and still strictly enforced, just checked per answer
+instead of once at finish.
+
+**Two new fields, additive, on `GET /api/v1/pulse-check/current`:** `vmEarnedToday` (whole VM) and
+`vmEarnedTodayPaise` - the real VM already credited today (IST) from Pulse Check, across every
+attempt, so the app can show a live "earned so far today" total as the learner plays rather than
+only after finishing.
+
+No database migration - the new ledger `sourceType` value this uses (`pulse_check_question`) is a
+plain string, not an enum, and reuses `vmoney_ledger`'s existing unique index with no schema
+change. Old `pulse_check_attempt`-sourced ledger rows (from before this change) are untouched;
+history and `GET .../result` still work.
+
 ## 2026-12-02 — v2.12.1
 
 Patch bump: no field or operation shape changed (`code` is, and stays, a plain `string` with no

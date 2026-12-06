@@ -5,9 +5,9 @@
 // step uniqueness, and the credited-today sum query actually hold at the
 // database level.
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { newsRaw, newsStories, pulseCheckAttempts, questions, users, vmoneyLedger } from "@/db/schema";
+import { newsRaw, newsStories, pulseCheckAnswers, pulseCheckAttempts, questions, users, vmoneyLedger } from "@/db/schema";
 import { istDateStartUtc } from "@/lib/ist-date";
 import type { NewsCategory } from "@/server/news/schemas";
 import { createTestDb, type TestDb } from "@/test/db";
@@ -16,14 +16,14 @@ import { uniqueClerkUserId } from "@/test/fixtures";
 vi.mock("@/db/client", async () => ({ db: await createTestDb() }));
 
 const {
-  finishAttemptTx,
+  finishNonPracticeAttemptTx,
   getActiveUserCount,
   getAnswerByStep,
   getCompletedAttemptForEdition,
   getDailyCompletedAttemptCounts,
   getEditionByDate,
   getLatestEditionAtOrBefore,
-  gradeAnswerRowIfUnanswered,
+  gradeAnswerAndCreditTx,
   insertAttempt,
   insertEditionIfNew,
   insertServedAnswerIfNew,
@@ -269,7 +269,7 @@ describe("purgeOldNewsEditions", () => {
   });
 });
 
-describe("insertServedAnswerIfNew / gradeAnswerRowIfUnanswered", () => {
+describe("insertServedAnswerIfNew / gradeAnswerAndCreditTx", () => {
   it("a duplicate serve for the same step returns the original servedAt, not a new one", async () => {
     const user = await seedUser();
     const { question } = await seedPublishedQuestionFromPublishedStory("serve-a");
@@ -294,35 +294,236 @@ describe("insertServedAnswerIfNew / gradeAnswerRowIfUnanswered", () => {
     expect(second?.servedAt.getTime()).toBe(first?.servedAt.getTime());
   });
 
-  it("grading twice never re-scores - the second call matches nothing and the original result stands", async () => {
+  // The user's explicit requirement: 3 correct then quit -> exactly 60 VM
+  // credited, with no finish call at all - proving VM lands the moment
+  // each answer is graded, not only once the quiz is finished.
+  it("3 correct answers then quitting (no finish) still credits exactly 60 VM total", async () => {
     const user = await seedUser();
-    const { question } = await seedPublishedQuestionFromPublishedStory("grade-a");
+    const { question: q1 } = await seedPublishedQuestionFromPublishedStory("quit-a");
+    const { question: q2 } = await seedPublishedQuestionFromPublishedStory("quit-b");
+    const { question: q3 } = await seedPublishedQuestionFromPublishedStory("quit-c");
+    const edition = await insertEditionIfNew("2026-02-07", [q1.id, q2.id, q3.id]);
+    const attempt = await insertAttempt(user.id, edition!.id);
+
+    for (const [i, question] of [q1, q2, q3].entries()) {
+      await insertServedAnswerIfNew({ attemptId: attempt.id, questionId: question.id, stepIndex: i + 1, timerSeconds: 20, servedRevision: 0 });
+      await gradeAnswerAndCreditTx({
+        attemptId: attempt.id,
+        stepIndex: i + 1,
+        userId: user.id,
+        questionId: question.id,
+        isPractice: false,
+        dailyCapPaise: 20_000,
+        at: new Date(),
+        result: {
+          submittedAnswer: { correctIndex: 0 },
+          isCorrect: true,
+          timedOut: false,
+          speedBonusAwarded: false,
+          comboAfter: i + 1,
+          theoreticalVmPaise: 2000, // 20 VM
+        },
+      });
+    }
+    // Quit here - never call finishAttempt/finishNonPracticeAttemptTx.
+
+    const total = await sumPulseCheckVmCreditedToday(user.id, new Date());
+    expect(total).toBe(6000); // 3 x 20 VM = 60 VM, already real and final
+  });
+
+  // pulse-check-per-answer-rewards: the MONEY RULE CHANGE itself - a
+  // correct, non-practice answer credits 20 VM the moment it's graded.
+  it("credits a correct, non-practice answer immediately, keyed on questionId", async () => {
+    const user = await seedUser();
+    const { question } = await seedPublishedQuestionFromPublishedStory("grade-credit-a");
     const edition = await insertEditionIfNew("2026-02-02", [question.id]);
     const attempt = await insertAttempt(user.id, edition!.id);
     await insertServedAnswerIfNew({ attemptId: attempt.id, questionId: question.id, stepIndex: 1, timerSeconds: 20, servedRevision: 0 });
 
-    const firstGrade = await gradeAnswerRowIfUnanswered(attempt.id, 1, {
-      submittedAnswer: { correctIndex: 0 },
-      isCorrect: true,
-      timedOut: false,
-      speedBonusAwarded: true,
-      comboAfter: 1,
-      vmAwardedPaise: 5000,
-    });
-    const secondGrade = await gradeAnswerRowIfUnanswered(attempt.id, 1, {
-      submittedAnswer: { correctIndex: 1 }, // a different (wrong) answer this time
-      isCorrect: false,
-      timedOut: false,
-      speedBonusAwarded: false,
-      comboAfter: 0,
-      vmAwardedPaise: 0,
+    const graded = await gradeAnswerAndCreditTx({
+      attemptId: attempt.id,
+      stepIndex: 1,
+      userId: user.id,
+      questionId: question.id,
+      isPractice: false,
+      dailyCapPaise: 20_000,
+      at: new Date(),
+      result: {
+        submittedAnswer: { correctIndex: 0 },
+        isCorrect: true,
+        timedOut: false,
+        speedBonusAwarded: false,
+        comboAfter: 1,
+        theoreticalVmPaise: 2000,
+      },
     });
 
-    expect(firstGrade?.vmAwardedPaise).toBe(5000);
+    expect(graded?.vmAwardedPaise).toBe(2000);
+    const ledgerRows = await db.select().from(vmoneyLedger).where(eq(vmoneyLedger.sourceId, question.id));
+    expect(ledgerRows.length).toBe(1);
+    expect(ledgerRows[0].sourceType).toBe("pulse_check_question");
+    expect(ledgerRows[0].amountPaise).toBe(2000);
+  });
+
+  it("grading twice never re-scores or double-credits - the second call matches nothing and the original result/ledger row stand", async () => {
+    const user = await seedUser();
+    const { question } = await seedPublishedQuestionFromPublishedStory("grade-a");
+    const edition = await insertEditionIfNew("2026-02-13", [question.id]);
+    const attempt = await insertAttempt(user.id, edition!.id);
+    await insertServedAnswerIfNew({ attemptId: attempt.id, questionId: question.id, stepIndex: 1, timerSeconds: 20, servedRevision: 0 });
+
+    const gradeInput = {
+      attemptId: attempt.id,
+      stepIndex: 1,
+      userId: user.id,
+      questionId: question.id,
+      isPractice: false,
+      dailyCapPaise: 20_000,
+      at: new Date(),
+    };
+
+    const firstGrade = await gradeAnswerAndCreditTx({
+      ...gradeInput,
+      result: {
+        submittedAnswer: { correctIndex: 0 },
+        isCorrect: true,
+        timedOut: false,
+        speedBonusAwarded: false,
+        comboAfter: 1,
+        theoreticalVmPaise: 2000,
+      },
+    });
+    // A resubmit of the SAME (already-answered) step, this time claiming
+    // wrong - must match nothing, not re-score, and definitely not credit
+    // a second time.
+    const secondGrade = await gradeAnswerAndCreditTx({
+      ...gradeInput,
+      result: {
+        submittedAnswer: { correctIndex: 1 },
+        isCorrect: false,
+        timedOut: false,
+        speedBonusAwarded: false,
+        comboAfter: 0,
+        theoreticalVmPaise: 0,
+      },
+    });
+
+    expect(firstGrade?.vmAwardedPaise).toBe(2000);
     expect(secondGrade).toBeNull(); // matched nothing - already answered
 
     const stored = await getAnswerByStep(attempt.id, 1);
-    expect(stored?.vmAwardedPaise).toBe(5000); // unchanged by the second attempt
+    expect(stored?.vmAwardedPaise).toBe(2000); // unchanged by the second attempt
+
+    const ledgerRows = await db.select().from(vmoneyLedger).where(eq(vmoneyLedger.sourceId, question.id));
+    expect(ledgerRows.length).toBe(1); // exactly one credit, never two
+  });
+
+  it("credits nothing for a practice attempt, even when correct", async () => {
+    const user = await seedUser();
+    const { question } = await seedPublishedQuestionFromPublishedStory("grade-practice-a");
+    const edition = await insertEditionIfNew("2026-02-04", [question.id]);
+    const attempt = await insertAttempt(user.id, edition!.id, { isPractice: true, practiceQuestionIds: [question.id] });
+    await insertServedAnswerIfNew({ attemptId: attempt.id, questionId: question.id, stepIndex: 1, timerSeconds: 20, servedRevision: 0 });
+
+    const graded = await gradeAnswerAndCreditTx({
+      attemptId: attempt.id,
+      stepIndex: 1,
+      userId: user.id,
+      questionId: question.id,
+      isPractice: true,
+      dailyCapPaise: 20_000,
+      at: new Date(),
+      result: {
+        submittedAnswer: { correctIndex: 0 },
+        isCorrect: true,
+        timedOut: false,
+        speedBonusAwarded: false,
+        comboAfter: 1,
+        theoreticalVmPaise: 2000,
+      },
+    });
+
+    expect(graded?.isCorrect).toBe(true); // real feedback, genuinely graded
+    expect(graded?.vmAwardedPaise).toBe(0); // but never credited - practice is structurally bypassed
+
+    const ledgerRows = await db.select().from(vmoneyLedger).where(eq(vmoneyLedger.sourceId, question.id));
+    expect(ledgerRows.length).toBe(0);
+  });
+
+  it("concurrent submits for the same question only ever credit once", async () => {
+    const user = await seedUser();
+    const { question } = await seedPublishedQuestionFromPublishedStory("grade-concurrent-a");
+    const edition = await insertEditionIfNew("2026-02-05", [question.id]);
+    const attempt = await insertAttempt(user.id, edition!.id);
+    await insertServedAnswerIfNew({ attemptId: attempt.id, questionId: question.id, stepIndex: 1, timerSeconds: 20, servedRevision: 0 });
+
+    const input = {
+      attemptId: attempt.id,
+      stepIndex: 1,
+      userId: user.id,
+      questionId: question.id,
+      isPractice: false,
+      dailyCapPaise: 20_000,
+      at: new Date(),
+      result: {
+        submittedAnswer: { correctIndex: 0 },
+        isCorrect: true,
+        timedOut: false,
+        speedBonusAwarded: false,
+        comboAfter: 1,
+        theoreticalVmPaise: 2000,
+      },
+    };
+
+    // Same "Promise.all against real PGlite" race technique as
+    // src/server/rewards/repo.test.ts's claimRewardTx concurrency tests -
+    // two devices/retries racing the exact same answer.
+    await Promise.all([gradeAnswerAndCreditTx(input), gradeAnswerAndCreditTx(input)]);
+
+    const ledgerRows = await db.select().from(vmoneyLedger).where(eq(vmoneyLedger.sourceId, question.id));
+    expect(ledgerRows.length).toBe(1); // only one of the two racing calls actually credited
+  });
+
+  it("binary credit: 0 (never partial) when the amount no longer fits what's left of today's cap", async () => {
+    const user = await seedUser();
+    const { question } = await seedPublishedQuestionFromPublishedStory("grade-cap-a");
+    const edition = await insertEditionIfNew("2026-02-06", [question.id]);
+    const attempt = await insertAttempt(user.id, edition!.id);
+    await insertServedAnswerIfNew({ attemptId: attempt.id, questionId: question.id, stepIndex: 1, timerSeconds: 20, servedRevision: 0 });
+
+    const at = new Date();
+    // Already at 190/200 VM today - only 10 VM (1000 paise) left of the cap.
+    await db.insert(vmoneyLedger).values({
+      userId: user.id,
+      amountPaise: 19_000,
+      sourceType: "pulse_check_question",
+      sourceId: randomUUID(),
+      reason: "x",
+    });
+
+    const graded = await gradeAnswerAndCreditTx({
+      attemptId: attempt.id,
+      stepIndex: 1,
+      userId: user.id,
+      questionId: question.id,
+      isPractice: false,
+      dailyCapPaise: 20_000, // 200 VM cap
+      at,
+      result: {
+        submittedAnswer: { correctIndex: 0 },
+        isCorrect: true,
+        timedOut: false,
+        speedBonusAwarded: false,
+        comboAfter: 1,
+        theoreticalVmPaise: 2000, // 20 VM - doesn't fit the remaining 10 VM
+      },
+    });
+
+    expect(graded?.isCorrect).toBe(true); // still genuinely graded correct
+    expect(graded?.vmAwardedPaise).toBe(0); // but credits nothing - never a partial 10 VM
+
+    const ledgerRows = await db.select().from(vmoneyLedger).where(eq(vmoneyLedger.sourceId, question.id));
+    expect(ledgerRows.length).toBe(0);
   });
 });
 
@@ -350,16 +551,21 @@ describe("markAttemptCompleted", () => {
 });
 
 describe("sumPulseCheckVmCreditedToday", () => {
-  it("sums only pulse_check_attempt-sourced credits from today, scoped to the user", async () => {
+  // pulse-check-per-answer-rewards: widened to count BOTH the old
+  // lump-sum-at-finish rows (sourceType pulse_check_attempt - untouched,
+  // so history keeps working) and the new per-answer rows (sourceType
+  // pulse_check_question) - a user with old rows from before this change
+  // must still have them count against today's cap alongside new ones.
+  it("sums pulse_check_attempt AND pulse_check_question credits from today, scoped to the user", async () => {
     const user = await seedUser();
     const otherUser = await seedUser();
     const now = new Date();
 
     await db.insert(vmoneyLedger).values([
       { userId: user.id, amountPaise: 3000, sourceType: "pulse_check_attempt", sourceId: randomUUID(), reason: "x" },
-      { userId: user.id, amountPaise: 2000, sourceType: "pulse_check_attempt", sourceId: randomUUID(), reason: "x" },
+      { userId: user.id, amountPaise: 2000, sourceType: "pulse_check_question", sourceId: randomUUID(), reason: "x" },
       { userId: user.id, amountPaise: 9000, sourceType: "lesson_completion", sourceId: randomUUID(), reason: "x" }, // different source, excluded
-      { userId: otherUser.id, amountPaise: 5000, sourceType: "pulse_check_attempt", sourceId: randomUUID(), reason: "x" }, // different user, excluded
+      { userId: otherUser.id, amountPaise: 5000, sourceType: "pulse_check_question", sourceId: randomUUID(), reason: "x" }, // different user, excluded
     ]);
 
     const total = await sumPulseCheckVmCreditedToday(user.id, now);
@@ -372,145 +578,177 @@ describe("sumPulseCheckVmCreditedToday", () => {
   });
 });
 
-// D51 cap-race fix (Phase 5 security audit): finishAttemptTx locks the
-// user's row before reading today's already-credited total, so two
-// concurrent finishes for the SAME user - even across DIFFERENT editions,
-// where vmoney_ledger's (userId, sourceType, sourceId) uniqueness can't
-// dedupe them - must still serialize and never together exceed the daily
-// cap. Same "Promise.all against real PGlite" technique as
-// src/server/rewards/repo.test.ts's claimRewardTx concurrency tests, which
-// this mirrors.
-describe("finishAttemptTx - D51 daily VM cap concurrency", () => {
-  it("stays within the daily cap under two concurrent finishes for DIFFERENT editions", async () => {
+// pulse-check-per-answer-rewards: finishNonPracticeAttemptTx is now a
+// SAFETY NET, not the normal crediting path (gradeAnswerAndCreditTx above
+// is the real one, used at submit time) - it exists to credit any correct
+// answer that's somehow missing its ledger row: an attempt that straddled
+// this change's deploy (graded under the OLD code, which stored the
+// theoretical amount on the answer row but never credited it until
+// finish), or any other rare failed per-answer credit. These tests
+// simulate that "old code" shape directly - seeding answer rows as
+// already-graded-but-never-credited, exactly as a pre-deploy attempt would
+// have left them - rather than going through gradeAnswerAndCreditTx, which
+// would credit them immediately and defeat the point of testing the net.
+describe("finishNonPracticeAttemptTx - the finish-time safety net", () => {
+  async function seedGradedAnswerWithoutCredit(attemptId: string, questionId: string, stepIndex: number, vmAwardedPaise: number) {
+    await insertServedAnswerIfNew({ attemptId, questionId, stepIndex, timerSeconds: 20, servedRevision: 0 });
+    const [row] = await db
+      .update(pulseCheckAnswers)
+      .set({ isCorrect: true, timedOut: false, vmAwardedPaise, answeredAt: new Date() })
+      .where(and(eq(pulseCheckAnswers.attemptId, attemptId), eq(pulseCheckAnswers.stepIndex, stepIndex)))
+      .returning();
+    return row!;
+  }
+
+  // The user's explicit requirement: an attempt with 2 correct answers
+  // graded before deploy (no ledger rows) -> finish credits exactly 40;
+  // running finish twice -> still 40.
+  it("credits every correct answer missing its ledger row exactly once, and never double-credits on a second run", async () => {
+    const user = await seedUser();
+    const { question: q1 } = await seedPublishedQuestionFromPublishedStory("safety-net-a");
+    const { question: q2 } = await seedPublishedQuestionFromPublishedStory("safety-net-b");
+    const edition = await insertEditionIfNew("2026-06-01", [q1.id, q2.id]);
+    const attempt = await insertAttempt(user.id, edition!.id);
+
+    await seedGradedAnswerWithoutCredit(attempt.id, q1.id, 1, 2000);
+    await seedGradedAnswerWithoutCredit(attempt.id, q2.id, 2, 2000);
+
+    const preLedger = await db.select().from(vmoneyLedger).where(inArray(vmoneyLedger.sourceId, [q1.id, q2.id]));
+    expect(preLedger.length).toBe(0); // confirms the pre-condition: graded, but genuinely uncredited
+
+    const answerRows = await db.select().from(pulseCheckAnswers).where(eq(pulseCheckAnswers.attemptId, attempt.id));
+    const toInput = () => answerRows.map((a) => ({ id: a.id, questionId: a.questionId, isCorrect: a.isCorrect, vmAwardedPaise: a.vmAwardedPaise }));
+
+    const first = await finishNonPracticeAttemptTx({
+      userId: user.id,
+      attemptId: attempt.id,
+      at: new Date(),
+      dailyCapPaise: 20_000,
+      accuracyPct: 100,
+      bestCombo: 2,
+      answers: toInput(),
+    });
+
+    expect(first.totalVmAwardedPaise).toBe(4000); // 2 x 20 VM = 40 VM
+    expect(first.completed?.status).toBe("completed");
+    const ledgerAfterFirst = await db.select().from(vmoneyLedger).where(inArray(vmoneyLedger.sourceId, [q1.id, q2.id]));
+    expect(ledgerAfterFirst.length).toBe(2);
+
+    // Running it again (mirrors finishAttempt's own idempotent-finish
+    // behavior - a duplicate/racing finish call) must not double-credit.
+    const second = await finishNonPracticeAttemptTx({
+      userId: user.id,
+      attemptId: attempt.id,
+      at: new Date(),
+      dailyCapPaise: 20_000,
+      accuracyPct: 100,
+      bestCombo: 2,
+      answers: toInput(),
+    });
+
+    expect(second.totalVmAwardedPaise).toBe(4000); // still 40, not 80
+    expect(second.completed).toBeNull(); // already completed - WHERE status=in_progress matched nothing
+    const ledgerAfterSecond = await db.select().from(vmoneyLedger).where(inArray(vmoneyLedger.sourceId, [q1.id, q2.id]));
+    expect(ledgerAfterSecond.length).toBe(2); // still exactly 2, never 4
+  });
+
+  it("stays within the daily cap under two concurrent safety-net finishes for DIFFERENT editions", async () => {
     const user = await seedUser();
     const { question: q1 } = await seedPublishedQuestionFromPublishedStory("cap-race-a");
     const { question: q2 } = await seedPublishedQuestionFromPublishedStory("cap-race-b");
-    const editionA = await insertEditionIfNew("2026-04-01", [q1.id]);
-    const editionB = await insertEditionIfNew("2026-04-02", [q2.id]);
+    const editionA = await insertEditionIfNew("2026-06-02", [q1.id]);
+    const editionB = await insertEditionIfNew("2026-06-03", [q2.id]);
     const attemptA = await insertAttempt(user.id, editionA!.id);
     const attemptB = await insertAttempt(user.id, editionB!.id);
+    // Binary credit, never partial (pulse-check-per-answer-rewards) - each
+    // answer claims the FULL cap by itself, so whichever commits first
+    // takes it all and the second's claim can never partially fit; this is
+    // what makes the total deterministic regardless of race order (unlike
+    // the old lump-sum model, which clamped to a partial remainder).
+    const answerA = await seedGradedAnswerWithoutCredit(attemptA.id, q1.id, 1, 10_000); // 100 VM - the whole cap
+    const answerB = await seedGradedAnswerWithoutCredit(attemptB.id, q2.id, 1, 10_000); // 100 VM - together 200 VM would blow a 100 VM cap without the lock
 
     const at = new Date();
     const dailyCapPaise = 10_000; // 100 VM cap
-    const commonInput = {
-      userId: user.id,
-      at,
-      dailyCapPaise,
-      accuracyPct: 100,
-      bestCombo: 1,
-      allCorrectBonusAwarded: false,
-      rawVmEarnedPaise: 8_000, // 80 VM each - together 160 VM would blow the 100 VM cap without the lock
-      multiplierApplied: 1,
-    };
+    const commonInput = { userId: user.id, at, dailyCapPaise, accuracyPct: 100, bestCombo: 1 };
 
     const [resultA, resultB] = await Promise.all([
-      finishAttemptTx({ ...commonInput, attemptId: attemptA.id, editionId: editionA!.id }),
-      finishAttemptTx({ ...commonInput, attemptId: attemptB.id, editionId: editionB!.id }),
+      finishNonPracticeAttemptTx({ ...commonInput, attemptId: attemptA.id, answers: [{ id: answerA.id, questionId: q1.id, isCorrect: true, vmAwardedPaise: 10_000 }] }),
+      finishNonPracticeAttemptTx({ ...commonInput, attemptId: attemptB.id, answers: [{ id: answerB.id, questionId: q2.id, isCorrect: true, vmAwardedPaise: 10_000 }] }),
     ]);
 
     const totalAwarded = resultA.totalVmAwardedPaise + resultB.totalVmAwardedPaise;
-    // This is the assertion that would fail without the fix: before the fix,
-    // both calls could independently read "0 already credited" and each
-    // clamp-and-credit up to the full 10,000 paise cap, awarding 16,000
-    // total. With the fix, the second call to actually commit always sees
-    // the first one's credit, so together they can never exceed the cap.
+    // Same D51 cap-race fix as before (Phase 5 security audit) - the lock
+    // on the user's row means the second call to actually commit always
+    // sees the first one's credit, so together they can never exceed the cap.
     expect(totalAwarded).toBeLessThanOrEqual(dailyCapPaise);
-    expect(totalAwarded).toBe(dailyCapPaise); // 8000 + 8000 clamps to exactly the 10,000 cap
+    expect(totalAwarded).toBe(dailyCapPaise); // whichever wins takes the full 10,000 cap; the loser gets 0
+    expect([resultA.totalVmAwardedPaise, resultB.totalVmAwardedPaise].sort()).toEqual([0, dailyCapPaise]);
     expect([resultA.dailyCapReached, resultB.dailyCapReached]).toContain(true);
 
-    // The real ledger total must match what finishAttemptTx reported -
-    // proves the credit that actually landed in vmoney_ledger, not just the
-    // in-memory return value, respects the cap.
     const actualCredited = await sumPulseCheckVmCreditedToday(user.id, at);
     expect(actualCredited).toBe(totalAwarded);
     expect(actualCredited).toBeLessThanOrEqual(dailyCapPaise);
   });
 
-  it("a single finish still credits and completes normally, under the cap", async () => {
+  // The same underlying race D51 already protects against (two non-
+  // practice attempts for the SAME edition, no DB-level uniqueness stops
+  // it - see pulse_check_attempts_user_edition_idx's comment), now proven
+  // at the per-QUESTION level the new crediting model actually uses.
+  it("two attempts racing with the same uncredited question only ever credit it once", async () => {
     const user = await seedUser();
-    const { question } = await seedPublishedQuestionFromPublishedStory("finish-tx-solo");
-    const edition = await insertEditionIfNew("2026-04-03", [question.id]);
-    const attempt = await insertAttempt(user.id, edition!.id);
+    const { question } = await seedPublishedQuestionFromPublishedStory("same-question-race");
+    const edition = await insertEditionIfNew("2026-06-04", [question.id]);
+    const attemptA = await insertAttempt(user.id, edition!.id);
+    const attemptB = await insertAttempt(user.id, edition!.id);
+    expect(attemptA.id).not.toBe(attemptB.id); // genuinely two separate rows - the race really happened
+    const answerA = await seedGradedAnswerWithoutCredit(attemptA.id, question.id, 1, 20_000);
+    const answerB = await seedGradedAnswerWithoutCredit(attemptB.id, question.id, 1, 20_000);
 
-    const result = await finishAttemptTx({
+    const at = new Date();
+    const dailyCapPaise = 20_000; // 200 VM cap (the real D51 default)
+    const commonInput = { userId: user.id, at, dailyCapPaise, accuracyPct: 100, bestCombo: 1 };
+
+    const [resultA, resultB] = await Promise.all([
+      finishNonPracticeAttemptTx({ ...commonInput, attemptId: attemptA.id, answers: [{ id: answerA.id, questionId: question.id, isCorrect: true, vmAwardedPaise: 20_000 }] }),
+      finishNonPracticeAttemptTx({ ...commonInput, attemptId: attemptB.id, answers: [{ id: answerB.id, questionId: question.id, isCorrect: true, vmAwardedPaise: 20_000 }] }),
+    ]);
+
+    const totalAwarded = resultA.totalVmAwardedPaise + resultB.totalVmAwardedPaise;
+    // Exactly one of the two credits (whichever won the race) - never both.
+    expect(totalAwarded).toBe(dailyCapPaise);
+    expect([resultA.totalVmAwardedPaise, resultB.totalVmAwardedPaise].sort()).toEqual([0, dailyCapPaise]);
+
+    // Only ONE ledger row for this question, not two - the unique index
+    // held, it isn't just that the cap math happened to agree.
+    const ledgerRows = await db.select().from(vmoneyLedger).where(eq(vmoneyLedger.sourceId, question.id));
+    expect(ledgerRows.length).toBe(1);
+  });
+
+  // The user's explicit requirement (point 3 of the approved design): a
+  // correct answer that's ALREADY at 0 VM (practice-shaped, or any answer
+  // that simply never claimed a credit) must never be mistaken for one the
+  // cap blocked - dailyCapReached only trips for an answer that claimed a
+  // nonzero amount and then couldn't get it.
+  it("dailyCapReached ignores already-zero-VM correct answers - never true just because a practice-shaped row is present", async () => {
+    const user = await seedUser();
+    const { question } = await seedPublishedQuestionFromPublishedStory("cap-reached-zero-vm");
+    const edition = await insertEditionIfNew("2026-06-05", [question.id]);
+    const attempt = await insertAttempt(user.id, edition!.id);
+    const answer = await seedGradedAnswerWithoutCredit(attempt.id, question.id, 1, 0); // correct, but 0 VM from the start
+
+    const result = await finishNonPracticeAttemptTx({
       userId: user.id,
       attemptId: attempt.id,
-      editionId: edition!.id,
       at: new Date(),
       dailyCapPaise: 20_000,
       accuracyPct: 100,
       bestCombo: 1,
-      allCorrectBonusAwarded: true,
-      rawVmEarnedPaise: 5_000,
-      multiplierApplied: 1,
+      answers: [{ id: answer.id, questionId: question.id, isCorrect: true, vmAwardedPaise: 0 }],
     });
 
-    expect(result.completed?.status).toBe("completed");
-    expect(result.totalVmAwardedPaise).toBe(5_000);
-    expect(result.dailyCapReached).toBe(false);
-  });
-
-  // D51 amendment (chat history, 2026-12-01): there is no DB-level
-  // constraint stopping two non-practice attempts from being created for
-  // the SAME (userId, editionId) - pulse_check_attempts_user_edition_idx
-  // (pulse_check.ts) is a plain index, not unique, and startAttempt's
-  // "no in-progress, no completed yet" check is a pure application-level
-  // check-then-act race a double-tap or two devices could both pass.
-  // This proves the actual backstop holds anyway: vmoney_ledger's
-  // (userId, sourceType, sourceId=editionId) unique index
-  // (economy.ts) means both attempts target the exact same ledger slot,
-  // so only whichever one's insert commits first can ever credit -
-  // never both, regardless of how the cap math on the loser's side
-  // happens to compute "remaining cap".
-  it("two non-practice attempts racing for the SAME edition still only ever credit once, within the cap", async () => {
-    const user = await seedUser();
-    const { question } = await seedPublishedQuestionFromPublishedStory("same-edition-race");
-    const edition = await insertEditionIfNew("2026-04-04", [question.id]);
-    // Simulates the race directly - startAttempt's own check-then-act gap
-    // is a service-layer concern (not this repo-level test's subject);
-    // this proves the DB-level consequence of that gap actually staying
-    // safe, which is the property that matters.
-    const attemptA = await insertAttempt(user.id, edition!.id);
-    const attemptB = await insertAttempt(user.id, edition!.id);
-    expect(attemptA.id).not.toBe(attemptB.id); // genuinely two separate rows - the race really happened
-
-    const at = new Date();
-    const dailyCapPaise = 20_000; // 200 VM cap (the real D51 default)
-    const commonInput = {
-      userId: user.id,
-      editionId: edition!.id,
-      at,
-      dailyCapPaise,
-      accuracyPct: 100,
-      bestCombo: 1,
-      allCorrectBonusAwarded: false,
-      rawVmEarnedPaise: 20_000, // 200 VM each - well over the cap if both somehow credited
-      multiplierApplied: 1,
-    };
-
-    const [resultA, resultB] = await Promise.all([
-      finishAttemptTx({ ...commonInput, attemptId: attemptA.id }),
-      finishAttemptTx({ ...commonInput, attemptId: attemptB.id }),
-    ]);
-
-    const totalAwarded = resultA.totalVmAwardedPaise + resultB.totalVmAwardedPaise;
-    // Exactly one of the two credits (whichever won the race) - never both,
-    // never more than one attempt's worth, never over the 200 VM cap.
-    expect(totalAwarded).toBe(dailyCapPaise); // 20,000 clamped from one winner's 20,000 raw
-    expect([resultA.totalVmAwardedPaise, resultB.totalVmAwardedPaise].sort()).toEqual([0, dailyCapPaise]);
-    expect(totalAwarded).toBeLessThanOrEqual(dailyCapPaise);
-
-    const actualCredited = await sumPulseCheckVmCreditedToday(user.id, at);
-    expect(actualCredited).toBe(totalAwarded);
-    expect(actualCredited).toBeLessThanOrEqual(dailyCapPaise);
-
-    // Only ONE ledger row for this edition, not two - the unique index
-    // held, it isn't just that the cap math happened to agree.
-    const ledgerRows = await db
-      .select()
-      .from(vmoneyLedger)
-      .where(eq(vmoneyLedger.sourceId, edition!.id));
-    expect(ledgerRows.length).toBe(1);
+    expect(result.totalVmAwardedPaise).toBe(0);
+    expect(result.dailyCapReached).toBe(false); // not cap-blocked - it never claimed anything to begin with
   });
 });
 

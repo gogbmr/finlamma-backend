@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Finlamma API",
-    "version": "2.12.1",
+    "version": "2.13.0",
     "description": "REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints."
   },
   "components": {
@@ -6891,6 +6891,14 @@
           "maxVmPayoutPaise": {
             "type": "integer"
           },
+          "vmEarnedToday": {
+            "type": "integer",
+            "example": 60,
+            "description": "Real VM already credited today (IST) from Pulse Check, across all attempts"
+          },
+          "vmEarnedTodayPaise": {
+            "type": "integer"
+          },
           "alreadyCompletedToday": {
             "type": "boolean"
           },
@@ -6930,6 +6938,8 @@
           "baseVmPerQuestionPaise",
           "maxVmPayout",
           "maxVmPayoutPaise",
+          "vmEarnedToday",
+          "vmEarnedTodayPaise",
           "alreadyCompletedToday",
           "inProgressAttemptId",
           "resumeStepIndex",
@@ -14749,7 +14759,7 @@
     "/api/v1/pulse-check/{attemptId}/steps/{n}/answer": {
       "post": {
         "summary": "Submit an answer for the current Pulse Check question and grade it",
-        "description": "Server-graded and server-timed, same anti-cheat design as lesson-flow's steps/{n}/answer (docs/ARCHITECTURE.md D21) - the elapsed time used for the speed bonus/timeout is measured from this step's serve time, never a client-reported value. Idempotent: submitting again for an already-answered step returns the exact original graded result, no re-scoring. This is the only response that reveals this question's correct answer and explanation.",
+        "description": "Server-graded and server-timed, same anti-cheat design as lesson-flow's steps/{n}/answer (docs/ARCHITECTURE.md D21) - the elapsed time used for the speed bonus/timeout is measured from this step's serve time, never a client-reported value (plus a 2s latency grace, same as lessons, so a slow network/cold start doesn't falsely time out a fast tap). Idempotent: submitting again for an already-answered step returns the exact original graded result, no re-scoring. This is the only response that reveals this question's correct answer and explanation. pulse-check-per-answer-rewards: a correct, non-practice answer credits 20 VM immediately here, under today's daily cap - finishing the quiz is no longer required to earn it; vmAwarded/vmAwardedPaise in the response are the real, already-credited amount.",
         "tags": [
           "Pulse Check"
         ],
@@ -14818,7 +14828,7 @@
                     },
                     "vmAwarded": {
                       "type": "integer",
-                      "description": "This question's own score, whole VM (20 if correct and within the timer, else 0)."
+                      "description": "This question's own REAL, already-credited VM (20 if correct, within the timer, non-practice, and under today's daily cap; else 0)."
                     },
                     "vmAwardedPaise": {
                       "type": "integer",
@@ -14959,8 +14969,8 @@
     },
     "/api/v1/pulse-check/{attemptId}/finish": {
       "post": {
-        "summary": "Finish a Pulse Check attempt and credit V Money (NW-25, NW-26)",
-        "description": "Requires every question to already be answered. Computes the all-correct bonus, applies the global vm_issuance_multiplier, then clamps to what's left of today's daily VM cap (docs/ARCHITECTURE.md D51 - default 200 VM/day, admin-editable). Idempotent: calling this again for an already-finished attempt returns the exact original result, credits nothing twice. Crediting itself is keyed on (userId, edition) not (userId, attempt) - so however many attempts a learner plays at one edition, at most one nonzero credit is ever issued for it, matching this codebase's standard insert-and-onConflictDoNothing idempotency pattern (D26). Also records the pulse_check streak scope, unconditionally - a capped or even zero-VM attempt still counts as today's activity.",
+        "summary": "Finish a Pulse Check attempt (NW-25, NW-26)",
+        "description": "Requires every question to already be answered. VM is credited per correct answer at submit time now (pulse-check-per-answer-rewards), not here - this endpoint no longer credits anything new; it only marks the attempt completed and runs a safety net that credits any correct answer that's somehow missing its ledger row (covers an attempt that straddled this change's deploy, or any rare failed per-answer credit), under the same daily VM cap (docs/ARCHITECTURE.md D51 - default 200 VM/day, admin-editable). Idempotent: calling this again for an already-finished attempt returns the exact original result, credits nothing twice. Crediting (including the safety net) is keyed on (userId, questionId) via vmoney_ledger's standard insert-and-onConflictDoNothing idempotency pattern (D26) - a question belongs to at most one edition ever, so questionId alone is unique per edition. Also records the pulse_check streak scope, unconditionally - a capped or even zero-VM attempt still counts as today's activity.",
         "tags": [
           "Pulse Check"
         ],

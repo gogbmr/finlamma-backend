@@ -226,34 +226,111 @@ export async function insertServedAnswerIfNew(input: {
   return getAnswerByStep(input.attemptId, input.stepIndex);
 }
 
-// Atomic UPDATE ... WHERE answeredAt IS NULL - a duplicate/racing grade
-// attempt for an already-answered step simply matches nothing and the
-// caller re-reads the original result, never re-scoring (same D21
-// idempotent-grading shape as question_answers).
-export async function gradeAnswerRowIfUnanswered(
-  attemptId: string,
-  stepIndex: number,
+// pulse-check-per-answer-rewards: the MONEY RULE CHANGE itself - a correct
+// answer in a non-practice attempt now credits 20 VM the moment it's
+// graded, not when the quiz finishes. Still the same atomic UPDATE ...
+// WHERE answeredAt IS NULL as the old gradeAnswerRowIfUnanswered (a
+// duplicate/racing grade attempt for an already-answered step matches
+// nothing and the caller re-reads the original result, never re-scoring -
+// D21's idempotent-grading shape, unchanged) - the only thing added is that
+// when the grade is a creditable correct answer, the UPDATE and the ledger
+// credit happen inside one transaction together, under a lock on the
+// user's row:
+//
+// - sourceType "pulse_check_question", sourceId = questionId (NOT the
+//   answer row's own id, and NOT combined with editionId) - a question
+//   belongs to at most one edition, ever (its newsDay is fixed at creation
+//   and buildTodaysEdition runs at most once per IST date, never
+//   reselecting a question into a second edition), so questionId alone is
+//   already unique per (user, edition, question). This reuses
+//   vmoney_ledger's existing (userId, sourceType, sourceId) unique index
+//   (economy.ts) with NO schema change and NO new enum value (sourceType
+//   is a plain text column, not a Postgres enum) - the exact same
+//   insertVmoneyLedgerEntryIfNew idempotency mechanism every other VM
+//   credit in this codebase already relies on. A resubmit, a retry, or the
+//   same answer graded from two devices all attempt the same insert and
+//   the second one simply conflicts and credits nothing.
+// - The lock + fresh cap read happen in the same place finishAttemptTx
+//   used to do them (see sumPulseCheckVmCreditedTodayTx's comment) - two
+//   concurrent submits for this user (even across different questions/
+//   attempts) now serialize through this lock, so the daily cap can never
+//   be exceeded by a race between them.
+// - Binary credit, never partial: if the full theoretical amount doesn't
+//   fit what's left of today's cap, this answer credits 0 - the same
+//   "flat reward or nothing" rule D51 already applies, just checked per
+//   answer now instead of once at finish.
+// - practice attempts (and any answer that isn't a creditable correct
+//   answer - wrong, timed out, or the theoretical amount is already 0)
+//   skip the transaction, lock and cap read entirely and just grade - the
+//   same structural "practice never touches the ledger" guard D51 already
+//   uses for markPracticeAttemptCompleted, not a computed zero.
+export async function gradeAnswerAndCreditTx(input: {
+  attemptId: string;
+  stepIndex: number;
+  userId: string;
+  questionId: string;
+  isPractice: boolean;
+  dailyCapPaise: number;
+  at: Date;
   result: {
     submittedAnswer: unknown;
     isCorrect: boolean;
     timedOut: boolean;
     speedBonusAwarded: boolean;
     comboAfter: number;
-    vmAwardedPaise: number;
-  },
-) {
-  const [row] = await db
-    .update(pulseCheckAnswers)
-    .set({ ...result, answeredAt: new Date() })
-    .where(
-      and(
-        eq(pulseCheckAnswers.attemptId, attemptId),
-        eq(pulseCheckAnswers.stepIndex, stepIndex),
-        sql`${pulseCheckAnswers.answeredAt} IS NULL`,
-      ),
-    )
-    .returning();
-  return row ?? null;
+    theoreticalVmPaise: number;
+  };
+}) {
+  const baseSet = {
+    submittedAnswer: input.result.submittedAnswer,
+    isCorrect: input.result.isCorrect,
+    timedOut: input.result.timedOut,
+    speedBonusAwarded: input.result.speedBonusAwarded,
+    comboAfter: input.result.comboAfter,
+    answeredAt: new Date(),
+  };
+
+  async function gradeRow(txDb: DbOrTx, vmAwardedPaise: number) {
+    const [row] = await txDb
+      .update(pulseCheckAnswers)
+      .set({ ...baseSet, vmAwardedPaise })
+      .where(
+        and(
+          eq(pulseCheckAnswers.attemptId, input.attemptId),
+          eq(pulseCheckAnswers.stepIndex, input.stepIndex),
+          sql`${pulseCheckAnswers.answeredAt} IS NULL`,
+        ),
+      )
+      .returning();
+    return row ?? null;
+  }
+
+  const wantsCredit = !input.isPractice && input.result.isCorrect && input.result.theoreticalVmPaise > 0;
+  if (!wantsCredit) {
+    return gradeRow(db, 0);
+  }
+
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select id from ${users} where id = ${input.userId} for update`);
+
+    const alreadyCreditedTodayPaise = await sumPulseCheckVmCreditedTodayTx(tx, input.userId, input.at);
+    const remainingCapPaise = Math.max(0, input.dailyCapPaise - alreadyCreditedTodayPaise);
+    const creditPaise = remainingCapPaise >= input.result.theoreticalVmPaise ? input.result.theoreticalVmPaise : 0;
+
+    const row = await gradeRow(tx, creditPaise);
+    if (row && creditPaise > 0) {
+      await insertVmoneyLedgerEntryIfNew(tx, {
+        userId: input.userId,
+        sourceType: "pulse_check_question",
+        sourceId: input.questionId,
+        ruleId: null,
+        reason: "Pulse Check correct answer",
+        amountPaise: creditPaise,
+        multiplierApplied: 1,
+      });
+    }
+    return row;
+  });
 }
 
 export async function markAttemptCompleted(
@@ -285,12 +362,19 @@ export async function sumPulseCheckVmCreditedToday(userId: string, at: Date): Pr
 }
 
 // Same query as above, but runs against a caller-supplied transaction
-// handle - finishAttemptTx below reads this AFTER locking the user's row,
-// same "lock, then read, then write, all in one transaction" shape as
-// src/server/rewards/repo.ts's claimRewardTx (see its comment for why the
-// lock has to come first). Duplicated rather than sharing one function with
-// a default `db` param, mirroring src/server/economy/repo.ts's
-// sumVmoneyBalance/sumVmoneyBalanceTx split.
+// handle - gradeAnswerAndCreditTx and finishNonPracticeAttemptTx below read
+// this AFTER locking the user's row, same "lock, then read, then write, all
+// in one transaction" shape as src/server/rewards/repo.ts's claimRewardTx
+// (see its comment for why the lock has to come first). Duplicated rather
+// than sharing one function with a default `db` param, mirroring
+// src/server/economy/repo.ts's sumVmoneyBalance/sumVmoneyBalanceTx split.
+//
+// pulse-check-per-answer-rewards: scoped to BOTH sourceTypes -
+// "pulse_check_attempt" (the old lump-sum-at-finish rows, left untouched so
+// history keeps working) and "pulse_check_question" (the new per-answer
+// rows). A user's daily cap has to count whichever kind of row is actually
+// on their ledger, old or new, or a learner with old rows from before this
+// change could double up to the cap today.
 async function sumPulseCheckVmCreditedTodayTx(txDb: DbOrTx, userId: string, at: Date): Promise<number> {
   const [row] = await txDb
     .select({ total: sql<string | number>`coalesce(sum(${vmoneyLedger.amountPaise}), 0)` })
@@ -298,61 +382,96 @@ async function sumPulseCheckVmCreditedTodayTx(txDb: DbOrTx, userId: string, at: 
     .where(
       and(
         eq(vmoneyLedger.userId, userId),
-        eq(vmoneyLedger.sourceType, "pulse_check_attempt"),
+        inArray(vmoneyLedger.sourceType, ["pulse_check_attempt", "pulse_check_question"]),
         gte(vmoneyLedger.createdAt, istDateStartUtc(at)),
       ),
     );
   return Number(row?.total ?? 0);
 }
 
-// The D51 cap-race fix (found in the Phase 5 security audit): the old
-// finishAttempt read sumPulseCheckVmCreditedToday, clamped in JS, then wrote
-// - with no lock, two concurrent finish calls for the SAME user (even
-// across different attempts/editions, since vmoney_ledger's uniqueness is
-// only scoped per-edition) could both read the same stale "already credited
-// today" total and each independently credit up to the full remaining cap,
-// so the real total credited that day could exceed dailyVmCap.
+// pulse-check-per-answer-rewards: replaces the old lump-sum-at-finish
+// finishAttemptTx. VM is credited per CORRECT ANSWER now, at submit time
+// (gradeAnswerAndCreditTx above) - finish no longer computes or credits
+// anything NEW for an answer that was already credited there. This
+// function's only remaining money-related job is a SAFETY NET: for any
+// correct, non-practice answer whose stored vmAwardedPaise is nonzero but
+// has no matching pulse_check_question ledger row yet - an attempt that
+// straddled this change's deploy (graded under the OLD code, which stored
+// the theoretical amount on the answer row but never credited it until
+// finish), or any other rare failed per-answer credit - this credits it
+// now, under the same lock + fresh cap read pattern gradeAnswerAndCreditTx
+// uses. For a normal, fully-new-code attempt every answer already has its
+// matching ledger row, so each iteration below just discovers "already
+// credited" (insertVmoneyLedgerEntryIfNew's onConflictDoNothing is a
+// no-op) and changes nothing - this function is idempotent to re-run, and
+// finishAttempt's own "WHERE status = in_progress" guard means it only
+// ever actually runs once per attempt in practice anyway.
 //
-// Fix: lock this user's row first (`select ... for update`, identical
-// technique to claimRewardTx), THEN read the daily total, THEN clamp, THEN
-// write both the attempt row and the ledger credit - all inside one
-// transaction. Two concurrent finishAttempt calls for one user now always
-// serialize through this lock, so the second one always sees the first
-// one's credit before computing its own remaining cap.
-export async function finishAttemptTx(input: {
+// If a correct answer's credit no longer fits what's left of today's cap
+// by the time finish runs (e.g. the cap filled up elsewhere between submit
+// and finish, or a pre-deploy answer lands after the user already spent
+// today's cap some other way), that answer's stored vmAwardedPaise is
+// corrected to 0 so a later read (getResult) never shows an amount that
+// was never actually credited. dailyCapReached is then derived from
+// whether any correct answer ended up at 0 - the same signal
+// gradeAnswerAndCreditTx already uses, just re-derived here per the three
+// approved design changes (point 3: computed over non-practice answers
+// only - practice correct answers always carry 0 VM already, by
+// construction, so they never trip this).
+export async function finishNonPracticeAttemptTx(input: {
   userId: string;
   attemptId: string;
-  // Phase 1: passed explicitly by the caller (which already validated it
-  // moments ago) rather than read back off pulseCheckAttempts.editionId's
-  // own nullable column - that column only ever goes null via the 7-day
-  // purge, long after any attempt still reachable here has finished.
-  editionId: string;
   at: Date;
   dailyCapPaise: number;
   accuracyPct: number;
   bestCombo: number;
-  allCorrectBonusAwarded: boolean;
-  rawVmEarnedPaise: number;
-  multiplierApplied: number;
+  answers: { id: string; questionId: string; isCorrect: boolean | null; vmAwardedPaise: number | null }[];
 }) {
   return db.transaction(async (tx) => {
     await tx.execute(sql`select id from ${users} where id = ${input.userId} for update`);
 
-    const alreadyCreditedTodayPaise = await sumPulseCheckVmCreditedTodayTx(tx, input.userId, input.at);
-    const remainingCapPaise = Math.max(0, input.dailyCapPaise - alreadyCreditedTodayPaise);
-    const totalVmAwardedPaise = Math.min(input.rawVmEarnedPaise, remainingCapPaise);
-    const dailyCapReached = totalVmAwardedPaise < input.rawVmEarnedPaise;
+    const finalAmountsPaise = new Map<string, number>();
+    for (const answer of input.answers) {
+      const claimedPaise = answer.isCorrect ? answer.vmAwardedPaise ?? 0 : 0;
+      if (claimedPaise <= 0) {
+        finalAmountsPaise.set(answer.id, 0);
+        continue;
+      }
 
-    // Same atomic "WHERE status = in_progress" guard as the old
-    // markAttemptCompleted - a duplicate/racing finish for the exact same
+      const alreadyCreditedTodayPaise = await sumPulseCheckVmCreditedTodayTx(tx, input.userId, input.at);
+      const remainingCapPaise = Math.max(0, input.dailyCapPaise - alreadyCreditedTodayPaise);
+      if (remainingCapPaise < claimedPaise) {
+        await tx.update(pulseCheckAnswers).set({ vmAwardedPaise: 0 }).where(eq(pulseCheckAnswers.id, answer.id));
+        finalAmountsPaise.set(answer.id, 0);
+        continue;
+      }
+
+      await insertVmoneyLedgerEntryIfNew(tx, {
+        userId: input.userId,
+        sourceType: "pulse_check_question",
+        sourceId: answer.questionId,
+        ruleId: null,
+        reason: "Pulse Check correct answer",
+        amountPaise: claimedPaise,
+        multiplierApplied: 1,
+      });
+      finalAmountsPaise.set(answer.id, claimedPaise);
+    }
+
+    const rawVmEarnedPaise = [...finalAmountsPaise.values()].reduce((sum, paise) => sum + paise, 0);
+    const totalVmAwardedPaise = rawVmEarnedPaise; // no separate clamp anymore - every amount here is already real
+    const dailyCapReached = input.answers.some((a) => a.isCorrect && (finalAmountsPaise.get(a.id) ?? 0) === 0 && (a.vmAwardedPaise ?? 0) > 0);
+
+    // Same atomic "WHERE status = in_progress" guard the old
+    // finishAttemptTx used - a duplicate/racing finish for the exact same
     // attempt still matches nothing and credits nothing on its second run.
     const [completed] = await tx
       .update(pulseCheckAttempts)
       .set({
         accuracyPct: input.accuracyPct,
         bestCombo: input.bestCombo,
-        allCorrectBonusAwarded: input.allCorrectBonusAwarded,
-        rawVmEarnedPaise: input.rawVmEarnedPaise,
+        allCorrectBonusAwarded: false, // D51: no bonuses exist
+        rawVmEarnedPaise,
         totalVmAwardedPaise,
         dailyCapReached,
         status: "completed",
@@ -361,19 +480,7 @@ export async function finishAttemptTx(input: {
       .where(and(eq(pulseCheckAttempts.id, input.attemptId), eq(pulseCheckAttempts.status, "in_progress")))
       .returning();
 
-    if (completed && totalVmAwardedPaise > 0) {
-      await insertVmoneyLedgerEntryIfNew(tx, {
-        userId: input.userId,
-        sourceType: "pulse_check_attempt",
-        sourceId: input.editionId,
-        ruleId: null,
-        reason: "Pulse Check completed",
-        amountPaise: totalVmAwardedPaise,
-        multiplierApplied: input.multiplierApplied,
-      });
-    }
-
-    return { completed, totalVmAwardedPaise, dailyCapReached };
+    return { completed: completed ?? null, totalVmAwardedPaise, dailyCapReached };
   });
 }
 
