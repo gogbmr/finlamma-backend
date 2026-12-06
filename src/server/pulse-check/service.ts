@@ -9,6 +9,7 @@ import { getSettingJson, setSettingJson } from "@/lib/settings";
 import { logActivity } from "@/lib/activity-log";
 import { logInternalError, type requestMeta } from "@/lib/http";
 import { istDateStartUtc, istDateString } from "@/lib/ist-date";
+import { selectEditionQuestionIds } from "./edition-fill";
 import { computePulseCheckAnswerScore } from "./scoring";
 import {
   finishAttemptTx,
@@ -28,7 +29,7 @@ import {
   insertEditionIfNew,
   insertServedAnswerIfNew,
   listAnswersForAttempt,
-  listTodaysEligibleQuestionsByCategory,
+  listTodaysEligibleQuestions,
   markPracticeAttemptCompleted,
 } from "./repo";
 import {
@@ -111,19 +112,30 @@ async function resolveCurrentEdition(at: Date) {
 
 // Checkpoint 3: called once by the daily 05:00 IST Inngest job
 // (news-daily-edition.ts) after that day's stories are drafted and
-// published - never lazily, never on an app request. One published
-// question per category (listTodaysEligibleQuestionsByCategory), capped
-// at quizSettings.questionCount (default 10, matching the 10 categories)
-// as a safety ceiling if an admin configures something smaller - never
-// padded up to it. Returns null on a day with zero eligible questions
-// (every item got rejected/skipped, or NewsData returned nothing) - the
-// job still completes; there's simply no edition for that day, and
-// getCurrentPulseCheck/startAttempt fall back to the latest earlier one.
+// published - never lazily, never on an app request. Returns null on a
+// day with zero eligible questions (every item got rejected/skipped, or
+// NewsData returned nothing) - the job still completes; there's simply
+// no edition for that day, and getCurrentPulseCheck/startAttempt fall
+// back to the latest earlier one.
+//
+// fix-pulse-check-fill: selection is now one question per category
+// first, THEN fill any remaining slots (up to quizSettings.questionCount,
+// default 10) from categories that had more than one eligible question -
+// see selectEditionQuestionIds (edition-fill.ts) for the actual
+// algorithm. A day with >=10 eligible questions across only a handful of
+// categories now still gets a full 10-question edition, rather than
+// capping at however many categories happened to publish that day.
+// newsStories.publishedAt is nullable by column type but never actually
+// null for a row this query can return (it's only set once a story's
+// status flips to "published" - updateStoryStatusRow, news/repo.ts - and
+// this query already requires status: "published") - the ?? fallback
+// below is a harmless safety net, not an expected path.
 export async function buildTodaysEdition(todayIst: string) {
   const quizSettings = await getNewsQuizGeneratorSettings();
-  const eligible = await listTodaysEligibleQuestionsByCategory(quizSettings.enabledFormats, todayIst);
-  if (eligible.length === 0) return null;
-  const questionIds = eligible.slice(0, quizSettings.questionCount).map((q) => q.id);
+  const rows = await listTodaysEligibleQuestions(quizSettings.enabledFormats, todayIst);
+  if (rows.length === 0) return null;
+  const eligible = rows.map((r) => ({ id: r.id, category: r.category, publishedAt: r.publishedAt ?? new Date(0) }));
+  const questionIds = selectEditionQuestionIds(eligible, quizSettings.questionCount);
   return insertEditionIfNew(todayIst, questionIds);
 }
 

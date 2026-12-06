@@ -13,20 +13,25 @@ import {
 import { istDateStartUtc } from "@/lib/ist-date";
 import { insertVmoneyLedgerEntryIfNew, type DbOrTx } from "@/server/economy/repo";
 
-// Phase 1 (news-real-source), Checkpoint 3: one published question per
-// category, from TODAY's newsDay only - replaces the old random-pool-of-
-// all-time-published-questions selection (listEligibleQuestionsForEdition),
-// which never filtered by day at all and could keep mixing in long-dead
-// stories forever as the catalog grew. An inner join so a question whose
-// source story was later hidden (or is still draft) is automatically
-// excluded. `format`-filtered to the admin's enabledFormats set (NW-41).
-// Picks are made from a database-level random order, so which ONE
-// question wins when a category has several is random, not "first
-// inserted" - but never more than one per category, and never pads a
-// day short of the full category count.
-export async function listTodaysEligibleQuestionsByCategory(enabledFormats: string[], todayIst: string) {
-  const rows = await db
-    .select({ id: questions.id, category: newsStories.category })
+// Phase 1 (news-real-source), Checkpoint 3: every published question from
+// TODAY's newsDay only - replaces the old random-pool-of-all-time-
+// published-questions selection (listEligibleQuestionsForEdition), which
+// never filtered by day at all and could keep mixing in long-dead stories
+// forever as the catalog grew. An inner join so a question whose source
+// story was later hidden (or is still draft) is automatically excluded.
+// `format`-filtered to the admin's enabledFormats set (NW-41).
+//
+// fix-pulse-check-fill: returns EVERY eligible question, not deduped to
+// one per category - buildTodaysEdition's own selectEditionQuestionIds
+// (edition-fill.ts) does the one-per-category-then-fill selection now,
+// so it needs every candidate, not just one survivor per category.
+// Still ordered by a database-level random() - that's what makes the
+// first pick per category arbitrary rather than "first inserted",
+// exactly as it was before this fix; publishedAt is returned alongside
+// so the fill step can pick each category's newest leftovers first.
+export async function listTodaysEligibleQuestions(enabledFormats: string[], todayIst: string) {
+  return db
+    .select({ id: questions.id, category: newsStories.category, publishedAt: newsStories.publishedAt })
     .from(questions)
     .innerJoin(newsStories, eq(newsStories.id, questions.sourceStoryId))
     .where(
@@ -38,15 +43,6 @@ export async function listTodaysEligibleQuestionsByCategory(enabledFormats: stri
       ),
     )
     .orderBy(sql`random()`);
-
-  const seenCategories = new Set<string>();
-  const picked: { id: string }[] = [];
-  for (const row of rows) {
-    if (seenCategories.has(row.category)) continue;
-    seenCategories.add(row.category);
-    picked.push({ id: row.id });
-  }
-  return picked;
 }
 
 export async function getEditionByDate(dateIst: string) {

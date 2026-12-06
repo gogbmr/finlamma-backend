@@ -59,7 +59,7 @@ const mockInsertAttempt = vi.fn();
 const mockInsertEditionIfNew = vi.fn();
 const mockInsertServedAnswerIfNew = vi.fn();
 const mockListAnswersForAttempt = vi.fn();
-const mockListTodaysEligibleQuestionsByCategory = vi.fn();
+const mockListTodaysEligibleQuestions = vi.fn();
 const mockMarkPracticeAttemptCompleted = vi.fn();
 const mockFinishAttemptTx = vi.fn();
 vi.mock("./repo", () => ({
@@ -80,8 +80,8 @@ vi.mock("./repo", () => ({
   insertEditionIfNew: (d: unknown, ids: unknown) => mockInsertEditionIfNew(d, ids),
   insertServedAnswerIfNew: (input: unknown) => mockInsertServedAnswerIfNew(input),
   listAnswersForAttempt: (id: unknown) => mockListAnswersForAttempt(id),
-  listTodaysEligibleQuestionsByCategory: (formats: unknown, dateIst: unknown) =>
-    mockListTodaysEligibleQuestionsByCategory(formats, dateIst),
+  listTodaysEligibleQuestions: (formats: unknown, dateIst: unknown) =>
+    mockListTodaysEligibleQuestions(formats, dateIst),
   markPracticeAttemptCompleted: (attemptId: unknown, accuracyPct: unknown, bestCombo: unknown) =>
     mockMarkPracticeAttemptCompleted(attemptId, accuracyPct, bestCombo),
 }));
@@ -370,20 +370,35 @@ describe("getCurrentPulseCheck", () => {
   });
 });
 
+// row() mirrors what listTodaysEligibleQuestions actually returns -
+// {id, category, publishedAt} - category/publishedAt are what
+// selectEditionQuestionIds (edition-fill.ts) needs to pick one per
+// category then fill. The fill ALGORITHM itself is covered exhaustively
+// in edition-fill.test.ts; these tests only check buildTodaysEdition
+// wires the real repo result into it and into insertEditionIfNew
+// correctly.
+function row(id: string, category: string, publishedAt: string) {
+  return { id, category, publishedAt: new Date(publishedAt) };
+}
+
 describe("buildTodaysEdition", () => {
-  it("inserts one published question per category, capped at questionCount", async () => {
-    mockListTodaysEligibleQuestionsByCategory.mockResolvedValueOnce([{ id: "q1" }, { id: "q2" }, { id: "q3" }]);
+  it("inserts one question per category when there's no need to fill", async () => {
+    mockListTodaysEligibleQuestions.mockResolvedValueOnce([
+      row("q1", "banking_rbi", "2026-09-28T01:00:00Z"),
+      row("q2", "tax", "2026-09-28T02:00:00Z"),
+      row("q3", "scams_fraud", "2026-09-28T03:00:00Z"),
+    ]);
     mockInsertEditionIfNew.mockResolvedValueOnce({ id: "edition_new", date: "2026-09-28", questionIds: ["q1", "q2", "q3"] });
 
     const result = await buildTodaysEdition("2026-09-28");
 
-    expect(mockListTodaysEligibleQuestionsByCategory).toHaveBeenCalledWith(["single_select"], "2026-09-28");
+    expect(mockListTodaysEligibleQuestions).toHaveBeenCalledWith(["single_select"], "2026-09-28");
     expect(mockInsertEditionIfNew).toHaveBeenCalledWith("2026-09-28", ["q1", "q2", "q3"]);
     expect(result).toEqual({ id: "edition_new", date: "2026-09-28", questionIds: ["q1", "q2", "q3"] });
   });
 
   it("never pads or invents - returns null when zero questions are eligible that day", async () => {
-    mockListTodaysEligibleQuestionsByCategory.mockResolvedValueOnce([]);
+    mockListTodaysEligibleQuestions.mockResolvedValueOnce([]);
 
     const result = await buildTodaysEdition("2026-09-28");
 
@@ -393,12 +408,36 @@ describe("buildTodaysEdition", () => {
 
   it("caps at questionCount even if more categories are eligible", async () => {
     mockGetNewsQuizGeneratorSettings.mockResolvedValueOnce({ ...QUIZ_SETTINGS, questionCount: 2 });
-    mockListTodaysEligibleQuestionsByCategory.mockResolvedValueOnce([{ id: "q1" }, { id: "q2" }, { id: "q3" }]);
+    mockListTodaysEligibleQuestions.mockResolvedValueOnce([
+      row("q1", "banking_rbi", "2026-09-28T01:00:00Z"),
+      row("q2", "tax", "2026-09-28T02:00:00Z"),
+      row("q3", "scams_fraud", "2026-09-28T03:00:00Z"),
+    ]);
     mockInsertEditionIfNew.mockResolvedValueOnce({ id: "edition_new" });
 
     await buildTodaysEdition("2026-09-28");
 
     expect(mockInsertEditionIfNew).toHaveBeenCalledWith("2026-09-28", ["q1", "q2"]);
+  });
+
+  // fix-pulse-check-fill, end to end through the real (unmocked)
+  // selectEditionQuestionIds: fewer than questionCount categories but
+  // enough total eligible questions still fills up to questionCount.
+  it("fills remaining slots from a category with extra eligible questions, newest first", async () => {
+    mockGetNewsQuizGeneratorSettings.mockResolvedValueOnce({ ...QUIZ_SETTINGS, questionCount: 3 });
+    mockListTodaysEligibleQuestions.mockResolvedValueOnce([
+      row("rbi-old", "banking_rbi", "2026-09-28T01:00:00Z"),
+      row("rbi-new", "banking_rbi", "2026-09-28T05:00:00Z"),
+      row("tax-1", "tax", "2026-09-28T02:00:00Z"),
+    ]);
+    mockInsertEditionIfNew.mockResolvedValueOnce({ id: "edition_new" });
+
+    await buildTodaysEdition("2026-09-28");
+
+    const [, calledIds] = mockInsertEditionIfNew.mock.calls[0]!;
+    expect(calledIds).toHaveLength(3);
+    expect(calledIds).toContain("rbi-new"); // the newer of the two banking_rbi questions fills the 3rd slot
+    expect(calledIds).toContain("tax-1");
   });
 });
 
@@ -408,7 +447,7 @@ describe("buildTodaysEdition", () => {
 // to run regardless of this failing).
 describe("buildTodaysEditionSafely", () => {
   it("passes through a successful build unchanged", async () => {
-    mockListTodaysEligibleQuestionsByCategory.mockResolvedValueOnce([{ id: "q1" }]);
+    mockListTodaysEligibleQuestions.mockResolvedValueOnce([row("q1", "banking_rbi", "2026-09-28T01:00:00Z")]);
     mockInsertEditionIfNew.mockResolvedValueOnce({ id: "edition_new", date: "2026-09-28", questionIds: ["q1"] });
 
     const result = await buildTodaysEditionSafely("2026-09-28");
@@ -418,7 +457,7 @@ describe("buildTodaysEditionSafely", () => {
   });
 
   it("passes through null unchanged on a day with zero eligible questions (not an error)", async () => {
-    mockListTodaysEligibleQuestionsByCategory.mockResolvedValueOnce([]);
+    mockListTodaysEligibleQuestions.mockResolvedValueOnce([]);
 
     const result = await buildTodaysEditionSafely("2026-09-28");
 
@@ -427,7 +466,7 @@ describe("buildTodaysEditionSafely", () => {
   });
 
   it("catches a real failure, logs it loudly with a clear tag, and returns null instead of throwing", async () => {
-    mockListTodaysEligibleQuestionsByCategory.mockRejectedValueOnce(new Error("connection terminated"));
+    mockListTodaysEligibleQuestions.mockRejectedValueOnce(new Error("connection terminated"));
 
     const result = await buildTodaysEditionSafely("2026-09-28");
 

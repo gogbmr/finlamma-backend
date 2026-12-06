@@ -27,7 +27,7 @@ const {
   insertAttempt,
   insertEditionIfNew,
   insertServedAnswerIfNew,
-  listTodaysEligibleQuestionsByCategory,
+  listTodaysEligibleQuestions,
   markAttemptCompleted,
   markPracticeAttemptCompleted,
   purgeOldNewsEditions,
@@ -76,6 +76,11 @@ async function seedPublishedQuestionFromPublishedStory(
       sourceUrl: raw.url,
       qualityGrade: "A",
       status: "published",
+      // fix-pulse-check-fill: matches real production behavior
+      // (updateStoryStatusRow, news/repo.ts, always sets this alongside
+      // status: "published") - without it, publishedAt stays null and
+      // listTodaysEligibleQuestions' fill-selection signal is missing.
+      publishedAt: new Date(),
       newsDay: opts.newsDay ?? "2026-01-15",
     })
     .returning();
@@ -111,7 +116,7 @@ describe("insertEditionIfNew / getEditionByDate", () => {
   });
 });
 
-describe("listTodaysEligibleQuestionsByCategory", () => {
+describe("listTodaysEligibleQuestions", () => {
   it("only includes published questions whose source story is also published", async () => {
     const eligible = await seedPublishedQuestionFromPublishedStory("eligible-a", "single_select", {
       category: "banking_rbi",
@@ -150,7 +155,7 @@ describe("listTodaysEligibleQuestionsByCategory", () => {
       })
       .returning();
 
-    const results = await listTodaysEligibleQuestionsByCategory(["single_select"], "2026-03-01");
+    const results = await listTodaysEligibleQuestions(["single_select"], "2026-03-01");
     const ids = results.map((r) => r.id);
     expect(ids).toContain(eligible.question.id);
     expect(ids).not.toContain(draftQuestion.id);
@@ -162,10 +167,10 @@ describe("listTodaysEligibleQuestionsByCategory", () => {
       newsDay: "2026-03-02",
     });
 
-    const onlyOrdering = await listTodaysEligibleQuestionsByCategory(["ordering"], "2026-03-02");
+    const onlyOrdering = await listTodaysEligibleQuestions(["ordering"], "2026-03-02");
     expect(onlyOrdering.map((r) => r.id)).not.toContain(question.id);
 
-    const includingSingleSelect = await listTodaysEligibleQuestionsByCategory(["single_select", "ordering"], "2026-03-02");
+    const includingSingleSelect = await listTodaysEligibleQuestions(["single_select", "ordering"], "2026-03-02");
     expect(includingSingleSelect.map((r) => r.id)).toContain(question.id);
   });
 
@@ -175,11 +180,16 @@ describe("listTodaysEligibleQuestionsByCategory", () => {
       newsDay: "2026-02-01", // an earlier day
     });
 
-    const results = await listTodaysEligibleQuestionsByCategory(["single_select"], "2026-03-03");
+    const results = await listTodaysEligibleQuestions(["single_select"], "2026-03-03");
     expect(results.map((r) => r.id)).not.toContain(question.id);
   });
 
-  it("picks at most one question per category, never two from the same category", async () => {
+  // fix-pulse-check-fill: returns EVERY eligible question now, including
+  // more than one from the same category - selectEditionQuestionIds
+  // (edition-fill.ts) is what picks one-per-category-then-fills, not
+  // this query. Also confirms publishedAt comes back (the fill step's
+  // "newest first" signal).
+  it("returns every eligible question, including more than one from the same category", async () => {
     const a = await seedPublishedQuestionFromPublishedStory("cat-a-1", "single_select", {
       category: "jobs_skills_startups",
       newsDay: "2026-03-04",
@@ -193,14 +203,14 @@ describe("listTodaysEligibleQuestionsByCategory", () => {
       newsDay: "2026-03-04",
     });
 
-    const results = await listTodaysEligibleQuestionsByCategory(["single_select"], "2026-03-04");
+    const results = await listTodaysEligibleQuestions(["single_select"], "2026-03-04");
     const ids = results.map((r) => r.id);
 
-    // Exactly one of a/b survives (same category), plus c (a different one).
-    const jobsCategoryCount = [a.question.id, b.question.id].filter((id) => ids.includes(id)).length;
-    expect(jobsCategoryCount).toBe(1);
+    expect(ids).toContain(a.question.id);
+    expect(ids).toContain(b.question.id);
     expect(ids).toContain(c.question.id);
-    expect(results.length).toBe(2);
+    expect(results.length).toBe(3);
+    expect(results.every((r) => r.publishedAt instanceof Date)).toBe(true);
   });
 });
 
