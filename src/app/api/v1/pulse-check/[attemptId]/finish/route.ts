@@ -11,17 +11,20 @@ import { finishAttempt } from "@/server/pulse-check/service";
 registry.registerPath({
   method: "post",
   path: "/api/v1/pulse-check/{attemptId}/finish",
-  summary: "Finish a Pulse Check attempt and credit V Money (NW-25, NW-26)",
+  summary: "Finish a Pulse Check attempt (NW-25, NW-26)",
   description:
-    "Requires every question to already be answered. Computes the all-correct bonus, applies " +
-    "the global vm_issuance_multiplier, then clamps to what's left of today's daily VM cap " +
-    "(docs/ARCHITECTURE.md D51 - default 200 VM/day, admin-editable). Idempotent: calling this " +
-    "again for an already-finished attempt returns the exact original result, credits nothing " +
-    "twice. Crediting itself is keyed on (userId, edition) not (userId, attempt) - so however " +
-    "many attempts a learner plays at one edition, at most one nonzero credit is ever issued " +
-    "for it, matching this codebase's standard insert-and-onConflictDoNothing idempotency " +
-    "pattern (D26). Also records the pulse_check streak scope, unconditionally - a capped or " +
-    "even zero-VM attempt still counts as today's activity.",
+    "Requires every question to already be answered. VM is credited per correct answer at " +
+    "submit time now (pulse-check-per-answer-rewards), not here - this endpoint no longer " +
+    "credits anything new; it only marks the attempt completed and runs a safety net that " +
+    "credits any correct answer that's somehow missing its ledger row (covers an attempt that " +
+    "straddled this change's deploy, or any rare failed per-answer credit), under the same " +
+    "daily VM cap (docs/ARCHITECTURE.md D51 - default 200 VM/day, admin-editable). Idempotent: " +
+    "calling this again for an already-finished attempt returns the exact original result, " +
+    "credits nothing twice. Crediting (including the safety net) is keyed on (userId, " +
+    "questionId) via vmoney_ledger's standard insert-and-onConflictDoNothing idempotency " +
+    "pattern (D26) - a question belongs to at most one edition ever, so questionId alone is " +
+    "unique per edition. Also records the pulse_check streak scope, unconditionally - a capped " +
+    "or even zero-VM attempt still counts as today's activity.",
   tags: ["Pulse Check"],
   security: [{ bearerAuth: [] }],
   request: { params: PulseCheckAttemptParamsSchema },
@@ -83,12 +86,16 @@ registry.registerPath({
 export const POST = withErrors(async (req: Request, { params }: { params: Promise<{ attemptId: string }> }) => {
   const user = await requireUser(req);
   await requireFullAccess(user);
-  // failOpen: false (not true, unlike serve/answer) - finish is the one
-  // Pulse Check endpoint that credits vmoney_ledger, so per this codebase's
-  // own rate-limit convention (src/lib/redis.ts's checkRateLimit doc
-  // comment) it's treated as money-affecting: refuse rather than let an
-  // unbounded burst through if Redis can't be checked.
-  const { allowed } = await checkRateLimit(user.id, PULSE_CHECK_STEP_RATE_LIMIT, false);
+  // failOpen: true (pulse-check-per-answer-rewards - this used to be false,
+  // since finish was the one Pulse Check endpoint that credited
+  // vmoney_ledger). Finish no longer credits anything new (see this
+  // route's description above) - VM crediting moved to answer/route.ts,
+  // where money safety is now structural: a user-row lock, an in-transaction
+  // daily-cap check, and the per-question vmoney_ledger unique index, not
+  // the rate limiter. Failing closed here would only risk randomly
+  // breaking Pulse Check on an Upstash Redis timeout (observed in this
+  // environment) for an endpoint that no longer has money to protect.
+  const { allowed } = await checkRateLimit(user.id, PULSE_CHECK_STEP_RATE_LIMIT, true);
   if (!allowed) {
     throw new AppError("RATE_LIMITED", "Too many requests - slow down and try again shortly");
   }

@@ -53,6 +53,13 @@ export const PulseCheckCurrentResponseSchema = z.object({
   baseVmPerQuestionPaise: z.number().int(),
   maxVmPayout: z.number().int().openapi({ description: "Best-case total: every question correct and fast, plus the all-correct bonus, before today's daily cap" }),
   maxVmPayoutPaise: z.number().int(),
+  // pulse-check-per-answer-rewards: real, already-credited VM for today
+  // (IST) - VM is credited per correct answer at submit time now, not just
+  // at finish, so the app can show "you've earned X VM today" live as the
+  // user plays. Across every Pulse Check attempt/edition today, not just
+  // the current one.
+  vmEarnedToday: z.number().int().openapi({ example: 60, description: "Real VM already credited today (IST) from Pulse Check, across all attempts" }),
+  vmEarnedTodayPaise: z.number().int(),
   alreadyCompletedToday: z.boolean(),
   inProgressAttemptId: z.uuid().nullable(),
   // App asks batch, item A15.
@@ -119,7 +126,12 @@ export const PulseCheckAnswerResponseSchema = z.object({
   timedOut: z.boolean(),
   speedBonusAwarded: z.boolean().openapi({ deprecated: true, description: "Always false - speed bonuses were removed (D51 amendment, flat 20 VM/correct)." }),
   comboAfter: z.number().int().openapi({ deprecated: true, description: "Always 0 - combo bonuses were removed (D51 amendment, flat 20 VM/correct)." }),
-  vmAwarded: z.number().int().openapi({ description: "This question's own score, whole VM (20 if correct and within the timer, else 0)." }),
+  // pulse-check-per-answer-rewards: real, already-credited VM (not a
+  // theoretical/pending amount) - the ledger credit for a correct,
+  // non-practice answer happens in the same transaction as this grade, so
+  // by the time this response is sent, the amount shown is already on the
+  // user's balance (or 0 if today's daily cap was hit).
+  vmAwarded: z.number().int().openapi({ description: "This question's own REAL, already-credited VM (20 if correct, within the timer, non-practice, and under today's daily cap; else 0)." }),
   vmAwardedPaise: z.number().int().openapi({ description: "Additive paise-suffixed sibling of vmAwarded (app ask A14) - same value, same meaning, just in paise." }),
   correctAnswer: z.unknown(),
   explanation: LocalizedTextSchema,

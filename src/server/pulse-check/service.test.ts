@@ -54,16 +54,17 @@ const mockGetLatestEditionAtOrBefore = vi.fn();
 const mockGetQuestionForServing = vi.fn();
 const mockGetQuestionRevisionForGrading = vi.fn();
 const mockGetStoryHeadline = vi.fn();
-const mockGradeAnswerRowIfUnanswered = vi.fn();
+const mockGradeAnswerAndCreditTx = vi.fn();
 const mockInsertAttempt = vi.fn();
 const mockInsertEditionIfNew = vi.fn();
 const mockInsertServedAnswerIfNew = vi.fn();
 const mockListAnswersForAttempt = vi.fn();
-const mockListTodaysEligibleQuestionsByCategory = vi.fn();
+const mockListTodaysEligibleQuestions = vi.fn();
 const mockMarkPracticeAttemptCompleted = vi.fn();
-const mockFinishAttemptTx = vi.fn();
+const mockFinishNonPracticeAttemptTx = vi.fn();
+const mockSumPulseCheckVmCreditedToday = vi.fn();
 vi.mock("./repo", () => ({
-  finishAttemptTx: (input: unknown) => mockFinishAttemptTx(input),
+  finishNonPracticeAttemptTx: (input: unknown) => mockFinishNonPracticeAttemptTx(input),
   getActiveUserCount: () => mockGetActiveUserCount(),
   getAnswerByStep: (a: unknown, s: unknown) => mockGetAnswerByStep(a, s),
   getAttemptById: (id: unknown) => mockGetAttemptById(id),
@@ -75,15 +76,16 @@ vi.mock("./repo", () => ({
   getQuestionForServing: (id: unknown) => mockGetQuestionForServing(id),
   getQuestionRevisionForGrading: (id: unknown, rev: unknown) => mockGetQuestionRevisionForGrading(id, rev),
   getStoryHeadline: (id: unknown) => mockGetStoryHeadline(id),
-  gradeAnswerRowIfUnanswered: (a: unknown, s: unknown, r: unknown) => mockGradeAnswerRowIfUnanswered(a, s, r),
+  gradeAnswerAndCreditTx: (input: unknown) => mockGradeAnswerAndCreditTx(input),
   insertAttempt: (u: unknown, e: unknown, opts: unknown) => mockInsertAttempt(u, e, opts),
   insertEditionIfNew: (d: unknown, ids: unknown) => mockInsertEditionIfNew(d, ids),
   insertServedAnswerIfNew: (input: unknown) => mockInsertServedAnswerIfNew(input),
   listAnswersForAttempt: (id: unknown) => mockListAnswersForAttempt(id),
-  listTodaysEligibleQuestionsByCategory: (formats: unknown, dateIst: unknown) =>
-    mockListTodaysEligibleQuestionsByCategory(formats, dateIst),
+  listTodaysEligibleQuestions: (formats: unknown, dateIst: unknown) =>
+    mockListTodaysEligibleQuestions(formats, dateIst),
   markPracticeAttemptCompleted: (attemptId: unknown, accuracyPct: unknown, bestCombo: unknown) =>
     mockMarkPracticeAttemptCompleted(attemptId, accuracyPct, bestCombo),
+  sumPulseCheckVmCreditedToday: (userId: unknown, at: unknown) => mockSumPulseCheckVmCreditedToday(userId, at),
 }));
 
 import {
@@ -128,6 +130,7 @@ beforeEach(() => {
   // already uses for its attempt, so most tests need no per-test change;
   // only the handful simulating "a newer edition now exists" override this.
   mockGetLatestEditionAtOrBefore.mockResolvedValue({ id: "e1" });
+  mockSumPulseCheckVmCreditedToday.mockResolvedValue(0); // pulse-check-per-answer-rewards: default "nothing earned yet today"
 });
 
 describe("getPulseCheckScoring", () => {
@@ -346,6 +349,19 @@ describe("getCurrentPulseCheck", () => {
     expect(result.maxVmPayoutPaise).toBe(result.maxVmPayout * 100);
   });
 
+  // pulse-check-per-answer-rewards: the app ask - "show vmEarnedToday so
+  // it can display what's been earned live, as answers are graded".
+  it("exposes vmEarnedToday/vmEarnedTodayPaise from the real credited-today sum", async () => {
+    mockGetLatestEditionAtOrBefore.mockResolvedValueOnce(null);
+    mockSumPulseCheckVmCreditedToday.mockResolvedValueOnce(6000); // 60 VM already credited today
+
+    const result = await getCurrentPulseCheck(USER.id, NOW);
+
+    expect(result.vmEarnedToday).toBe(60);
+    expect(result.vmEarnedTodayPaise).toBe(6000);
+    expect(mockSumPulseCheckVmCreditedToday).toHaveBeenCalledWith(USER.id, NOW);
+  });
+
   it("resumeStepIndex is null when there's no in-progress attempt", async () => {
     mockGetLatestEditionAtOrBefore.mockResolvedValueOnce({ id: "edition_1", questionIds: ["q1"] });
     mockGetInProgressAttempt.mockResolvedValueOnce(null);
@@ -370,20 +386,35 @@ describe("getCurrentPulseCheck", () => {
   });
 });
 
+// row() mirrors what listTodaysEligibleQuestions actually returns -
+// {id, category, publishedAt} - category/publishedAt are what
+// selectEditionQuestionIds (edition-fill.ts) needs to pick one per
+// category then fill. The fill ALGORITHM itself is covered exhaustively
+// in edition-fill.test.ts; these tests only check buildTodaysEdition
+// wires the real repo result into it and into insertEditionIfNew
+// correctly.
+function row(id: string, category: string, publishedAt: string) {
+  return { id, category, publishedAt: new Date(publishedAt) };
+}
+
 describe("buildTodaysEdition", () => {
-  it("inserts one published question per category, capped at questionCount", async () => {
-    mockListTodaysEligibleQuestionsByCategory.mockResolvedValueOnce([{ id: "q1" }, { id: "q2" }, { id: "q3" }]);
+  it("inserts one question per category when there's no need to fill", async () => {
+    mockListTodaysEligibleQuestions.mockResolvedValueOnce([
+      row("q1", "banking_rbi", "2026-09-28T01:00:00Z"),
+      row("q2", "tax", "2026-09-28T02:00:00Z"),
+      row("q3", "scams_fraud", "2026-09-28T03:00:00Z"),
+    ]);
     mockInsertEditionIfNew.mockResolvedValueOnce({ id: "edition_new", date: "2026-09-28", questionIds: ["q1", "q2", "q3"] });
 
     const result = await buildTodaysEdition("2026-09-28");
 
-    expect(mockListTodaysEligibleQuestionsByCategory).toHaveBeenCalledWith(["single_select"], "2026-09-28");
+    expect(mockListTodaysEligibleQuestions).toHaveBeenCalledWith(["single_select"], "2026-09-28");
     expect(mockInsertEditionIfNew).toHaveBeenCalledWith("2026-09-28", ["q1", "q2", "q3"]);
     expect(result).toEqual({ id: "edition_new", date: "2026-09-28", questionIds: ["q1", "q2", "q3"] });
   });
 
   it("never pads or invents - returns null when zero questions are eligible that day", async () => {
-    mockListTodaysEligibleQuestionsByCategory.mockResolvedValueOnce([]);
+    mockListTodaysEligibleQuestions.mockResolvedValueOnce([]);
 
     const result = await buildTodaysEdition("2026-09-28");
 
@@ -393,12 +424,36 @@ describe("buildTodaysEdition", () => {
 
   it("caps at questionCount even if more categories are eligible", async () => {
     mockGetNewsQuizGeneratorSettings.mockResolvedValueOnce({ ...QUIZ_SETTINGS, questionCount: 2 });
-    mockListTodaysEligibleQuestionsByCategory.mockResolvedValueOnce([{ id: "q1" }, { id: "q2" }, { id: "q3" }]);
+    mockListTodaysEligibleQuestions.mockResolvedValueOnce([
+      row("q1", "banking_rbi", "2026-09-28T01:00:00Z"),
+      row("q2", "tax", "2026-09-28T02:00:00Z"),
+      row("q3", "scams_fraud", "2026-09-28T03:00:00Z"),
+    ]);
     mockInsertEditionIfNew.mockResolvedValueOnce({ id: "edition_new" });
 
     await buildTodaysEdition("2026-09-28");
 
     expect(mockInsertEditionIfNew).toHaveBeenCalledWith("2026-09-28", ["q1", "q2"]);
+  });
+
+  // fix-pulse-check-fill, end to end through the real (unmocked)
+  // selectEditionQuestionIds: fewer than questionCount categories but
+  // enough total eligible questions still fills up to questionCount.
+  it("fills remaining slots from a category with extra eligible questions, newest first", async () => {
+    mockGetNewsQuizGeneratorSettings.mockResolvedValueOnce({ ...QUIZ_SETTINGS, questionCount: 3 });
+    mockListTodaysEligibleQuestions.mockResolvedValueOnce([
+      row("rbi-old", "banking_rbi", "2026-09-28T01:00:00Z"),
+      row("rbi-new", "banking_rbi", "2026-09-28T05:00:00Z"),
+      row("tax-1", "tax", "2026-09-28T02:00:00Z"),
+    ]);
+    mockInsertEditionIfNew.mockResolvedValueOnce({ id: "edition_new" });
+
+    await buildTodaysEdition("2026-09-28");
+
+    const [, calledIds] = mockInsertEditionIfNew.mock.calls[0]!;
+    expect(calledIds).toHaveLength(3);
+    expect(calledIds).toContain("rbi-new"); // the newer of the two banking_rbi questions fills the 3rd slot
+    expect(calledIds).toContain("tax-1");
   });
 });
 
@@ -408,7 +463,7 @@ describe("buildTodaysEdition", () => {
 // to run regardless of this failing).
 describe("buildTodaysEditionSafely", () => {
   it("passes through a successful build unchanged", async () => {
-    mockListTodaysEligibleQuestionsByCategory.mockResolvedValueOnce([{ id: "q1" }]);
+    mockListTodaysEligibleQuestions.mockResolvedValueOnce([row("q1", "banking_rbi", "2026-09-28T01:00:00Z")]);
     mockInsertEditionIfNew.mockResolvedValueOnce({ id: "edition_new", date: "2026-09-28", questionIds: ["q1"] });
 
     const result = await buildTodaysEditionSafely("2026-09-28");
@@ -418,7 +473,7 @@ describe("buildTodaysEditionSafely", () => {
   });
 
   it("passes through null unchanged on a day with zero eligible questions (not an error)", async () => {
-    mockListTodaysEligibleQuestionsByCategory.mockResolvedValueOnce([]);
+    mockListTodaysEligibleQuestions.mockResolvedValueOnce([]);
 
     const result = await buildTodaysEditionSafely("2026-09-28");
 
@@ -427,7 +482,7 @@ describe("buildTodaysEditionSafely", () => {
   });
 
   it("catches a real failure, logs it loudly with a clear tag, and returns null instead of throwing", async () => {
-    mockListTodaysEligibleQuestionsByCategory.mockRejectedValueOnce(new Error("connection terminated"));
+    mockListTodaysEligibleQuestions.mockRejectedValueOnce(new Error("connection terminated"));
 
     const result = await buildTodaysEditionSafely("2026-09-28");
 
@@ -545,7 +600,7 @@ describe("submitAnswer", () => {
     const result = await submitAnswer(USER, "attempt_1", 1, { correctIndex: 0 }, META, NOW);
 
     expect(result.vmAwarded).toBe(50);
-    expect(mockGradeAnswerRowIfUnanswered).not.toHaveBeenCalled();
+    expect(mockGradeAnswerAndCreditTx).not.toHaveBeenCalled();
     expect(mockLogActivity).not.toHaveBeenCalled(); // replay writes nothing, so nothing is logged
   });
 
@@ -579,7 +634,7 @@ describe("submitAnswer", () => {
   });
 
   it("grades a fresh answer, stores it in paise, and logs the mutation", async () => {
-    mockGetAttemptById.mockResolvedValueOnce({ id: "attempt_1", userId: USER.id, status: "in_progress", editionId: "e1" });
+    mockGetAttemptById.mockResolvedValueOnce({ id: "attempt_1", userId: USER.id, status: "in_progress", editionId: "e1", isPractice: false });
     mockGetEditionById.mockResolvedValueOnce({ id: "e1", questionIds: ["q1"], date: "2026-09-28" });
     mockGetAnswerByStep.mockResolvedValueOnce({
       questionId: "q1",
@@ -590,7 +645,7 @@ describe("submitAnswer", () => {
     });
     mockGetQuestionForServing.mockResolvedValueOnce(QUESTION);
     mockGetQuestionRevisionForGrading.mockResolvedValueOnce(REVISION);
-    mockGradeAnswerRowIfUnanswered.mockResolvedValueOnce({
+    mockGradeAnswerAndCreditTx.mockResolvedValueOnce({
       isCorrect: true,
       timedOut: false,
       speedBonusAwarded: false,
@@ -606,10 +661,19 @@ describe("submitAnswer", () => {
     // unaffected by the real default's 20), so 30 VM = 3000 paise, not
     // the old 50 VM/5000 paise with speed+combo bonuses included.
     expect(result.vmAwarded).toBe(30);
-    expect(mockGradeAnswerRowIfUnanswered).toHaveBeenCalledWith(
-      "attempt_1",
-      1,
-      expect.objectContaining({ vmAwardedPaise: 3000, speedBonusAwarded: false, comboAfter: 0 }),
+    // pulse-check-per-answer-rewards: grading and crediting are now one
+    // call - confirms the theoretical amount, questionId and isPractice
+    // are all handed to gradeAnswerAndCreditTx so it can credit in the
+    // same transaction as the grade.
+    expect(mockGradeAnswerAndCreditTx).toHaveBeenCalledWith(
+      expect.objectContaining({
+        attemptId: "attempt_1",
+        stepIndex: 1,
+        userId: USER.id,
+        questionId: "q1",
+        isPractice: false,
+        result: expect.objectContaining({ theoreticalVmPaise: 3000, speedBonusAwarded: false, comboAfter: 0 }),
+      }),
     );
     expect(mockLogActivity).toHaveBeenCalledWith(expect.objectContaining({ action: "pulse_check.step_answered" }));
   });
@@ -634,7 +698,7 @@ describe("submitAnswer", () => {
     });
     mockGetQuestionForServing.mockResolvedValueOnce(QUESTION);
     mockGetQuestionRevisionForGrading.mockResolvedValueOnce(REVISION);
-    mockGradeAnswerRowIfUnanswered.mockResolvedValueOnce({
+    mockGradeAnswerAndCreditTx.mockResolvedValueOnce({
       isCorrect: true,
       timedOut: false,
       speedBonusAwarded: false,
@@ -644,27 +708,28 @@ describe("submitAnswer", () => {
 
     await submitAnswer(USER, "attempt_1", 1, { correctIndex: 0 }, META, NOW);
 
-    expect(mockGradeAnswerRowIfUnanswered).toHaveBeenCalledWith(
-      "attempt_1",
-      1,
-      expect.objectContaining({ vmAwardedPaise: 0 }),
-    );
+    expect(mockGradeAnswerAndCreditTx).toHaveBeenCalledWith(expect.objectContaining({ isPractice: true }));
   });
 });
 
-// --- finishAttempt: computes the raw VM total and delegates the actual
-// cap-clamping/crediting to finishAttemptTx (repo.ts). D51's cap arithmetic
-// itself - under/at/over/mid-day-change, and the concurrency fix - is now
-// proven against real Postgres in repo.test.ts, since a mocked unit test
-// fundamentally can't verify a row lock actually serializes two
-// transactions. These tests instead prove finishAttempt (a) computes the
-// right inputs and hands them to finishAttemptTx, and (b) correctly
-// surfaces/acts on whatever finishAttemptTx reports. ---
+// --- finishAttempt: pulse-check-per-answer-rewards - VM is credited per
+// answer now (gradeAnswerAndCreditTx, at submit time), so finishAttempt no
+// longer computes a raw VM total itself. It maps the attempt's answer rows
+// into finishNonPracticeAttemptTx's safety-net input (id, questionId,
+// isCorrect, vmAwardedPaise) and surfaces whatever that reports. D51's cap
+// arithmetic itself - under/at/over/mid-day-change, and the concurrency
+// fix - is proven against real Postgres in repo.test.ts, since a mocked
+// unit test fundamentally can't verify a row lock actually serializes two
+// transactions. These tests instead prove finishAttempt (a) builds the
+// right input and hands it to finishNonPracticeAttemptTx, and (b) correctly
+// surfaces/acts on whatever it reports. ---
 
 const ATTEMPT = { id: "attempt_1", userId: USER.id, status: "in_progress", editionId: "edition_1", isPractice: false, practiceQuestionIds: null };
 const EDITION = { id: "edition_1", questionIds: ["q1", "q2"], date: "2026-09-28" }; // matches NOW's IST date
 function answeredRows(vmPaiseList: number[]) {
   return vmPaiseList.map((vmAwardedPaise, i) => ({
+    id: `answer_${i + 1}`,
+    questionId: `q${i + 1}`,
     stepIndex: i + 1,
     answeredAt: new Date(),
     isCorrect: true,
@@ -681,11 +746,19 @@ describe("finishAttempt", () => {
     // attempt/edition fixtures use "edition_1" (Checkpoint 3: compared by
     // id, not a literal date).
     mockGetLatestEditionAtOrBefore.mockResolvedValue({ id: "edition_1" });
-    mockFinishAttemptTx.mockImplementation(async (input) => ({
-      completed: { ...ATTEMPT, status: "completed", totalVmAwardedPaise: input.rawVmEarnedPaise, dailyCapReached: false },
-      totalVmAwardedPaise: input.rawVmEarnedPaise,
-      dailyCapReached: false,
-    }));
+    // pulse-check-per-answer-rewards: a normal, fully-new-code attempt's
+    // answers already carry their real, already-credited amounts - the
+    // safety net just reconfirms that sum and changes nothing, so the
+    // default mock mirrors that (every answer's own vmAwardedPaise passes
+    // straight through).
+    mockFinishNonPracticeAttemptTx.mockImplementation(async (input) => {
+      const total = input.answers.reduce((sum: number, a: { isCorrect: boolean | null; vmAwardedPaise: number | null }) => sum + (a.isCorrect ? a.vmAwardedPaise ?? 0 : 0), 0);
+      return {
+        completed: { ...ATTEMPT, status: "completed", totalVmAwardedPaise: total, dailyCapReached: false },
+        totalVmAwardedPaise: total,
+        dailyCapReached: false,
+      };
+    });
     mockMarkPracticeAttemptCompleted.mockImplementation(async (attemptId, accuracyPct, bestCombo) => ({
       ...ATTEMPT,
       id: attemptId,
@@ -696,14 +769,13 @@ describe("finishAttempt", () => {
     }));
   });
 
-  it("computes the raw VM total (answers + all-correct bonus, multiplier applied) and the cap in paise, and hands both to finishAttemptTx", async () => {
-    mockGetSettingJson.mockResolvedValueOnce({ ...DEFAULT_PULSE_CHECK_SCORING, allCorrectBonusVm: 100, dailyVmCap: 300 });
-    mockListAnswersForAttempt.mockResolvedValueOnce(answeredRows([5000, 5000])); // both correct - all-correct bonus fires
-    mockGetVmIssuanceMultiplier.mockResolvedValueOnce(1.0);
+  it("computes the daily cap in paise and hands the answer rows (id, questionId, isCorrect, vmAwardedPaise) to finishNonPracticeAttemptTx", async () => {
+    mockGetSettingJson.mockResolvedValueOnce({ ...DEFAULT_PULSE_CHECK_SCORING, dailyVmCap: 300 });
+    mockListAnswersForAttempt.mockResolvedValueOnce(answeredRows([2000, 2000])); // already real, already-credited per-answer amounts
 
     await finishAttempt(USER, "attempt_1", META, NOW);
 
-    expect(mockFinishAttemptTx).toHaveBeenCalledWith(
+    expect(mockFinishNonPracticeAttemptTx).toHaveBeenCalledWith(
       expect.objectContaining({
         userId: USER.id,
         attemptId: "attempt_1",
@@ -711,52 +783,36 @@ describe("finishAttempt", () => {
         dailyCapPaise: 30_000, // 300 VM cap * 100 paise/VM
         accuracyPct: 100,
         bestCombo: 2,
-        allCorrectBonusAwarded: true,
-        rawVmEarnedPaise: 20_000, // 5000 + 5000 answers + 10,000 (100 VM bonus), all in paise
-        multiplierApplied: 1.0,
+        answers: [
+          { id: "answer_1", questionId: "q1", isCorrect: true, vmAwardedPaise: 2000 },
+          { id: "answer_2", questionId: "q2", isCorrect: true, vmAwardedPaise: 2000 },
+        ],
       }),
     );
-  });
-
-  // D51 amendment (chat history, 2026-12-01): Pulse Check is exempted
-  // from vm_issuance_multiplier entirely - getVmIssuanceMultiplier is no
-  // longer imported by pulse-check/service.ts at all (not just ignored),
-  // so setting the global mock to a wild value proves it has zero effect:
-  // multiplierApplied is always 1, and rawVmEarnedPaise is never scaled.
-  it("ignores vm_issuance_multiplier entirely - multiplierApplied is always 1, even when the global multiplier is far from 1", async () => {
-    mockGetSettingJson.mockResolvedValueOnce({ ...DEFAULT_PULSE_CHECK_SCORING, allCorrectBonusVm: 0, dailyVmCap: 1000 });
-    mockGetVmIssuanceMultiplier.mockResolvedValueOnce(99); // would 99x the total if it were ever read
-    mockListAnswersForAttempt.mockResolvedValueOnce(answeredRows([2000, 2000])); // 2x20 VM = 40 VM raw, both correct
-
-    await finishAttempt(USER, "attempt_1", META, NOW);
-
+    // finishAttempt itself no longer computes a bonus/multiplier/raw total -
+    // that's gone entirely, not just unused.
     expect(mockGetVmIssuanceMultiplier).not.toHaveBeenCalled();
-    expect(mockFinishAttemptTx).toHaveBeenCalledWith(
-      expect.objectContaining({ rawVmEarnedPaise: 4_000, multiplierApplied: 1 }), // 40 VM, unscaled = 4,000 paise
-    );
   });
 
-  // One of the explicitly agreed tests: "multiplier ≠ 1 still pays exactly
-  // 20[/correct answer]" - two correct answers at the real 20 VM/question
-  // rate, multiplier set to an absurd value, total must still be exactly
-  // 40 VM (4,000 paise), never scaled.
-  it("multiplier != 1 still pays exactly 20 VM per correct answer, unscaled", async () => {
+  // The user's explicit requirement: finish adds 0 - a normal attempt's
+  // answers are already fully credited at submit time, so finish's own
+  // totalVmAwardedPaise is exactly the sum of what was already there,
+  // never anything extra.
+  it("finish adds 0 - totalVmAwardedPaise is exactly the sum of each answer's already-credited amount", async () => {
     mockGetSettingJson.mockResolvedValueOnce(DEFAULT_PULSE_CHECK_SCORING);
-    mockGetVmIssuanceMultiplier.mockResolvedValueOnce(0.1); // would shrink the total if it were ever read
-    // 2000 paise = 20 VM each, the real baseVmPerQuestion rate post-amendment.
-    mockListAnswersForAttempt.mockResolvedValueOnce(answeredRows([2000, 2000]));
+    mockListAnswersForAttempt.mockResolvedValueOnce(answeredRows([2000, 2000])); // 2 x 20 VM, already credited at submit time
 
-    await finishAttempt(USER, "attempt_1", META, NOW);
+    const result = await finishAttempt(USER, "attempt_1", META, NOW);
 
-    expect(mockFinishAttemptTx).toHaveBeenCalledWith(
-      expect.objectContaining({ rawVmEarnedPaise: 4_000, multiplierApplied: 1 }),
-    );
+    expect(result.totalVmAwardedPaise).toBe(4000); // 40 VM total - nothing added beyond the two answers' own amounts
+    expect(result.rawVmEarnedPaise).toBe(4000); // always equal now - no bonuses, no separate clamp
+    expect(result.allCorrectBonusAwarded).toBe(false); // D51: no bonuses exist
   });
 
-  it("surfaces totalVmAwardedPaise and dailyCapReached exactly as finishAttemptTx reports them", async () => {
-    mockGetSettingJson.mockResolvedValueOnce({ ...DEFAULT_PULSE_CHECK_SCORING, allCorrectBonusVm: 0, dailyVmCap: 60 });
+  it("surfaces totalVmAwardedPaise and dailyCapReached exactly as finishNonPracticeAttemptTx reports them", async () => {
+    mockGetSettingJson.mockResolvedValueOnce({ ...DEFAULT_PULSE_CHECK_SCORING, dailyVmCap: 60 });
     mockListAnswersForAttempt.mockResolvedValueOnce(answeredRows([5000, 5000]));
-    mockFinishAttemptTx.mockResolvedValueOnce({
+    mockFinishNonPracticeAttemptTx.mockResolvedValueOnce({
       completed: { ...ATTEMPT, status: "completed", totalVmAwardedPaise: 6000, dailyCapReached: true },
       totalVmAwardedPaise: 6000,
       dailyCapReached: true,
@@ -765,7 +821,7 @@ describe("finishAttempt", () => {
     const result = await finishAttempt(USER, "attempt_1", META, NOW);
 
     // Not silently a smaller number with no explanation - dailyCapReached
-    // surfaces exactly what finishAttemptTx decided, unmodified.
+    // surfaces exactly what finishNonPracticeAttemptTx decided, unmodified.
     expect(result.totalVmAwardedPaise).toBe(6000);
     expect(result.dailyCapReached).toBe(true);
   });
@@ -773,7 +829,7 @@ describe("finishAttempt", () => {
   it("still records the streak and logs the mutation when the attempt completes, even if the cap clamped the credit to 0", async () => {
     mockGetSettingJson.mockResolvedValueOnce(DEFAULT_PULSE_CHECK_SCORING);
     mockListAnswersForAttempt.mockResolvedValueOnce(answeredRows([1500, 1500]));
-    mockFinishAttemptTx.mockResolvedValueOnce({
+    mockFinishNonPracticeAttemptTx.mockResolvedValueOnce({
       completed: { ...ATTEMPT, status: "completed", totalVmAwardedPaise: 0, dailyCapReached: true },
       totalVmAwardedPaise: 0,
       dailyCapReached: true,
@@ -786,10 +842,10 @@ describe("finishAttempt", () => {
     expect(mockLogActivity).toHaveBeenCalledWith(expect.objectContaining({ action: "pulse_check.attempt_finished" }));
   });
 
-  it("never records the streak or logs when finishAttemptTx loses the race (a concurrent duplicate finish for this exact attempt)", async () => {
+  it("never records the streak or logs when finishNonPracticeAttemptTx loses the race (a concurrent duplicate finish for this exact attempt)", async () => {
     mockGetSettingJson.mockResolvedValueOnce(DEFAULT_PULSE_CHECK_SCORING);
     mockListAnswersForAttempt.mockResolvedValueOnce(answeredRows([5000, 5000]));
-    mockFinishAttemptTx.mockResolvedValueOnce({ completed: null, totalVmAwardedPaise: 0, dailyCapReached: false });
+    mockFinishNonPracticeAttemptTx.mockResolvedValueOnce({ completed: null, totalVmAwardedPaise: 0, dailyCapReached: false });
     mockGetAttemptById
       .mockResolvedValueOnce(ATTEMPT)
       .mockResolvedValueOnce({ ...ATTEMPT, status: "completed", totalVmAwardedPaise: 10_000 });
@@ -800,7 +856,7 @@ describe("finishAttempt", () => {
     expect(mockLogActivity).not.toHaveBeenCalled();
   });
 
-  it("is idempotent - finishing an already-completed attempt returns the stored result and never calls finishAttemptTx", async () => {
+  it("is idempotent - finishing an already-completed attempt returns the stored result and never calls finishNonPracticeAttemptTx", async () => {
     mockGetAttemptById.mockResolvedValueOnce({
       ...ATTEMPT,
       status: "completed",
@@ -815,7 +871,7 @@ describe("finishAttempt", () => {
     const result = await finishAttempt(USER, "attempt_1", META, NOW);
 
     expect(result.totalVmAwardedPaise).toBe(10_000);
-    expect(mockFinishAttemptTx).not.toHaveBeenCalled();
+    expect(mockFinishNonPracticeAttemptTx).not.toHaveBeenCalled();
     expect(mockListAnswersForAttempt).not.toHaveBeenCalled();
   });
 
@@ -824,14 +880,14 @@ describe("finishAttempt", () => {
     mockListAnswersForAttempt.mockResolvedValueOnce([{ stepIndex: 1, answeredAt: new Date() }]); // 1 of 2 answered
 
     await expect(finishAttempt(USER, "attempt_1", META, NOW)).rejects.toMatchObject({ code: "CONFLICT" });
-    expect(mockFinishAttemptTx).not.toHaveBeenCalled();
+    expect(mockFinishNonPracticeAttemptTx).not.toHaveBeenCalled();
   });
 
   // D51 root-cause fix: closes the exploit the cap race depended on - a
   // learner leaving an attempt in_progress past its edition's IST day can
   // never finish it for credit, so concurrent finishes across several
   // stale editions (the scenario the security audit found) can no longer
-  // even reach finishAttemptTx in the first place.
+  // even reach finishNonPracticeAttemptTx in the first place.
   it("throws CONFLICT (expired) when the attempt's edition is no longer the current one", async () => {
     mockGetAttemptById.mockResolvedValueOnce({ ...ATTEMPT, editionId: "stale_edition" });
     mockGetEditionById.mockResolvedValueOnce({ id: "stale_edition", questionIds: ["q1", "q2"], date: "2026-09-20" });
@@ -839,7 +895,7 @@ describe("finishAttempt", () => {
     // "stale_edition" is no longer current.
 
     await expect(finishAttempt(USER, "attempt_1", META, NOW)).rejects.toMatchObject({ code: "CONFLICT" });
-    expect(mockFinishAttemptTx).not.toHaveBeenCalled();
+    expect(mockFinishNonPracticeAttemptTx).not.toHaveBeenCalled();
   });
 
   // --- D51 amendment (chat history, 2026-12-01): practice mode. ---
@@ -854,11 +910,11 @@ describe("finishAttempt", () => {
     // "completes" as the first one, even though it earns nothing) - a
     // later attempt for this edition is what becomes practice, tested in
     // startAttempt's "NOTHING_TO_PRACTICE" test.
-    expect(mockFinishAttemptTx).toHaveBeenCalledWith(expect.objectContaining({ rawVmEarnedPaise: 0 }));
+    expect(mockFinishNonPracticeAttemptTx).toHaveBeenCalledWith(expect.objectContaining({ attemptId: "attempt_1" }));
     expect(result.isPractice).toBe(false);
   });
 
-  it("a practice attempt never calls finishAttemptTx at all - structurally bypassed, not just zeroed", async () => {
+  it("a practice attempt never calls finishNonPracticeAttemptTx at all - structurally bypassed, not just zeroed", async () => {
     mockGetAttemptById.mockResolvedValueOnce({
       ...ATTEMPT,
       isPractice: true,
@@ -868,7 +924,7 @@ describe("finishAttempt", () => {
 
     const result = await finishAttempt(USER, "attempt_1", META, NOW);
 
-    expect(mockFinishAttemptTx).not.toHaveBeenCalled();
+    expect(mockFinishNonPracticeAttemptTx).not.toHaveBeenCalled();
     expect(mockGetVmIssuanceMultiplier).not.toHaveBeenCalled();
     expect(result).toEqual({
       accuracyPct: 100,
@@ -882,11 +938,10 @@ describe("finishAttempt", () => {
   });
 
   // Explicitly agreed: "practice attempt never credits even if the ledger
-  // slot is empty" - i.e. even when nothing has been credited for this
-  // edition yet (the real attempt scored 0, say), a practice attempt
-  // still can't sneak a credit in just because the ledger's unique slot
-  // for this edition is unused.
-  it("a practice attempt never credits even when the edition's ledger slot is still completely empty", async () => {
+  // slot is empty" - i.e. even when nothing has been credited yet (the
+  // real attempt scored 0, say), a practice attempt still can't sneak a
+  // credit in just because today's cap still has room.
+  it("a practice attempt never credits even when today's cap still has plenty of room", async () => {
     mockGetAttemptById.mockResolvedValueOnce({
       ...ATTEMPT,
       isPractice: true,
@@ -896,9 +951,11 @@ describe("finishAttempt", () => {
 
     await finishAttempt(USER, "attempt_1", META, NOW);
 
-    // insertVmoneyLedgerEntryIfNew only ever runs inside finishAttemptTx -
-    // proving that was never called is proof nothing was credited.
-    expect(mockFinishAttemptTx).not.toHaveBeenCalled();
+    // insertVmoneyLedgerEntryIfNew only ever runs inside
+    // finishNonPracticeAttemptTx/gradeAnswerAndCreditTx - proving neither
+    // the finish-time safety net nor finish's own call path ever ran for
+    // this attempt is proof nothing was credited.
+    expect(mockFinishNonPracticeAttemptTx).not.toHaveBeenCalled();
   });
 
   it("logs practice completion under its own distinct action name, and never records the streak", async () => {
