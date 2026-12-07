@@ -2,6 +2,49 @@
 
 Plain-English record of what changed in `openapi/openapi.json`, published via `/publish-contract`.
 
+## 2026-12-07 — v2.14.0
+
+Minor bump: additive only, nothing removed or changed type/required-ness on an existing field - an
+old app build keeps working unchanged. One existing constraint widened (competition prize
+`vmAmount`'s max went from 5000 to 10000 - a loosening, never breaking for an old client). Branch
+`arena-update`.
+
+**New endpoint**: `GET /api/v1/arena/khelo` - next-lesson suggestion (with its real XP preview, via
+the same reward_rules path the world's own lesson list already uses) and today's Pulse Check
+state/remaining VM, server-composed, no hardcoded numbers. Pulse Check itself still pays VM only,
+never XP (docs/ARCHITECTURE.md D51) - unchanged.
+
+**Competition leaderboard row expansion** (`GET /arena/competitions/current/leaderboard`):
+`tradesCount`, `avgBuyPricePaise`, `bestTradePct`, `winRatePct`, `avgHoldHours` per row, derived via
+a FIFO replay of that entry's own trades - a separate, display-only cost basis from the
+weighted-average one ROI/settlement actually use.
+
+**Competition hero card** (`GET /arena/competitions/current`): `prizePoolVm` (the prize bands'
+total, virtual V Money only) and `serverNow` (for a drift-free countdown).
+
+**Leaderboards** (`GET /arena/leaderboard`, `GET /arena/worlds/{worldId}/leaderboard`):
+`badgeCount` per row; `weekEndsAt`/`serverNow`; a new `myStats` block (lessonsCompleted in the
+caller's own current world, quizAccuracyPct, simPnlPaise from the real trading simulator). World-
+leaderboard rows additionally get `todayXp` (XP since IST midnight) - null on every other
+leaderboard surface.
+
+**Worlds** (`GET /arena/worlds`): a new `self` block - the caller's own world rank, weekly
+contribution, XP gap to the next-ranked world (null if already #1), and a cosmetic daily XP target.
+
+**Activity feed** (`GET /arena/activity`): items now carry `kind` (lesson/quiz/pulse/cheer/
+promotion/world_change/other), `worldName`, and `deltaPct` - composed from existing XP events,
+league settlements and world XP snapshots, no new table.
+
+**Public profile** (`GET /users/{userId}/public-profile`): `competitionRoiBps` - the learner's live
+ROI% in the current Monthly Competition, null if not entered or none is active.
+
+**Competition prizes**: a new, separate `MAX_COMPETITION_PRIZE_VM` (10000) now bounds competition
+prize bands specifically - the shared `MAX_REWARD_AMOUNT` (5000) that still governs
+reward_rules/badges, and Arena's own `MAX_ARENA_VM_AMOUNT` (5000), are both unchanged
+(docs/ARCHITECTURE.md D82).
+
+No database migration for any of the above.
+
 ## 2026-12-06 — v2.13.0
 
 Minor bump: additive only, nothing removed or changed type/required-ness on an existing field -

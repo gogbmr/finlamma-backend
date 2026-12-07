@@ -9,7 +9,9 @@ import {
   leagueSettlements,
   lessonProgress,
   lessons,
+  rewardRules,
   userAboutMeChips,
+  userBadges,
   users,
   worldXpSnapshots,
   worlds,
@@ -228,6 +230,16 @@ export type RecentXpEvent = {
   userId: string;
   amount: number;
   createdAt: Date;
+  sourceType: string;
+  // The reward_activity_kind this credit's rule maps to (video/story/
+  // ai_chat/role_play/quiz/boss_quiz/pulse_check), or null for a credit with
+  // no ruleId at all (a cheer, or any future non-rule-based entry) - the
+  // service layer (arena-update Phase 1 item 5) maps this + sourceType down
+  // to the small ticker `kind` enum. Joined from reward_rules rather than
+  // stored on xp_events itself, since sourceType alone ("lesson_completion")
+  // is the same for every lesson kind (video/story/quiz/...) and can't tell
+  // them apart on its own.
+  activityKind: string | null;
 };
 
 // AR-03's activity ticker - the most recent real XP credits, newest first.
@@ -243,13 +255,75 @@ export async function listRecentXpEvents(limit: number): Promise<RecentXpEvent[]
       userId: xpEvents.userId,
       amount: xpEvents.amount,
       createdAt: xpEvents.createdAt,
+      sourceType: xpEvents.sourceType,
+      activityKind: rewardRules.activityKind,
     })
     .from(xpEvents)
     .innerJoin(users, eq(users.id, xpEvents.userId))
+    .leftJoin(rewardRules, eq(rewardRules.id, xpEvents.ruleId))
     .where(isNull(users.deletedAt))
     .orderBy(desc(xpEvents.createdAt))
     .limit(limit);
   return rows;
+}
+
+// arena-update Phase 1 item 3: badge count per leaderboard row - one grouped
+// COUNT for however many userIds the caller is about to render, never a
+// round trip per row. A userId with zero badges is simply absent from the
+// map; callers default a missing key to 0 (same convention every other
+// map-returning query in this file already follows).
+export async function countBadgesForUserIds(userIds: string[]): Promise<Map<string, number>> {
+  if (userIds.length === 0) return new Map();
+  const rows = await db
+    .select({ userId: userBadges.userId, n: count() })
+    .from(userBadges)
+    .where(inArray(userBadges.userId, userIds))
+    .groupBy(userBadges.userId);
+  return new Map(rows.map((r) => [r.userId, r.n]));
+}
+
+// arena-update Phase 1 item 3: "today XP" for the per-world Players
+// leaderboard only (GET /arena/worlds/{worldId}/leaderboard) - XP since IST
+// midnight, scoped to exactly the rows the caller is about to render (top 50
+// + self), never every member of the scope. A userId with zero XP today is
+// simply absent from the map; callers default a missing key to 0.
+export async function todayXpForUserIds(userIds: string[], todayStartUtc: Date): Promise<Map<string, number>> {
+  if (userIds.length === 0) return new Map();
+  const rows = await db
+    .select({ userId: xpEvents.userId, total: sql<string | number>`sum(${xpEvents.amount})` })
+    .from(xpEvents)
+    .where(and(inArray(xpEvents.userId, userIds), gte(xpEvents.createdAt, todayStartUtc)))
+    .groupBy(xpEvents.userId);
+  return new Map(rows.map((r) => [r.userId, toNumber(r.total)]));
+}
+
+// arena-update Phase 1 item 5 (activity ticker's "league promotions" source).
+// No new table - reads the most recent week league_settlements actually has
+// rows for (today, zero rows exist in any environment this was checked
+// against - see STEP 0's prior Arena diagnosis - so this simply returns null
+// until the weekly settlement job has run at least once).
+export async function getLatestSettledWeekStartDate(): Promise<string | null> {
+  const [row] = await db
+    .select({ weekStartDate: leagueSettlements.weekStartDate })
+    .from(leagueSettlements)
+    .orderBy(desc(leagueSettlements.weekStartDate))
+    .limit(1);
+  return row?.weekStartDate ?? null;
+}
+
+export type PromotionRow = { userId: string; scope: string; createdAt: Date };
+
+// Every promote-zone payout for one settled week - small by construction
+// (at most one row per learner per week, and only the promote quarter of
+// whatever scopes settled), fine to pull in full for the ticker's own
+// bounded merge-and-slice in the service layer.
+export async function listPromotionsForWeek(weekStartDate: string, limit: number): Promise<PromotionRow[]> {
+  return db
+    .select({ userId: leagueSettlements.userId, scope: leagueSettlements.scope, createdAt: leagueSettlements.createdAt })
+    .from(leagueSettlements)
+    .where(and(eq(leagueSettlements.weekStartDate, weekStartDate), eq(leagueSettlements.zone, "promote")))
+    .orderBy(desc(leagueSettlements.createdAt))
+    .limit(limit);
 }
 
 // --- League settlement (Phase 6 Checkpoint 3, docs/ARCHITECTURE.md D55) ---

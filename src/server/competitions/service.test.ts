@@ -7,6 +7,7 @@ const mockListEntriesForCompetition = vi.fn();
 const mockInsertEntryIfNew = vi.fn();
 const mockCountTradesForEntry = vi.fn();
 const mockCountTradesForEntries = vi.fn();
+const mockListTradesForEntries = vi.fn();
 const mockPlaceCompetitionTradeTx = vi.fn();
 const mockListCompetitionTradesForEntryPage = vi.fn();
 const mockListPublishedCompetitionsPastWindowEnd = vi.fn();
@@ -16,6 +17,8 @@ const mockInsertCompetitionPrizeIfNew = vi.fn();
 const mockGetPrizeForUser = vi.fn();
 const mockInsertDraftCompetition = vi.fn();
 const mockUpdateDraftCompetition = vi.fn();
+const mockUpdatePublishedCompetitionBeforeStart = vi.fn();
+const mockUpdateCompetitionNameAndRules = vi.fn();
 const mockPublishCompetitionRow = vi.fn();
 const mockListCompetitionsForAdmin = vi.fn();
 vi.mock("./repo", () => ({
@@ -27,6 +30,7 @@ vi.mock("./repo", () => ({
     mockInsertEntryIfNew(competitionId, userId, cashPaise),
   countTradesForEntry: (entryId: unknown) => mockCountTradesForEntry(entryId),
   countTradesForEntries: (entryIds: unknown) => mockCountTradesForEntries(entryIds),
+  listTradesForEntries: (entryIds: unknown) => mockListTradesForEntries(entryIds),
   listCompetitionTradesForEntryPage: (entryId: unknown, opts: unknown) =>
     mockListCompetitionTradesForEntryPage(entryId, opts),
   placeCompetitionTradeTx: (
@@ -44,6 +48,9 @@ vi.mock("./repo", () => ({
   getPrizeForUser: (competitionId: unknown, userId: unknown) => mockGetPrizeForUser(competitionId, userId),
   insertDraftCompetition: (input: unknown) => mockInsertDraftCompetition(input),
   updateDraftCompetition: (id: unknown, input: unknown) => mockUpdateDraftCompetition(id, input),
+  updatePublishedCompetitionBeforeStart: (id: unknown, input: unknown, now: unknown) =>
+    mockUpdatePublishedCompetitionBeforeStart(id, input, now),
+  updateCompetitionNameAndRules: (id: unknown, input: unknown) => mockUpdateCompetitionNameAndRules(id, input),
   publishCompetitionRow: (id: unknown, staffId: unknown) => mockPublishCompetitionRow(id, staffId),
   listCompetitionsForAdmin: () => mockListCompetitionsForAdmin(),
 }));
@@ -111,13 +118,17 @@ const {
   COMPETITION_ENTRY_WINDOW_PCT_KEY,
   COMPETITION_MAX_TRADES_KEY,
   COMPETITION_MIN_QUALIFYING_TRADES_KEY,
+  computeTradeStatsForEntry,
   enterCurrentCompetition,
+  getCompetitionLeaderboard,
   getCurrentCompetitionView,
   getMyCompetitionStatus,
+  getUnsettledCompetitionReasons,
   listMyCompetitionTrades,
   placeCompetitionTrade,
   rankEntriesByRoi,
   settleDueCompetitions,
+  updateCompetitionDraft,
 } = await import("./service");
 
 const USER = { id: "user_1" };
@@ -234,6 +245,15 @@ describe("getCurrentCompetitionView", () => {
         (competition.windowEnd.getTime() - competition.windowStart.getTime()) * (25 / 100),
     );
     expect(view!.entryClosesAt).toBe(expectedDeadline.toISOString());
+  });
+
+  // arena-update Phase 1 item 2.
+  it("reports prizePoolVm as the sum of each band's vmAmount x band size, and serverNow as the passed-in clock", async () => {
+    const view = await getCurrentCompetitionView(NOW);
+
+    // 1*5000 + 2*2000 + 7*500 = 5000 + 4000 + 3500 = 12500
+    expect(view!.prizePoolVm).toBe(12500);
+    expect(view!.serverNow).toBe(NOW.toISOString());
   });
 });
 
@@ -473,6 +493,27 @@ describe("settleDueCompetitions", () => {
     expect(mockInsertCompetitionPrizeIfNew).not.toHaveBeenCalled();
   });
 
+  // arena-update Phase 3 item 2: this silent path used to have zero
+  // visibility (STEP 0's Arena diagnosis) - now logs a structured warning
+  // with exactly the fields needed to triage it without a one-off script.
+  it("logs a structured warning (competitionId, symbol, daysSinceWindowEnd) when no price is available", async () => {
+    const competition = competitionRow({ windowEnd: new Date("2026-10-13T00:00:00.000Z") });
+    mockListPublishedCompetitionsPastWindowEnd.mockResolvedValue([competition]);
+    mockGetCompetitionById.mockResolvedValue(competition);
+    mockGetInstrumentById.mockResolvedValue({ id: "inst_1", symbol: "TST", exchange: "NSE" });
+    mockGetRelayPrice.mockResolvedValue(null);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await settleDueCompetitions(NOW); // NOW = 2026-10-15T00:00:00.000Z, 2 days after windowEnd
+
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "[competitions.settlement_no_price] competitionId=comp_1 symbol=TST:NSE daysSinceWindowEnd=2",
+      ),
+    );
+    warnSpy.mockRestore();
+  });
+
   // The user's explicit concern: getRelayPrice is a real network call
   // (@upstash/redis's fetch()-based REST client, no built-in timeout - see
   // settleOneCompetition's own comment) that can hang rather than reject.
@@ -649,5 +690,228 @@ describe("listMyCompetitionTrades", () => {
     });
     expect(result.data).toHaveLength(1);
     expect(result.data[0]).toMatchObject({ id: "trade_1", side: "buy" });
+  });
+});
+
+// arena-update Phase 1 item 1.
+describe("computeTradeStatsForEntry - pure FIFO trade stats", () => {
+  function trade(side: "buy" | "sell", qty: number, fillPricePaise: number, filledAt: string) {
+    return { side, qty, fillPricePaise, filledAt: new Date(filledAt) };
+  }
+
+  it("returns all-null/zero for no trades", () => {
+    expect(computeTradeStatsForEntry([])).toEqual({
+      tradesCount: 0,
+      avgBuyPricePaise: null,
+      bestTradePct: null,
+      winRatePct: null,
+      avgHoldHours: null,
+    });
+  });
+
+  it("computes avgBuyPricePaise as a simple average across every buy, null win-rate/best-trade/hold-time with no sells", () => {
+    const trades = [
+      trade("buy", 10, 1000, "2026-10-01T00:00:00.000Z"),
+      trade("buy", 10, 2000, "2026-10-02T00:00:00.000Z"),
+    ];
+
+    const stats = computeTradeStatsForEntry(trades);
+
+    expect(stats.tradesCount).toBe(2);
+    expect(stats.avgBuyPricePaise).toBe(1500); // (10*1000 + 10*2000) / 20
+    expect(stats.bestTradePct).toBeNull();
+    expect(stats.winRatePct).toBeNull();
+    expect(stats.avgHoldHours).toBeNull();
+  });
+
+  it("matches a sell FIFO against the earliest buy lot, not the weighted average", () => {
+    const trades = [
+      trade("buy", 5, 1000, "2026-10-01T00:00:00.000Z"), // oldest lot
+      trade("buy", 5, 2000, "2026-10-02T00:00:00.000Z"),
+      trade("sell", 5, 1200, "2026-10-03T00:00:00.000Z"), // matches the FIRST lot (1000), not the 1500 weighted average
+    ];
+
+    const stats = computeTradeStatsForEntry(trades);
+
+    // (1200*5 - 1000*5) / (1000*5) = 20%
+    expect(stats.bestTradePct).toBe(20);
+    expect(stats.winRatePct).toBe(100);
+    expect(stats.avgHoldHours).toBe(48); // Oct 1 00:00 -> Oct 3 00:00
+  });
+
+  it("reports winRatePct and bestTradePct across multiple sells, and qty-weights avgHoldHours across a sell that spans two lots", () => {
+    const trades = [
+      trade("buy", 5, 1000, "2026-10-01T00:00:00.000Z"),
+      trade("buy", 5, 1000, "2026-10-03T00:00:00.000Z"),
+      trade("sell", 3, 900, "2026-10-04T00:00:00.000Z"), // a loss: (900-1000)/1000 = -10%
+      trade("sell", 7, 1500, "2026-10-05T00:00:00.000Z"), // spans the remaining 2 of lot 1 (held 4d) + 5 of lot 2 (held 2d)
+    ];
+
+    const stats = computeTradeStatsForEntry(trades);
+
+    expect(stats.tradesCount).toBe(4);
+    expect(stats.winRatePct).toBe(50); // 1 of 2 sells profitable
+    // best trade: the second sell, (1500*7 - 1000*7)/(1000*7) = 50%
+    expect(stats.bestTradePct).toBe(50);
+    // qty-weighted hold hours: (3*96[sell1] + 2*96[sell2,lot1] + 5*48[sell2,lot2]) / 10
+    // sell1: Oct1->Oct4 = 72h over qty 3; sell2 lot1 remainder (2 units): Oct1->Oct5 = 96h; sell2 lot2 (5 units): Oct3->Oct5 = 48h
+    const expected = (3 * 72 + 2 * 96 + 5 * 48) / 10;
+    expect(stats.avgHoldHours).toBeCloseTo(expected, 2);
+  });
+});
+
+describe("getCompetitionLeaderboard - row expansion", () => {
+  beforeEach(() => {
+    mockGetCurrentCompetition.mockResolvedValue(competitionRow());
+    mockGetInstrumentById.mockResolvedValue({ id: "inst_1", symbol: "TST", exchange: "NSE", name: "Test Co" });
+    mockGetRelayPrice.mockResolvedValue({ pricePaise: 1200, ts: Date.now() });
+    mockGetHandlesForUserIds.mockResolvedValue(new Map());
+  });
+
+  it("attaches tradesCount/avgBuyPricePaise/etc to each returned row, fed only that row's own entry's trades", async () => {
+    mockListEntriesForCompetition.mockResolvedValue([
+      entryRow({ id: "entry_1", userId: "user_1", cashPaise: 9_000_000, qtyHeld: 100, avgPricePaise: 1000 }),
+      entryRow({ id: "entry_2", userId: "user_2", cashPaise: 10_000_000, qtyHeld: 0, avgPricePaise: 0 }),
+    ]);
+    mockListTradesForEntries.mockResolvedValueOnce([
+      { entryId: "entry_1", side: "buy", qty: 100, fillPricePaise: 1000, filledAt: new Date("2026-10-01T00:00:00.000Z") },
+    ]);
+
+    const result = await getCompetitionLeaderboard(USER);
+
+    expect(mockListTradesForEntries).toHaveBeenCalledWith(expect.arrayContaining(["entry_1", "entry_2"]));
+    const row1 = result!.rows.find((r) => r.userId === "user_1")!;
+    expect(row1.tradesCount).toBe(1);
+    expect(row1.avgBuyPricePaise).toBe(1000);
+    const row2 = result!.rows.find((r) => r.userId === "user_2")!;
+    expect(row2.tradesCount).toBe(0);
+    expect(row2.avgBuyPricePaise).toBeNull();
+  });
+
+  it("fetches trades for the caller's own row too when it falls outside the top 50", async () => {
+    const entries = Array.from({ length: 60 }, (_, i) =>
+      entryRow({ id: `entry_${i}`, userId: `user_${i}`, cashPaise: 10_000_000 - i, qtyHeld: 0, avgPricePaise: 0 }),
+    );
+    mockListEntriesForCompetition.mockResolvedValue(entries);
+    mockListTradesForEntries.mockResolvedValueOnce([]);
+
+    const result = await getCompetitionLeaderboard({ id: "user_59" });
+
+    const calledWith = mockListTradesForEntries.mock.calls[0]![0] as string[];
+    expect(calledWith).toContain("entry_59"); // the caller's own entry, appended past the top-50 window
+    expect(result!.rows.at(-1)).toMatchObject({ userId: "user_59", isSelf: true });
+  });
+});
+
+// arena-update Phase 2 item 11.
+describe("updateCompetitionDraft - structural field locking", () => {
+  const NOW_UPDATE = new Date("2026-10-15T00:00:00.000Z");
+
+  it("updates every field on a still-draft competition (unchanged behavior)", async () => {
+    mockUpdateDraftCompetition.mockResolvedValueOnce(competitionRow({ status: "draft" }));
+
+    const result = await updateCompetitionDraft(
+      { id: "staff1" },
+      "comp_1",
+      { ...competitionRow(), name: { en: "New name", hi: "x", hx: "x" } },
+      META,
+      NOW_UPDATE,
+    );
+
+    expect(result.status).toBe("draft");
+    expect(mockGetCompetitionById).not.toHaveBeenCalled();
+    expect(mockLogActivity).toHaveBeenCalledWith(expect.objectContaining({ action: "competitions.updated" }));
+  });
+
+  it("updates every field on a published competition whose window hasn't started yet", async () => {
+    mockUpdateDraftCompetition.mockResolvedValueOnce(null); // not a draft
+    mockGetCompetitionById.mockResolvedValueOnce(
+      competitionRow({ status: "published", windowStart: new Date("2026-11-01T00:00:00.000Z") }),
+    );
+    mockUpdatePublishedCompetitionBeforeStart.mockResolvedValueOnce(
+      competitionRow({ status: "published", instrumentId: "inst_2" }),
+    );
+
+    const result = await updateCompetitionDraft({ id: "staff1" }, "comp_1", { ...competitionRow(), instrumentId: "inst_2" }, META, NOW_UPDATE);
+
+    expect(result.instrumentId).toBe("inst_2");
+    expect(mockUpdateCompetitionNameAndRules).not.toHaveBeenCalled();
+  });
+
+  it("rejects a structural-field change once a published competition's window has started", async () => {
+    mockUpdateDraftCompetition.mockResolvedValueOnce(null);
+    mockGetCompetitionById.mockResolvedValueOnce(
+      competitionRow({ status: "published", windowStart: new Date("2026-10-01T00:00:00.000Z") }), // already started
+    );
+
+    await expect(
+      updateCompetitionDraft({ id: "staff1" }, "comp_1", { ...competitionRow(), instrumentId: "a-different-instrument" }, META, NOW_UPDATE),
+    ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    expect(mockUpdateCompetitionNameAndRules).not.toHaveBeenCalled();
+  });
+
+  it("still allows name/rules edits once a published competition's window has started", async () => {
+    mockUpdateDraftCompetition.mockResolvedValueOnce(null);
+    const current = competitionRow({ status: "published", windowStart: new Date("2026-10-01T00:00:00.000Z") });
+    mockGetCompetitionById.mockResolvedValueOnce(current);
+    mockUpdateCompetitionNameAndRules.mockResolvedValueOnce({ ...current, rules: { en: "Updated rules", hi: "x", hx: "x" } });
+
+    const result = await updateCompetitionDraft(
+      { id: "staff1" },
+      "comp_1",
+      { ...current, rules: { en: "Updated rules", hi: "x", hx: "x" } },
+      META,
+      NOW_UPDATE,
+    );
+
+    expect(mockUpdateCompetitionNameAndRules).toHaveBeenCalledWith("comp_1", {
+      name: current.name,
+      rules: { en: "Updated rules", hi: "x", hx: "x" },
+    });
+    expect(result.rules.en).toBe("Updated rules");
+  });
+
+  it("throws NOT_FOUND when the competition doesn't exist at all", async () => {
+    mockUpdateDraftCompetition.mockResolvedValueOnce(null);
+    mockGetCompetitionById.mockResolvedValueOnce(null);
+
+    await expect(
+      updateCompetitionDraft({ id: "staff1" }, "ghost", competitionRow(), META, NOW_UPDATE),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
+// Part B (admin competitions list "unsettled" warning badge).
+describe("getUnsettledCompetitionReasons", () => {
+  it("returns an empty map for an empty input, with no query at all", async () => {
+    expect(await getUnsettledCompetitionReasons([])).toEqual(new Map());
+    expect(mockListEntriesForCompetition).not.toHaveBeenCalled();
+  });
+
+  it("labels a competition with zero entries as no_entries", async () => {
+    mockListEntriesForCompetition.mockResolvedValueOnce([]);
+
+    const result = await getUnsettledCompetitionReasons(["comp_1"]);
+
+    expect(result.get("comp_1")).toBe("no_entries");
+    expect(mockCountTradesForEntries).not.toHaveBeenCalled();
+  });
+
+  it("labels a competition where nobody met the minimum trade count as no_qualifying_entries", async () => {
+    mockListEntriesForCompetition.mockResolvedValueOnce([entryRow({ id: "e1" }), entryRow({ id: "e2" })]);
+    mockCountTradesForEntries.mockResolvedValueOnce(new Map([["e1", 1], ["e2", 2]])); // default min is 5
+
+    const result = await getUnsettledCompetitionReasons(["comp_1"]);
+
+    expect(result.get("comp_1")).toBe("no_qualifying_entries");
+  });
+
+  it("labels a competition with qualifying entries as likely_no_price (nothing else explains it staying unsettled)", async () => {
+    mockListEntriesForCompetition.mockResolvedValueOnce([entryRow({ id: "e1" })]);
+    mockCountTradesForEntries.mockResolvedValueOnce(new Map([["e1", 10]]));
+
+    const result = await getUnsettledCompetitionReasons(["comp_1"]);
+
+    expect(result.get("comp_1")).toBe("likely_no_price");
   });
 });

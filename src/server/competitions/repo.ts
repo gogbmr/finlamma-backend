@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gt, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { encodeCursor } from "@/lib/http";
 import { competitionEntries, competitionPrizes, competitions, competitionTrades } from "@/db/schema";
@@ -85,6 +85,21 @@ export async function countTradesForEntries(entryIds: string[], txDb: DbOrTx = d
     .where(inArray(competitionTrades.entryId, entryIds))
     .groupBy(competitionTrades.entryId);
   return new Map(rows.map((r) => [r.entryId, r.n]));
+}
+
+// arena-update Phase 1 item 1: every trade for a set of entries, oldest
+// first per entry (the order the FIFO replay in
+// src/server/competitions/service.ts's computeTradeStatsForEntry needs) -
+// one query for however many rows the leaderboard is about to render (top
+// 50 + the caller's own row), never a round trip per entry. Read-only,
+// touches no money path.
+export async function listTradesForEntries(entryIds: string[], txDb: DbOrTx = db): Promise<CompetitionTradeRow[]> {
+  if (entryIds.length === 0) return [];
+  return txDb
+    .select()
+    .from(competitionTrades)
+    .where(inArray(competitionTrades.entryId, entryIds))
+    .orderBy(asc(competitionTrades.filledAt));
 }
 
 export async function getCompetitionTradeByIdempotencyKeyTx(
@@ -341,6 +356,37 @@ export async function updateDraftCompetition(id: string, input: CompetitionDraft
     .set(input)
     .where(and(eq(competitions.id, id), eq(competitions.status, "draft")))
     .returning();
+  return row ?? null;
+}
+
+// arena-update Phase 2 item 11: a published competition whose window hasn't
+// actually started yet (published early, nothing's at stake) can still have
+// every field edited - same as a draft. Once `now >= windowStart`, this
+// WHERE clause stops matching and the caller falls through to
+// updateCompetitionRulesOnly below instead.
+export async function updatePublishedCompetitionBeforeStart(
+  id: string,
+  input: CompetitionDraftInput,
+  now: Date,
+): Promise<CompetitionRow | null> {
+  const [row] = await db
+    .update(competitions)
+    .set(input)
+    .where(and(eq(competitions.id, id), eq(competitions.status, "published"), gt(competitions.windowStart, now)))
+    .returning();
+  return row ?? null;
+}
+
+// The two fields that stay editable forever, on any competition, at any
+// time - instrument/capital/window/prizes are what need to stay fixed once
+// real entries/trades exist against them (D57/D59); name and rules text
+// are pure display copy that never affects money or the entries already in
+// play.
+export async function updateCompetitionNameAndRules(
+  id: string,
+  input: Pick<CompetitionDraftInput, "name" | "rules">,
+): Promise<CompetitionRow | null> {
+  const [row] = await db.update(competitions).set(input).where(eq(competitions.id, id)).returning();
   return row ?? null;
 }
 

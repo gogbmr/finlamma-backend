@@ -1,5 +1,22 @@
 # Status
 
+## 2026-12-07 — Competition prizes get their own, higher VM ceiling, separate from the shared MAX_REWARD_AMOUNT
+
+Recorded in full as `docs/ARCHITECTURE.md` decision D82 - summary here for the dated record, same
+convention as other decisions logged below. Supersedes D61's note (2026-09-29) that
+`PrizeBandSchema.vmAmount` was capped at the shared `MAX_REWARD_AMOUNT` - that bound was a fine
+starting point but was never sized specifically for competitions, which D58 had already identified
+as a different reward scale.
+
+**What changed**: a new, independent `MAX_COMPETITION_PRIZE_VM = 10000`
+(`src/server/competitions/schemas.ts`) now bounds `PrizeBandSchema.vmAmount` only. The shared
+`MAX_REWARD_AMOUNT` (5000, `src/server/economy/schemas.ts`) is unchanged and still governs
+`reward_rules.defaultXp`/`defaultVm` and, via the `MAX_BADGE_VM_REWARD` alias, `badges.vmReward`.
+Arena's own `MAX_ARENA_VM_AMOUNT` (`src/server/arena/schemas.ts`) was already independently
+hardcoded at 5000, not an import of the shared constant, and stays at 5000 too - owner decision,
+not an oversight. D58's reduced prize defaults (5000/2000/500 VM) are unchanged - only the ceiling
+an admin can type into a band moved.
+
 ## 2026-11-09 — Decided: this database stays test-only forever; go-live gets a separate, fresh production database
 
 Recorded in full as `docs/ARCHITECTURE.md` decision D80 - summary here for the dated record, same

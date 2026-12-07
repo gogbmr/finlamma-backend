@@ -46,6 +46,24 @@ vi.mock("@/lib/analytics", () => ({ captureEvent: () => {} }));
 // own app-ask-A10 @/lib/s3 import would otherwise pull in the real
 // @/lib/env unmocked here too, even though this test never calls it.
 vi.mock("@/lib/s3", () => ({ getSignedDownloadUrl: () => Promise.resolve(null), uploadObject: () => Promise.resolve() }));
+// arena-update Phase 1 item 6: arena/service.ts now also statically imports
+// @/server/competitions/service (getMyCompetitionStatus, used by
+// getPublicProfile elsewhere in that module, not by sendCheer) - that
+// module's own @/lib/redis import (checkRateLimit/TRADE_ORDER_RATE_LIMIT)
+// would otherwise pull in the real @/lib/env unmocked here too, same
+// reasoning as every mock above.
+vi.mock("@/server/competitions/service", () => ({ getMyCompetitionStatus: () => Promise.resolve(null) }));
+// arena-update Phase 1 item 9: same reasoning - @/server/portfolio/service
+// (used by buildLeaderboardView's myStats block, not by sendCheer)
+// statically imports @/server/market/cache, which imports @/lib/redis.
+vi.mock("@/server/portfolio/service", () => ({ getPortfolioSummary: () => Promise.resolve({ allTimePnlPaise: 0 }) }));
+// arena-update Phase 1 item 7: same reasoning - @/server/pulse-check/service
+// (used by getKheloSuggestions, not by sendCheer) statically imports
+// @/server/news/service, a deep chain with its own env-dependent imports.
+vi.mock("@/server/pulse-check/service", () => ({
+  getCurrentPulseCheck: () => Promise.resolve({ editionId: null, alreadyCompletedToday: false, vmEarnedToday: 0 }),
+  getPulseCheckScoring: () => Promise.resolve({ dailyVmCap: 0 }),
+}));
 
 const { sendCheer } = await import("./service");
 const { db } = (await import("@/db/client")) as unknown as { db: TestDb };

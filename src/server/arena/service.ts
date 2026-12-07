@@ -6,6 +6,7 @@ import {
   runWithConcurrencyLimit,
 } from "@/lib/concurrency-limit";
 import {
+  istDateStartUtc,
   istDateString,
   istWeekStartDate,
   istWeekStartUtc,
@@ -22,10 +23,11 @@ import type { requestMeta } from "@/lib/http";
 import {
   insertVmoneyLedgerEntryIfNew,
   insertXpEventIfNew,
+  listRewardRules,
   sumXpSince,
 } from "@/server/economy/repo";
 import { VM_TO_LEDGER_PAISE } from "@/server/economy/schemas";
-import { getVmIssuanceMultiplier } from "@/server/economy/service";
+import { getVmIssuanceMultiplier, previewLessonReward } from "@/server/economy/service";
 import { getLevelInfo } from "@/server/leveling/service";
 import { getQuizAccuracyTotalsForUser } from "@/server/quiz-attempts/repo";
 import { getRankTitleForLevel } from "@/server/rank-titles/service";
@@ -41,6 +43,7 @@ import type { LocalizedText } from "@/db/schema/_helpers";
 import type { AboutMeChipInput, ArenaLeagueSettingsInput } from "./schemas";
 import type { SnapshotEntry } from "./repo";
 import {
+  countBadgesForUserIds,
   countCheersReceivedSince,
   countCompletedLessonsForUserInWorld,
   countPublishedLessonsInWorld,
@@ -50,6 +53,7 @@ import {
   getAboutMeChipById,
   getCurrentWorldIdForUser,
   getLastWeekRanksForScope,
+  getLatestSettledWeekStartDate,
   getLeagueZonesForScope,
   getSelectedChipsForUser,
   getSnapshotEntryForUser,
@@ -60,24 +64,38 @@ import {
   insertLeagueSettlementIfNew,
   listActiveAboutMeChips,
   listAboutMeChips,
+  listPromotionsForWeek,
   listPublishedWorldsOrdered,
   listRecentXpEvents,
   replaceLeagueMembers,
   replaceUserChipSelection,
   sumCheerXpCreditedToday,
   sumCheerXpFromSenderToReceiverSince,
+  todayXpForUserIds,
   updateAboutMeChipRow,
   upsertLeaderboardSnapshotIfNew,
   weeklyXpByScope,
   xpByWorldInRange,
 } from "./repo";
-import { encodeScope, resolveScopeForRequest, type ArenaScope } from "./scope";
+import { encodeScope, parseScope, resolveScopeForRequest, type ArenaScope } from "./scope";
+import { getMyCompetitionStatus } from "@/server/competitions/service";
+import { getPortfolioSummary } from "@/server/portfolio/service";
+import { getCurrentPulseCheck, getPulseCheckScoring } from "@/server/pulse-check/service";
+import { getLessonProgressStatusesForUser } from "@/server/lesson-progress/repo";
+import { listPublishedLessonsForWorld } from "@/server/lessons/repo";
 
 type LeagueZone = "promote" | "safe" | "demote";
 
 export const ARENA_MIN_LEADERBOARD_POOL_SIZE_KEY =
   "arena_min_leaderboard_pool_size";
 export const DEFAULT_ARENA_MIN_LEADERBOARD_POOL_SIZE = 20;
+
+// arena-update Phase 1 item 4: a cosmetic daily pace guide shown next to
+// "gap to next world" on GET /arena/worlds - never a gate on anything
+// (same "display only, not an unlock" spirit as worlds.displayXpTarget).
+export const ARENA_DAILY_XP_TARGET_PER_LEARNER_KEY =
+  "arena_daily_xp_target_per_learner";
+export const DEFAULT_ARENA_DAILY_XP_TARGET_PER_LEARNER = 500;
 
 // AR-12: "+5 XP" per the prototype/PRODUCT_SPEC.md §3, admin-tunable rather
 // than hardcoded (same reasoning as every other reward amount in this
@@ -128,6 +146,16 @@ export type LeaderboardRowView = {
   // profile endpoint already exposes (getCurrentStreaksForUserIds, batched
   // for every row on the page in one query, never one-per-row).
   streak: number | null;
+  // arena-update Phase 1 item 3: unlocked-badge count (user_badges rows),
+  // batched for every visible row the same way streak is - never a per-row
+  // query, and never the per-badge progress-evaluator work getMyBadges does
+  // (this is a cheap count, not the full badge catalog).
+  badgeCount: number;
+  // arena-update Phase 1 item 3: XP since IST midnight today - only ever
+  // populated on GET /arena/worlds/{worldId}/leaderboard (see
+  // buildLeaderboardView's includeTodayXp param); null on every other
+  // leaderboard surface, including GET /arena/leaderboard?scope=world.
+  todayXp: number | null;
 };
 
 // docs/ARCHITECTURE.md D54: promotion (and the neutral "safe" band) are
@@ -152,6 +180,12 @@ export type LeaderboardView = {
   fallbackApplied: boolean;
   notEnoughPlayers: boolean;
   weekStartDate: string;
+  // arena-update Phase 1 item 8: the exclusive end of this settlement week
+  // (next Monday 00:00 IST) and the server's own clock at response time -
+  // together let the app render a drift-free days:hours:minutes:seconds
+  // countdown instead of trusting the device clock.
+  weekEndsAt: string;
+  serverNow: string;
   // The world this leaderboard resolved to for this learner - set whenever
   // the RESOLVED scope (not necessarily what was requested) is a world
   // scope, null for state/india/global. GET /arena/worlds/{worldId}/
@@ -167,6 +201,19 @@ export type LeaderboardView = {
   demoteCount: number;
   rows: LeaderboardRowView[];
   self: { rank: number; xp: number; rankDelta: number | null } | null;
+  // arena-update Phase 1 item 9: the Players tab's "My stats" tile - never
+  // per-row, computed once for the caller regardless of which scope was
+  // requested. lessonsCompleted is scoped to the caller's own CURRENT world
+  // (getCurrentWorldIdForUser), not whatever scope this response resolved
+  // to. simPnlPaise reuses getPortfolioSummary's allTimePnlPaise
+  // (src/server/portfolio/service.ts) - the real trading simulator's
+  // all-time P&L (holdings/orders), NOT the Monthly Competition's isolated
+  // sandbox - no new table.
+  myStats: {
+    lessonsCompleted: number;
+    quizAccuracyPct: number | null;
+    simPnlPaise: number;
+  };
   // App asks batch, item A6: what this week's settlement would pay for
   // each zone outcome - the exact admin-tunable settings
   // settleArenaLeaguesForWeek itself reads, never a duplicated/guessed
@@ -214,6 +261,11 @@ async function buildLeaderboardView(
   weekStartUtc: Date,
   weekStartDate: string,
   minPoolSize: number,
+  // arena-update Phase 1 item 3: true only from getWorldLeaderboard (GET
+  // /arena/worlds/{worldId}/leaderboard) - every other caller (including GET
+  // /arena/leaderboard?scope=world) leaves todayXp null on every row.
+  includeTodayXp: boolean = false,
+  now: Date = new Date(),
 ): Promise<LeaderboardView> {
   const requestedRows = await weeklyXpByScope(requested, weekStartUtc);
 
@@ -259,7 +311,14 @@ async function buildLeaderboardView(
   // union of the visible rows plus a self row that may fall outside them.
   const streakUserIds = new Set(topRows.map((r) => r.userId));
   if (selfRanked) streakUserIds.add(selfRanked.userId);
-  const streaksByUser = await getCurrentStreaksForUserIds([...streakUserIds]);
+  const visibleUserIds = [...streakUserIds];
+  const streaksByUser = await getCurrentStreaksForUserIds(visibleUserIds);
+  // arena-update Phase 1 item 3: same batched-for-visible-rows shape as
+  // streak, immediately above - never a per-row query either.
+  const badgeCountsByUser = await countBadgesForUserIds(visibleUserIds);
+  const todayXpByUser = includeTodayXp
+    ? await todayXpForUserIds(visibleUserIds, istDateStartUtc(now))
+    : new Map<string, number>();
 
   const viewRows: LeaderboardRowView[] = topRows.map((r) => {
     const isSelf = r.userId === user.id;
@@ -272,6 +331,8 @@ async function buildLeaderboardView(
       zone: visibleZone(zones.get(r.userId), isSelf),
       rankDelta: rankDeltaFor(r.userId, r.rank),
       streak: streaksByUser.get(r.userId) ?? null,
+      badgeCount: badgeCountsByUser.get(r.userId) ?? 0,
+      todayXp: includeTodayXp ? (todayXpByUser.get(r.userId) ?? 0) : null,
     };
   });
 
@@ -285,6 +346,8 @@ async function buildLeaderboardView(
       zone: visibleZone(zones.get(selfRanked.userId), true),
       rankDelta: rankDeltaFor(selfRanked.userId, selfRanked.rank),
       streak: streaksByUser.get(selfRanked.userId) ?? null,
+      badgeCount: badgeCountsByUser.get(selfRanked.userId) ?? 0,
+      todayXp: includeTodayXp ? (todayXpByUser.get(selfRanked.userId) ?? 0) : null,
     });
   }
 
@@ -306,12 +369,27 @@ async function buildLeaderboardView(
   const crestBadgeIdRaw = await getSettingJson(ARENA_CREST_BADGE_ID_KEY);
   const crestBadgeId = typeof crestBadgeIdRaw === "string" ? crestBadgeIdRaw : null;
 
+  // arena-update Phase 1 item 9: "My stats" - independent of the scope
+  // this response resolved to, so computed via runWithConcurrencyLimit
+  // rather than folded into any of the scope-specific work above.
+  const myCurrentWorldId = await getCurrentWorldIdForUser(user.id);
+  const [myLessonsCompleted, myQuizAccuracy, myPortfolio] = await runWithConcurrencyLimit(
+    [
+      () => (myCurrentWorldId ? countCompletedLessonsForUserInWorld(user.id, myCurrentWorldId) : Promise.resolve(0)),
+      () => getQuizAccuracyTotalsForUser(user.id),
+      () => getPortfolioSummary(user.id),
+    ],
+    DB_CONCURRENCY_LIMIT,
+  );
+
   return {
     requestedScope: encodeScope(requested),
     scope: encodeScope(resolution.resolved),
     fallbackApplied: resolution.fallbackFrom !== null,
     notEnoughPlayers: resolution.notEnoughPlayers,
     weekStartDate,
+    weekEndsAt: new Date(weekStartUtc.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+    serverNow: now.toISOString(),
     world,
     poolSize: rows.length,
     promoteCount: zoneN,
@@ -324,6 +402,12 @@ async function buildLeaderboardView(
           rankDelta: rankDeltaFor(selfRanked.userId, selfRanked.rank),
         }
       : null,
+    myStats: {
+      lessonsCompleted: myLessonsCompleted,
+      quizAccuracyPct:
+        myQuizAccuracy.total > 0 ? Math.round((myQuizAccuracy.correct / myQuizAccuracy.total) * 100) : null,
+      simPnlPaise: myPortfolio.allTimePnlPaise,
+    },
     seasonRewards: {
       promote: { vmAmountPaise: promoteVmReward * VM_TO_LEDGER_PAISE, badgeId: crestBadgeId },
       safe: { vmAmountPaise: safeVmReward * VM_TO_LEDGER_PAISE, badgeId: null },
@@ -379,6 +463,7 @@ export async function getWorldLeaderboard(
     weekStartUtc,
     weekStartDate,
     minPoolSize,
+    true, // arena-update Phase 1 item 3: todayXp only here
   );
 }
 
@@ -392,14 +477,29 @@ export type WorldsLeaderboardRow = {
   sparkline: { date: string; xp: number }[];
 };
 
+export type WorldsLeaderboardSelf = {
+  worldId: string;
+  rank: number;
+  // arena-update Phase 1 item 4: this learner's own weekly XP (the same
+  // total xpByWorldInRange already folds into their world's xp above) -
+  // "my contribution" to that world total.
+  myContributionXp: number;
+  // XP gap to overtake the world ranked just above mine, null when mine is
+  // already #1 (nothing to overtake).
+  gapToNextWorldXp: number | null;
+  // A cosmetic admin-set daily pace guide (settings_kv), never a gate.
+  dailyTargetXp: number;
+};
+
 // AR-04/05: the World-battle strip + full table. Ranked by total weekly XP
 // (PRODUCT_SPEC.md §3's "XP per world and XP-per-member so small worlds can
 // compete" is what xpPerMember surfaces alongside the raw total). A world
 // with zero current members this week is omitted rather than shown at 0 -
 // there's nothing to rank.
-export async function getWorldsLeaderboard(): Promise<{
+export async function getWorldsLeaderboard(user: { id: string }): Promise<{
   weekStartDate: string;
   worlds: WorldsLeaderboardRow[];
+  self: WorldsLeaderboardSelf | null;
 }> {
   const { weekStartUtc, weekStartDate } = await weekContext();
   const previousWeekStartUtc = new Date(
@@ -437,29 +537,145 @@ export async function getWorldsLeaderboard(): Promise<{
     })
     .sort((a, b) => b.xp - a.xp);
 
-  return { weekStartDate, worlds: rows };
+  // arena-update Phase 1 item 4: sequential (not a bare Promise.all of 3+
+  // DB-querying calls, CLAUDE.md rule 15) - myWorldId, myContributionXp and
+  // the settings read each hit the DB.
+  const myWorldId = await getCurrentWorldIdForUser(user.id);
+  const myIndex = myWorldId ? rows.findIndex((r) => r.worldId === myWorldId) : -1;
+  let self: WorldsLeaderboardSelf | null = null;
+  if (myWorldId && myIndex !== -1) {
+    const myContributionXp = await sumXpSince(user.id, weekStartUtc);
+    const dailyTargetXp = await getSettingNumber(
+      ARENA_DAILY_XP_TARGET_PER_LEARNER_KEY,
+      DEFAULT_ARENA_DAILY_XP_TARGET_PER_LEARNER,
+    );
+    self = {
+      worldId: myWorldId,
+      rank: myIndex + 1,
+      myContributionXp,
+      gapToNextWorldXp: myIndex > 0 ? rows[myIndex - 1]!.xp - rows[myIndex]!.xp : null,
+      dailyTargetXp,
+    };
+  }
+
+  return { weekStartDate, worlds: rows, self };
 }
 
+export type ActivityFeedKind = "lesson" | "quiz" | "pulse" | "cheer" | "promotion" | "world_change" | "other";
+
 export type ActivityFeedItem = {
+  kind: ActivityFeedKind;
   handle: LocalizedText | null;
-  amount: number;
+  amount: number | null;
+  worldName: LocalizedText | null;
+  deltaPct: number | null;
   createdAt: string;
 };
 
-// AR-03: a live-feeling marquee of recent XP credits. The handle only (D73),
-// same as every other Arena surface.
+// arena-update Phase 1 item 5: maps an xp_events row's sourceType + joined
+// reward_rules.activityKind down to the ticker's small kind enum. 'cheer'
+// is read off sourceType directly (a cheer's ruleId is always null, see
+// sendCheer). 'pulse' never actually fires today - Pulse Check pays VM
+// only, never XP (docs/ARCHITECTURE.md D51, reward_activity_kind's own
+// comment on "pulse_check") - mapped anyway so this stays correct the
+// instant that ever changes, rather than silently miscategorizing it as
+// "other".
+function xpEventKind(sourceType: string, activityKind: string | null): ActivityFeedKind {
+  if (sourceType === "cheer") return "cheer";
+  if (activityKind === "quiz" || activityKind === "boss_quiz") return "quiz";
+  if (activityKind === "video" || activityKind === "story" || activityKind === "role_play" || activityKind === "ai_chat") return "lesson";
+  if (activityKind === "pulse_check") return "pulse";
+  return "other";
+}
+
+// AR-03: a live-feeling marquee of recent activity. No new table: composed
+// from xp_events (every lesson/quiz/cheer/other XP credit), league_settlements
+// (promote-zone payouts for the latest settled week, once any exist - see
+// STEP 0's Arena diagnosis for why that's 0 rows in every environment this
+// was checked against today), and world_xp_snapshots (the same week-over-
+// week deltaPct the Worlds leaderboard itself computes). Merged by
+// createdAt desc and capped at the existing limit - never more DB-expensive
+// than the single query this endpoint used to run, since the two new
+// sources are each small and bounded (promotions: at most one row per
+// learner per scope per week; world changes: at most one per published
+// world).
 export async function getActivityFeed(): Promise<{
   items: ActivityFeedItem[];
 }> {
-  const rows = await listRecentXpEvents(ACTIVITY_FEED_LIMIT);
-  const handles = await getHandlesForUserIds(rows.map((r) => r.userId));
-  return {
-    items: rows.map((r) => ({
-      handle: handles.get(r.userId) ?? null,
-      amount: r.amount,
-      createdAt: r.createdAt.toISOString(),
-    })),
-  };
+  const xpRows = await listRecentXpEvents(ACTIVITY_FEED_LIMIT);
+
+  const latestSettledWeek = await getLatestSettledWeekStartDate();
+  const promotionRows = latestSettledWeek
+    ? await listPromotionsForWeek(latestSettledWeek, ACTIVITY_FEED_LIMIT)
+    : [];
+
+  const now = new Date();
+  const weekStartUtc = istWeekStartUtc(now);
+  const previousWeekStartUtc = new Date(weekStartUtc.getTime() - 7 * 24 * 60 * 60 * 1000);
+  // 3 DB-querying calls - runWithConcurrencyLimit, not a bare Promise.all
+  // (CLAUDE.md rule 15).
+  const [thisWeekWorldXp, lastWeekWorldXp, publishedWorlds] = await runWithConcurrencyLimit(
+    [
+      () => xpByWorldInRange(weekStartUtc),
+      () => xpByWorldInRange(previousWeekStartUtc, weekStartUtc),
+      () => listPublishedWorldsOrdered(),
+    ],
+    DB_CONCURRENCY_LIMIT,
+  );
+  const titleByWorld = new Map(publishedWorlds.map((w) => [w.id, w.title]));
+  const lastWeekByWorld = new Map(lastWeekWorldXp.map((w) => [w.worldId, w.xp]));
+  const worldChangeItems: ActivityFeedItem[] = thisWeekWorldXp
+    .filter((w) => titleByWorld.has(w.worldId))
+    .map((w) => {
+      const previous = lastWeekByWorld.get(w.worldId) ?? 0;
+      const deltaPct = previous > 0 ? Math.round(((w.xp - previous) / previous) * 100) : null;
+      return {
+        kind: "world_change" as const,
+        handle: null,
+        amount: null,
+        worldName: titleByWorld.get(w.worldId)!,
+        deltaPct,
+        createdAt: now.toISOString(),
+      };
+    })
+    .filter((item) => item.deltaPct !== null);
+
+  const userIdsNeedingHandles = [...xpRows.map((r) => r.userId), ...promotionRows.map((r) => r.userId)];
+  const handles = await getHandlesForUserIds(userIdsNeedingHandles);
+
+  const xpItems: ActivityFeedItem[] = xpRows.map((r) => ({
+    kind: xpEventKind(r.sourceType, r.activityKind),
+    handle: handles.get(r.userId) ?? null,
+    amount: r.amount,
+    worldName: null,
+    deltaPct: null,
+    createdAt: r.createdAt.toISOString(),
+  }));
+
+  // Capped at ACTIVITY_FEED_LIMIT rows, but still routed through
+  // runWithConcurrencyLimit rather than a bare Promise.all - this can exceed
+  // 2 concurrent DB-querying calls (CLAUDE.md rule 15).
+  const promotionItems: ActivityFeedItem[] = await runWithConcurrencyLimit(
+    promotionRows.map((p) => async () => {
+      const scope = parseScope(p.scope);
+      const worldName = scope?.kind === "world" ? await getWorldTitleById(scope.worldId) : null;
+      return {
+        kind: "promotion" as const,
+        handle: handles.get(p.userId) ?? null,
+        amount: null,
+        worldName,
+        deltaPct: null,
+        createdAt: p.createdAt.toISOString(),
+      };
+    }),
+    DB_CONCURRENCY_LIMIT,
+  );
+
+  const items = [...xpItems, ...promotionItems, ...worldChangeItems]
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    .slice(0, ACTIVITY_FEED_LIMIT);
+
+  return { items };
 }
 
 export type SendCheerResult = {
@@ -801,6 +1017,11 @@ export type PublicProfileView = {
     completedLessons: number;
     totalLessons: number;
   } | null;
+  // arena-update Phase 1 item 6: reuses getMyCompetitionStatus (already
+  // written generically against a userId, not "the caller") against the
+  // target's own id. Null if there's no active competition, or this
+  // learner hasn't entered it.
+  competitionRoiBps: number | null;
 };
 
 // AR-20's public player profile bottom sheet - opened by any OTHER learner
@@ -827,6 +1048,7 @@ export async function getPublicProfile(
     chips,
     currentWorldId,
     weekXp,
+    competitionStatus,
   ] = await runWithConcurrencyLimit(
     [
       () => getHandlesForUserIds([targetUserId]),
@@ -837,6 +1059,7 @@ export async function getPublicProfile(
       () => getSelectedChipsForUser(targetUserId),
       () => getCurrentWorldIdForUser(targetUserId),
       () => sumXpSince(targetUserId, weekStartUtc),
+      () => getMyCompetitionStatus({ id: targetUserId }),
     ],
     DB_CONCURRENCY_LIMIT,
   );
@@ -885,6 +1108,83 @@ export async function getPublicProfile(
         ? Math.round((quizAccuracy.correct / quizAccuracy.total) * 100)
         : null,
     currentWorld,
+    competitionRoiBps: competitionStatus?.entered ? competitionStatus.roiPctBasisPoints : null,
+  };
+}
+
+// --- Khelo (arena-update Phase 1 item 7) ---
+
+export type KheloNextLesson = {
+  lessonId: string;
+  title: LocalizedText;
+  worldId: string;
+  xpReward: number | null;
+  lessonsRemainingInWorld: number;
+};
+
+export type KheloPulseCheck = {
+  state: "startable" | "completed" | "not_ready";
+  rewardKind: "vm";
+  vmRemainingToday: number;
+};
+
+// Server-composed "what should I do next" suggestions - no new table, no
+// hardcoded numbers: the lesson suggestion reuses the exact same
+// previewLessonReward/reward_rules path GET /worlds/{id}/lessons already
+// uses for its own reward preview, and the Pulse Check suggestion reuses
+// getCurrentPulseCheck/getPulseCheckScoring as-is (the same fields the
+// Pulse Check tab itself reads) rather than recomputing anything.
+export async function getKheloSuggestions(user: { id: string }): Promise<{
+  nextLesson: KheloNextLesson | null;
+  pulseCheck: KheloPulseCheck;
+}> {
+  const worldId = await getCurrentWorldIdForUser(user.id);
+  let nextLesson: KheloNextLesson | null = null;
+
+  if (worldId) {
+    const publishedLessons = await listPublishedLessonsForWorld(worldId);
+    if (publishedLessons.length > 0) {
+      const statuses = await getLessonProgressStatusesForUser(
+        user.id,
+        publishedLessons.map((l) => l.id),
+      );
+      const completedCount = publishedLessons.filter((l) => statuses.get(l.id) === "completed").length;
+      const next = publishedLessons.find((l) => statuses.get(l.id) !== "completed");
+
+      if (next) {
+        const rules = await listRewardRules();
+        const multiplier = await getVmIssuanceMultiplier();
+        const ruleByActivityKind = new Map(rules.map((r) => [r.activityKind, r]));
+        const preview = previewLessonReward(next, ruleByActivityKind, multiplier);
+        nextLesson = {
+          lessonId: next.id,
+          title: next.title,
+          worldId,
+          xpReward: preview?.xpReward ?? null,
+          lessonsRemainingInWorld: publishedLessons.length - completedCount,
+        };
+      }
+    }
+  }
+
+  const [currentPulseCheck, scoring] = await Promise.all([
+    getCurrentPulseCheck(user.id),
+    getPulseCheckScoring(),
+  ]);
+  const pulseCheckState: KheloPulseCheck["state"] =
+    currentPulseCheck.editionId === null
+      ? "not_ready"
+      : currentPulseCheck.alreadyCompletedToday
+        ? "completed"
+        : "startable";
+
+  return {
+    nextLesson,
+    pulseCheck: {
+      state: pulseCheckState,
+      rewardKind: "vm",
+      vmRemainingToday: Math.max(0, scoring.dailyVmCap - currentPulseCheck.vmEarnedToday),
+    },
   };
 }
 
@@ -901,6 +1201,13 @@ export const DEFAULT_ARENA_LEAGUE_WEEKLY_VM_CAP = 500;
 // one up, in which case settlement pays VM but skips the crest rather than
 // failing the whole payout over a missing configuration.
 export const ARENA_CREST_BADGE_ID_KEY = "arena_crest_badge_id";
+
+// arena-update Phase 2 item 10: stored/admin-editable from this point on,
+// but computeZonesForRankedList (below) still hardcodes Math.round(n/4) -
+// this setting has no effect on settlement yet, by explicit instruction,
+// pending a separate review of that function.
+export const ARENA_LEAGUE_ZONE_PCT_KEY = "arena_league_zone_pct";
+export const DEFAULT_ARENA_LEAGUE_ZONE_PCT = 25;
 
 const ZONE_VALUE: Record<LeagueZone, number> = {
   promote: 2,
@@ -1114,6 +1421,9 @@ export async function getArenaLeagueSettingsForAdmin(): Promise<ArenaLeagueSetti
     weeklyVmCap,
     cheerWeeklySenderReceiverCap,
     crestBadgeIdRaw,
+    zonePct,
+    minLeaderboardPoolSize,
+    dailyXpTargetPerLearner,
   ] = await runWithConcurrencyLimit(
     [
       () =>
@@ -1137,6 +1447,17 @@ export async function getArenaLeagueSettingsForAdmin(): Promise<ArenaLeagueSetti
           DEFAULT_CHEER_WEEKLY_SENDER_RECEIVER_CAP,
         ),
       () => getSettingJson(ARENA_CREST_BADGE_ID_KEY),
+      () => getSettingNumber(ARENA_LEAGUE_ZONE_PCT_KEY, DEFAULT_ARENA_LEAGUE_ZONE_PCT),
+      () =>
+        getSettingNumber(
+          ARENA_MIN_LEADERBOARD_POOL_SIZE_KEY,
+          DEFAULT_ARENA_MIN_LEADERBOARD_POOL_SIZE,
+        ),
+      () =>
+        getSettingNumber(
+          ARENA_DAILY_XP_TARGET_PER_LEARNER_KEY,
+          DEFAULT_ARENA_DAILY_XP_TARGET_PER_LEARNER,
+        ),
     ],
     DB_CONCURRENCY_LIMIT,
   );
@@ -1146,6 +1467,9 @@ export async function getArenaLeagueSettingsForAdmin(): Promise<ArenaLeagueSetti
     weeklyVmCap,
     cheerWeeklySenderReceiverCap,
     crestBadgeId: typeof crestBadgeIdRaw === "string" ? crestBadgeIdRaw : null,
+    zonePct,
+    minLeaderboardPoolSize,
+    dailyXpTargetPerLearner,
   };
 }
 
@@ -1187,6 +1511,25 @@ export async function updateArenaLeagueSettingsForAdmin(
           ARENA_CREST_BADGE_ID_KEY,
           input.crestBadgeId,
           "Badge id awarded for the Arena promote-zone crest",
+        ),
+      () =>
+        setSettingJson(
+          ARENA_LEAGUE_ZONE_PCT_KEY,
+          input.zonePct,
+          "Arena league promote/demote zone size, as a % of pool size - NOT YET wired into " +
+            "computeZonesForRankedList, which still hardcodes 25% (Math.round(n/4)).",
+        ),
+      () =>
+        setSettingJson(
+          ARENA_MIN_LEADERBOARD_POOL_SIZE_KEY,
+          input.minLeaderboardPoolSize,
+          "Arena: minimum pool size for a scope to settle at all (D52 privacy floor)",
+        ),
+      () =>
+        setSettingJson(
+          ARENA_DAILY_XP_TARGET_PER_LEARNER_KEY,
+          input.dailyXpTargetPerLearner,
+          "Arena Worlds tab: cosmetic daily XP pace guide, never a gate",
         ),
     ],
     DB_CONCURRENCY_LIMIT,

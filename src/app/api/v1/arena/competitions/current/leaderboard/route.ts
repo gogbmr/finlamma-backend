@@ -12,9 +12,10 @@ registry.registerPath({
   description:
     "Every entrant ranked live by ROI% (top 50, plus the caller's own row if they'd otherwise " +
     "fall outside that window - same shape as GET /arena/leaderboard). The handle only (D73). " +
-    "Row expansion (best trade, win rate, avg hold time) isn't built yet - a fast-follow, " +
-    "same as the Worlds/Players ladders' own AR-10 row expansion. Null when there's no active " +
-    "competition right now.",
+    "Each row also carries tradesCount/avgBuyPricePaise/bestTradePct/winRatePct/avgHoldHours, " +
+    "derived from a FIFO replay of that entry's own trades (a separate, display-only cost basis " +
+    "from the weighted-average one ROI/settlement actually use) - null wherever there's nothing " +
+    "to compute yet. Null when there's no active competition right now.",
   tags: ["Arena"],
   security: [{ bearerAuth: [] }],
   responses: {

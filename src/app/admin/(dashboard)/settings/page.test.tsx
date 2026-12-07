@@ -49,6 +49,9 @@ vi.mock("@/server/arena/service", () => ({
       weeklyVmCap: 500,
       cheerWeeklySenderReceiverCap: 15,
       crestBadgeId: null,
+      zonePct: 25,
+      minLeaderboardPoolSize: 20,
+      dailyXpTargetPerLearner: 500,
     }),
 }));
 vi.mock("@/server/badges/service", () => ({ getBadgeEditorData: () => Promise.resolve([]) }));

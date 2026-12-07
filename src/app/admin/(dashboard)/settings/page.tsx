@@ -85,7 +85,11 @@ async function EconomyManagedSettings() {
   return (
     <>
       <EconomySettingsEditor rewardRules={rewardRules} vmIssuanceMultiplier={vmIssuanceMultiplier} />
-      <ArenaLeagueSettingsEditor settings={arenaLeagueSettings} externalBadges={externalBadges} />
+      <ArenaLeagueSettingsEditor
+        settings={arenaLeagueSettings}
+        externalBadges={externalBadges}
+        vmIssuanceMultiplier={vmIssuanceMultiplier}
+      />
     </>
   );
 }

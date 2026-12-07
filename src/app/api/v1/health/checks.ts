@@ -12,7 +12,8 @@ import { listPublishedLessonsByWorldId } from "@/server/lessons/repo";
 import { getMarketDataProviderKind } from "@/server/market/provider";
 import { getPushProviderKind } from "@/server/notifications/provider";
 import { getLessonFlowScoringSettings } from "@/server/settings/service";
-import { getOrCreateMarketControls } from "@/server/trading/repo";
+import { getOrCreateMarketControls, listActiveInstruments } from "@/server/trading/repo";
+import { getRelayPrice } from "@/server/trading/relay-price";
 import { listPublishedWorlds } from "@/server/worlds/repo";
 // Bundled at build time (resolveJsonModule) so this file is self-contained
 // in the deployed serverless function - a runtime fs.readFileSync of
@@ -240,5 +241,38 @@ export async function checkTradingHalt(): Promise<"ok" | "active"> {
   } catch (err) {
     logInternalError("health.trading_halt_check_failed", err);
     return "ok";
+  }
+}
+
+export type RelayPriceFreshness = { symbol: string; exchange: string; ageSeconds: number | null };
+
+// arena-update Phase 3 item 2: read-only visibility into whether the market
+// relay (a separate repo/deployment, docs/ARCHITECTURE.md D40) is actually
+// writing fresh px:<SYMBOL>:NSE keys right now - nothing anywhere else in
+// this codebase checks that (confirmed by STEP 0's Arena diagnosis: a
+// competition can sit unsettled for days with zero signal). Checks a FEW
+// known symbols (the first 3 active instruments, deterministic by symbol),
+// never all of them - this is a diagnostic sample, not a full relay-health
+// sweep. `ageSeconds: null` means the key is missing/expired (the relay
+// never wrote it, or its own TTL - D40's recommended `EX 120` - already
+// expired it); getRelayPrice itself can't distinguish "never written" from
+// "expired" from "Redis unreachable", so neither can this.
+export async function checkRelayPriceFreshness(): Promise<RelayPriceFreshness[]> {
+  try {
+    const sample = (await listActiveInstruments()).slice(0, 3);
+    const nowMs = Date.now();
+    const results: RelayPriceFreshness[] = [];
+    for (const instrument of sample) {
+      const price = await getRelayPrice(instrument.symbol, instrument.exchange);
+      results.push({
+        symbol: instrument.symbol,
+        exchange: instrument.exchange,
+        ageSeconds: price ? Math.round((nowMs - price.ts) / 1000) : null,
+      });
+    }
+    return results;
+  } catch (err) {
+    logInternalError("health.relay_price_freshness_check_failed", err);
+    return [];
   }
 }

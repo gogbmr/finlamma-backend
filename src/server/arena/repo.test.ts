@@ -7,11 +7,13 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import {
+  badges,
   cheers,
   leaderboardSnapshots,
   lessonProgress,
   lessons,
   mentors,
+  userBadges,
   users,
   worldXpSnapshots,
   worlds,
@@ -24,21 +26,25 @@ import { uniqueClerkUserId } from "@/test/fixtures";
 vi.mock("@/db/client", async () => ({ db: await createTestDb() }));
 
 const {
+  countBadgesForUserIds,
   countCheersReceivedSince,
   deleteAboutMeChipRow,
   ensureLeague,
   getCurrentWorldIdForUser,
   getLastWeekRanksForScope,
+  getLatestSettledWeekStartDate,
   getLeagueZonesForScope,
   getSelectedChipsForUser,
   getSnapshotEntryForUser,
   insertAboutMeChip,
   insertCheerIfNew,
   insertLeagueSettlementIfNew,
+  listPromotionsForWeek,
   replaceLeagueMembers,
   replaceUserChipSelection,
   sumCheerXpCreditedToday,
   sumCheerXpFromSenderToReceiverSince,
+  todayXpForUserIds,
   upsertLeaderboardSnapshotIfNew,
   upsertWorldXpSnapshotsForDate,
   weeklyXpByScope,
@@ -505,5 +511,113 @@ describe("getSnapshotEntryForUser", () => {
     const result = await getSnapshotEntryForUser(scope, "2026-01-05", user.id);
 
     expect(result).toEqual({ rank: 8, poolSize: 240, prevRank: 20 });
+  });
+});
+
+async function makeBadge() {
+  const [badge] = await db
+    .insert(badges)
+    .values({
+      name: { en: `Badge ${uniqueKey()}`, hi: "x", hx: "x" },
+      description: { en: "x", hi: "x", hx: "x" },
+      category: "learning",
+      criteria: { type: "external", threshold: 1 },
+      vmReward: 0,
+    })
+    .returning();
+  return badge;
+}
+
+// arena-update Phase 1 item 3.
+describe("countBadgesForUserIds", () => {
+  it("counts unlocked badges per user, omitting a user with none from the map", async () => {
+    const user1 = await makeUser();
+    const user2 = await makeUser();
+    const badgeA = await makeBadge();
+    const badgeB = await makeBadge();
+    await db.insert(userBadges).values([
+      { userId: user1.id, badgeId: badgeA.id },
+      { userId: user1.id, badgeId: badgeB.id },
+    ]);
+
+    const result = await countBadgesForUserIds([user1.id, user2.id]);
+
+    expect(result.get(user1.id)).toBe(2);
+    expect(result.has(user2.id)).toBe(false);
+  });
+
+  it("returns an empty map for an empty input, with no query at all", async () => {
+    expect(await countBadgesForUserIds([])).toEqual(new Map());
+  });
+});
+
+// arena-update Phase 1 item 3.
+describe("todayXpForUserIds", () => {
+  it("sums only XP from todayStartUtc onward, per user, scoped to the given ids", async () => {
+    const user1 = await makeUser();
+    const user2 = await makeUser();
+    const other = await makeUser();
+    const todayStart = new Date("2026-10-05T00:00:00.000Z");
+    await creditXp(user1.id, 50, new Date("2026-10-05T01:00:00.000Z")); // today
+    await creditXp(user1.id, 30, new Date("2026-10-04T23:00:00.000Z")); // yesterday - excluded
+    await creditXp(user2.id, 20, new Date("2026-10-05T02:00:00.000Z")); // today
+    await creditXp(other.id, 999, new Date("2026-10-05T02:00:00.000Z")); // different user - excluded (not in ids)
+
+    const result = await todayXpForUserIds([user1.id, user2.id], todayStart);
+
+    expect(result.get(user1.id)).toBe(50);
+    expect(result.get(user2.id)).toBe(20);
+    expect(result.has(other.id)).toBe(false);
+  });
+});
+
+// arena-update Phase 1 item 5.
+describe("getLatestSettledWeekStartDate / listPromotionsForWeek", () => {
+  // Note: this file's PGlite instance is shared across every test below, not
+  // reset per-describe, so "league_settlements has 0 rows at all" isn't a
+  // state this suite can isolate - src/server/arena/service.ts's own
+  // getActivityFeed handles a genuinely null result (no settlement has ever
+  // run) by simply contributing zero promotion items to the ticker.
+  it("returns the most recent weekStartDate, and lists only promote-zone rows for that exact week", async () => {
+    // insertLeagueSettlementIfNew's first param is typed against the real
+    // (postgres-js) db client, not this file's PGlite one - same Drizzle
+    // driver-generic mismatch every call site outside a transaction hits
+    // here; a plain `as never` is the narrowest fix (PGlite's db satisfies
+    // the same Drizzle runtime interface - vi.mock swaps the whole module).
+    const txDb = db as never as Parameters<typeof insertLeagueSettlementIfNew>[0];
+    const promoted = await makeUser();
+    const safe = await makeUser();
+    await insertLeagueSettlementIfNew(txDb, {
+      userId: promoted.id,
+      weekStartDate: "2026-09-21",
+      scope: "world:w1",
+      zone: "promote",
+      xp: 500,
+      vmAwarded: 500,
+    });
+    await insertLeagueSettlementIfNew(txDb, {
+      userId: safe.id,
+      weekStartDate: "2026-09-21",
+      scope: "world:w1",
+      zone: "safe",
+      xp: 100,
+      vmAwarded: 0,
+    });
+    // An older week - must not be picked as "latest".
+    await insertLeagueSettlementIfNew(txDb, {
+      userId: promoted.id,
+      weekStartDate: "2026-09-14",
+      scope: "india",
+      zone: "promote",
+      xp: 50,
+      vmAwarded: 50,
+    });
+
+    const latest = await getLatestSettledWeekStartDate();
+    expect(latest).toBe("2026-09-21");
+
+    const promotions = await listPromotionsForWeek(latest!, 10);
+    expect(promotions).toHaveLength(1);
+    expect(promotions[0]).toMatchObject({ userId: promoted.id, scope: "world:w1" });
   });
 });

@@ -3,10 +3,16 @@ import { PageHeader } from "@/components/admin/page-header";
 import { AdminGlassBackground, glassPanel } from "@/components/admin/glass";
 import { getStaffMember } from "@/lib/auth";
 import { paginateRows, readPageParams } from "@/lib/admin/paginate";
+import { DB_CONCURRENCY_LIMIT, runWithConcurrencyLimit } from "@/lib/concurrency-limit";
 import { roleHasPermission } from "@/server/staff/repo";
 import { listAllBadges } from "@/server/badges/repo";
 import { listAllInstruments } from "@/server/trading/repo";
-import { getCompetitionSettingsForAdmin, listCompetitionsForAdminService } from "@/server/competitions/service";
+import {
+  getCompetitionSettingsForAdmin,
+  getUnsettledCompetitionReasons,
+  listCompetitionsForAdminService,
+} from "@/server/competitions/service";
+import { getVmIssuanceMultiplier } from "@/server/economy/service";
 import { CompetitionsEditor } from "./competitions-editor";
 
 type CompetitionRow = {
@@ -19,6 +25,8 @@ type CompetitionRow = {
   prizes: { rankFrom: number; rankTo: number; vmAmount: number; badgeId: string | null }[];
   rules: { en: string; hi: string; hx: string };
   status: "draft" | "published";
+  settledAt: string | null;
+  unsettledReason: "no_entries" | "no_qualifying_entries" | "likely_no_price" | null;
 };
 
 // Task 3a: same pattern as Worlds/Mentors/Badges/Rewards - see
@@ -58,12 +66,24 @@ export default async function CompetitionsPage({
     return <Forbidden message="You don't have permission to view the Monthly Competition. Only super_admin does." />;
   }
 
-  const [competitions, instruments, badges, settings] = await Promise.all([
-    listCompetitionsForAdminService(),
-    listAllInstruments(),
-    listAllBadges(),
-    getCompetitionSettingsForAdmin(),
-  ]);
+  // 4 DB-querying calls - runWithConcurrencyLimit, not a bare Promise.all
+  // (CLAUDE.md rule 15).
+  const [competitions, instruments, badges, settings, vmIssuanceMultiplier] = await runWithConcurrencyLimit(
+    [
+      () => listCompetitionsForAdminService(),
+      () => listAllInstruments(),
+      () => listAllBadges(),
+      () => getCompetitionSettingsForAdmin(),
+      () => getVmIssuanceMultiplier(),
+    ],
+    DB_CONCURRENCY_LIMIT,
+  );
+
+  const now = new Date();
+  const unsettledIds = competitions
+    .filter((c) => c.status === "published" && c.settledAt === null && c.windowEnd < now)
+    .map((c) => c.id);
+  const unsettledReasons = await getUnsettledCompetitionReasons(unsettledIds);
 
   const mappedCompetitions: CompetitionRow[] = competitions.map((c) => ({
     id: c.id,
@@ -75,6 +95,8 @@ export default async function CompetitionsPage({
     prizes: c.prizes,
     rules: c.rules,
     status: c.status,
+    settledAt: c.settledAt ? c.settledAt.toISOString() : null,
+    unsettledReason: unsettledReasons.get(c.id) ?? null,
   }));
 
   const params = searchParams ? await searchParams : {};
@@ -117,6 +139,7 @@ export default async function CompetitionsPage({
           instruments={instruments.map((i) => ({ id: i.id, symbol: i.symbol, name: i.name }))}
           badges={badges.map((b) => ({ id: b.id, name: b.name }))}
           settings={settings}
+          vmIssuanceMultiplier={vmIssuanceMultiplier}
         />
       </div>
     </AdminGlassBackground>
