@@ -21,12 +21,15 @@ const SETTINGS = {
   weeklyVmCap: 2000,
   cheerWeeklySenderReceiverCap: 100,
   crestBadgeId: null,
+  zonePct: 25,
+  minLeaderboardPoolSize: 20,
+  dailyXpTargetPerLearner: 500,
 };
 
 describe("ArenaLeagueSettingsEditor - Task 7 confirm-before-save", () => {
   it("Cancel on the confirm dialog sends nothing - the action is never called", async () => {
     const user = userEvent.setup();
-    render(<ArenaLeagueSettingsEditor settings={SETTINGS} externalBadges={[]} />);
+    render(<ArenaLeagueSettingsEditor settings={SETTINGS} externalBadges={[]} vmIssuanceMultiplier={1} />);
 
     await user.clear(screen.getByLabelText("Promote-zone reward (VM)"));
     await user.type(screen.getByLabelText("Promote-zone reward (VM)"), "900");
@@ -45,7 +48,7 @@ describe("ArenaLeagueSettingsEditor - Task 7 confirm-before-save", () => {
   it("confirming the dialog calls the action with the new value", async () => {
     mockUpdateArenaLeagueSettingsAction.mockResolvedValueOnce({ ok: true });
     const user = userEvent.setup();
-    render(<ArenaLeagueSettingsEditor settings={SETTINGS} externalBadges={[]} />);
+    render(<ArenaLeagueSettingsEditor settings={SETTINGS} externalBadges={[]} vmIssuanceMultiplier={1} />);
 
     await user.clear(screen.getByLabelText("Promote-zone reward (VM)"));
     await user.type(screen.getByLabelText("Promote-zone reward (VM)"), "900");
@@ -57,5 +60,30 @@ describe("ArenaLeagueSettingsEditor - Task 7 confirm-before-save", () => {
     expect(mockUpdateArenaLeagueSettingsAction).toHaveBeenCalledWith(
       expect.objectContaining({ promoteVmReward: 900 }),
     );
+  });
+});
+
+// arena-update Phase 2 item 10.
+describe("ArenaLeagueSettingsEditor - effective payout preview", () => {
+  it("shows the multiplier-applied amount, with no clamp warning when under the weekly cap", () => {
+    render(<ArenaLeagueSettingsEditor settings={SETTINGS} externalBadges={[]} vmIssuanceMultiplier={1.5} />);
+
+    // promoteVmReward 500 x 1.5 = 750, well under the 2000 weekly cap.
+    expect(screen.getByText("750 VM")).toBeInTheDocument();
+    expect(screen.queryByText(/clamped from/)).not.toBeInTheDocument();
+  });
+
+  it("warns when the weekly cap clamps the previewed payout", () => {
+    render(
+      <ArenaLeagueSettingsEditor
+        settings={{ ...SETTINGS, weeklyVmCap: 400 }}
+        externalBadges={[]}
+        vmIssuanceMultiplier={1.5}
+      />,
+    );
+
+    // promoteVmReward 500 x 1.5 = 750, clamped down to the 400 weekly cap.
+    expect(screen.getByText("400 VM")).toBeInTheDocument();
+    expect(screen.getByText(/clamped from 750/)).toBeInTheDocument();
   });
 });

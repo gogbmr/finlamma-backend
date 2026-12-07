@@ -105,6 +105,90 @@ describe("happy path", () => {
     expect(mockCreateCompetitionDraft).not.toHaveBeenCalled();
   });
 
+  // arena-update Phase 2 item 11.
+  it("rejects a window shorter than 1 day", async () => {
+    const result = await createCompetitionDraftAction({
+      ...VALID_DRAFT_INPUT,
+      windowStart: "2026-10-01T00:00:00.000Z",
+      windowEnd: "2026-10-01T12:00:00.000Z",
+    });
+
+    expect(result).toEqual({ ok: false, error: "The competition window must be at least 1 day long" });
+    expect(mockCreateCompetitionDraft).not.toHaveBeenCalled();
+  });
+
+  it("rejects prize bands that don't start at rank 1", async () => {
+    const result = await createCompetitionDraftAction({
+      ...VALID_DRAFT_INPUT,
+      prizes: [
+        { rankFrom: 2, rankTo: 3, vmAmount: 2000, badgeId: null },
+        { rankFrom: 4, rankTo: 10, vmAmount: 500, badgeId: null },
+      ],
+    });
+
+    expect(result).toEqual({ ok: false, error: "Prize bands must start at rank 1" });
+    expect(mockCreateCompetitionDraft).not.toHaveBeenCalled();
+  });
+
+  it("rejects prize bands with a gap", async () => {
+    const result = await createCompetitionDraftAction({
+      ...VALID_DRAFT_INPUT,
+      prizes: [
+        { rankFrom: 1, rankTo: 1, vmAmount: 5000, badgeId: null },
+        { rankFrom: 3, rankTo: 10, vmAmount: 500, badgeId: null }, // skips rank 2
+      ],
+    });
+
+    expect(result.ok).toBe(false);
+    expect(mockCreateCompetitionDraft).not.toHaveBeenCalled();
+  });
+
+  it("rejects overlapping prize bands", async () => {
+    const result = await createCompetitionDraftAction({
+      ...VALID_DRAFT_INPUT,
+      prizes: [
+        { rankFrom: 1, rankTo: 3, vmAmount: 5000, badgeId: null },
+        { rankFrom: 2, rankTo: 10, vmAmount: 500, badgeId: null }, // overlaps ranks 2-3
+      ],
+    });
+
+    expect(result.ok).toBe(false);
+    expect(mockCreateCompetitionDraft).not.toHaveBeenCalled();
+  });
+
+  // arena-update Phase 3 item 1: competitions get their own, higher VM
+  // ceiling (MAX_COMPETITION_PRIZE_VM = 10000) than reward_rules/badges/
+  // Arena (all still MAX_REWARD_AMOUNT = 5000, unchanged).
+  it("accepts a prize band up to MAX_COMPETITION_PRIZE_VM (10000), above the shared MAX_REWARD_AMOUNT", async () => {
+    mockCreateCompetitionDraft.mockResolvedValueOnce({ id: COMPETITION_ID });
+
+    const result = await createCompetitionDraftAction({
+      ...VALID_DRAFT_INPUT,
+      prizes: [
+        { rankFrom: 1, rankTo: 1, vmAmount: 10_000, badgeId: null },
+        { rankFrom: 2, rankTo: 3, vmAmount: 2000, badgeId: null },
+        { rankFrom: 4, rankTo: 10, vmAmount: 500, badgeId: null },
+      ],
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(mockCreateCompetitionDraft).toHaveBeenCalled();
+  });
+
+  it("rejects a prize band above MAX_COMPETITION_PRIZE_VM (10000)", async () => {
+    const result = await createCompetitionDraftAction({
+      ...VALID_DRAFT_INPUT,
+      prizes: [
+        { rankFrom: 1, rankTo: 1, vmAmount: 10_001, badgeId: null },
+        { rankFrom: 2, rankTo: 3, vmAmount: 2000, badgeId: null },
+        { rankFrom: 4, rankTo: 10, vmAmount: 500, badgeId: null },
+      ],
+    });
+
+    expect(result.ok).toBe(false);
+    expect(mockCreateCompetitionDraft).not.toHaveBeenCalled();
+  });
+
   it("updateCompetitionDraftAction updates and revalidates", async () => {
     mockUpdateCompetitionDraft.mockResolvedValueOnce({ id: COMPETITION_ID });
 

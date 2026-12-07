@@ -319,7 +319,9 @@ skill for the full idempotency/reversal design)
   never V Money, renamed from an earlier `virtual_capital_vm` before any code existed specifically
   to avoid reading as a VM grant, see `docs/ARCHITECTURE.md` D57 — window_start, window_end, prizes
   jsonb — V Money / badge / coupon only, **never real currency**, admin-set per competition, capped
-  per band at `MAX_REWARD_AMOUNT` — and rules jsonb), `competition_entries` (cash_paise, qty_held,
+  per band at `MAX_COMPETITION_PRIZE_VM` (10000, `src/server/competitions/schemas.ts` — a separate,
+  higher ceiling than the shared `MAX_REWARD_AMOUNT` (5000) that still governs
+  `reward_rules`/badges/Arena, arena-update Phase 3 owner decision) — and rules jsonb), `competition_entries` (cash_paise, qty_held,
   avg_price_paise — mirrors `holdings`/`orders`' weighted-avg-cost shape exactly, but against this
   isolated table pair, never the user's main paper-trading portfolio), `competition_trades`
   (idempotency_key, unique per entry), `competition_prizes` (rank, ending_value_paise,

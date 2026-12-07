@@ -13,11 +13,13 @@ registry.registerPath({
     "The competition hero card: name, instrument (symbol/exchange/display name - pass `symbol` " +
     "to GET /trade/instruments/{symbol} for a live quote), virtual capital (a non-convertible " +
     "sandbox balance - docs/ARCHITECTURE.md D57, never V Money), window, days left, prize bands, " +
-    "rules text, and the enforced limits (`maxTrades`, `minQualifyingTrades`, `entryClosesAt`) - " +
-    "the same settings_kv values trade placement, settlement and the entry-window check actually " +
-    "use, not a second hardcoded copy. Null when no competition is currently published and " +
-    "within its window - the app should show an empty state, not an error. Live LTP/% change " +
-    "isn't included here - use GET /trade/instruments/{symbol} for that.",
+    "prizePoolVm (the bands' total, virtual V Money only), rules text, and the enforced limits " +
+    "(`maxTrades`, `minQualifyingTrades`, `entryClosesAt`) - the same settings_kv values trade " +
+    "placement, settlement and the entry-window check actually use, not a second hardcoded copy. " +
+    "`serverNow` lets the app render a drift-free countdown against `windowEnd`/`entryClosesAt`. " +
+    "Null when no competition is currently published and within its window - the app should show " +
+    "an empty state, not an error. Live LTP/% change isn't included here - use GET " +
+    "/trade/instruments/{symbol} for that.",
   tags: ["Arena"],
   security: [{ bearerAuth: [] }],
   responses: {

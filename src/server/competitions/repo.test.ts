@@ -7,7 +7,15 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { instruments, marketControls, roles, staffMembers, users, vmoneyLedger, MARKET_CONTROLS_SINGLETON_ID } from "@/db/schema";
+import {
+  instruments,
+  marketControls,
+  roles,
+  staffMembers,
+  users,
+  vmoneyLedger,
+  MARKET_CONTROLS_SINGLETON_ID,
+} from "@/db/schema";
 import { createTestDb, type TestDb } from "@/test/db";
 import { uniqueClerkUserId } from "@/test/fixtures";
 
@@ -26,6 +34,7 @@ const {
   insertEntryIfNew,
   listCompetitionTradesForEntryPage,
   listPublishedCompetitionsPastWindowEnd,
+  listTradesForEntries,
   lockCompetitionForSettlement,
   markCompetitionSettled,
   placeCompetitionTradeTx,
@@ -549,6 +558,39 @@ describe("listCompetitionTradesForEntryPage", () => {
     const page2 = await listCompetitionTradesForEntryPage(entry.id, { limit: 2, cursor: decodeCursor(page1.nextCursor) });
     expect(page2.data).toHaveLength(1);
     expect(page2.nextCursor).toBeNull();
+  });
+});
+
+// arena-update Phase 1 item 1.
+describe("listTradesForEntries", () => {
+  it("returns every trade for the given entries, oldest first, and excludes other entries", async () => {
+    const instrument = await makeInstrument();
+    const competition = await makeDraftCompetition(instrument.id);
+    const userA = await makeUser();
+    const userB = await makeUser();
+    const entryA = (await insertEntryIfNew(competition.id, userA.id, competition.virtualCapitalPaise))!;
+    const entryB = (await insertEntryIfNew(competition.id, userB.id, competition.virtualCapitalPaise))!;
+    mockGetRelayPrice.mockResolvedValue({ pricePaise: 10000, ts: MARKET_OPEN_NOW.getTime() });
+    await placeCompetitionTradeTx(entryA.id, instrument, { side: "buy", qty: 5 }, freshIdempotencyKey(), 10, MARKET_OPEN_NOW);
+    await placeCompetitionTradeTx(
+      entryA.id,
+      instrument,
+      { side: "buy", qty: 2 },
+      freshIdempotencyKey(),
+      10,
+      new Date(MARKET_OPEN_NOW.getTime() + 60_000),
+    );
+    await placeCompetitionTradeTx(entryB.id, instrument, { side: "buy", qty: 1 }, freshIdempotencyKey(), 10, MARKET_OPEN_NOW);
+
+    const result = await listTradesForEntries([entryA.id]);
+
+    expect(result).toHaveLength(2);
+    expect(result.map((t) => t.qty)).toEqual([5, 2]); // oldest first
+    expect(result.every((t) => t.entryId === entryA.id)).toBe(true);
+  });
+
+  it("returns an empty array for an empty input, with no query at all", async () => {
+    expect(await listTradesForEntries([])).toEqual([]);
   });
 });
 

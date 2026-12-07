@@ -1,6 +1,6 @@
 # Finlamma API — Endpoint Reference
 
-> Generated from `openapi/openapi.json` (version 2.13.0) on 2026-12-06.
+> Generated from `openapi/openapi.json` (version 2.14.0) on 2026-12-07.
 > Do not edit by hand. Regenerate with the contract script.
 
 REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints.
@@ -129,6 +129,7 @@ REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endp
 - `POST /api/v1/arena/competitions/current/trades` — Place a trade inside the current Monthly Competition (AR-14)
 - `GET /api/v1/arena/competitions/current/me` — Get my status in the current Monthly Competition (AR-15)
 - `GET /api/v1/arena/competitions/current/leaderboard` — Get the current Monthly Competition's ranked board (AR-16)
+- `GET /api/v1/arena/khelo` — Get "what should I do next" suggestions (arena-update Phase 1 item 7)
 
 **Doubt Zone**
 
@@ -221,6 +222,13 @@ Everything GET /api/v1/health used to return publicly - service config, mock/ven
     "tradingHalt": "ok",
     "market": "mock",
     "push": "mock",
+    "relayPriceFreshness": [
+      {
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "ageSeconds": 4
+      }
+    ],
     "appUrl": "ok",
     "inngest": "ok",
     "timestamp": "2026-01-01T00:00:00.000Z"
@@ -5723,6 +5731,8 @@ Ranks every learner by XP earned since Monday IST, for the requested scope. 'sta
     "fallbackApplied": true,
     "notEnoughPlayers": false,
     "weekStartDate": "2026-09-28",
+    "weekEndsAt": "2026-10-05T18:30:00.000Z",
+    "serverNow": "2026-09-28T10:12:00.000Z",
     "world": {
       "id": "c1c6c6f0-8f2a-4b8b-9f0a-2b8b8b8b8b8b",
       "name": {
@@ -5747,13 +5757,20 @@ Ranks every learner by XP earned since Monday IST, for the requested scope. 'sta
         "isSelf": false,
         "zone": "promote",
         "rankDelta": 3,
-        "streak": 4
+        "streak": 4,
+        "badgeCount": 5,
+        "todayXp": 180
       }
     ],
     "self": {
       "rank": 0,
       "xp": 0,
       "rankDelta": 3
+    },
+    "myStats": {
+      "lessonsCompleted": 6,
+      "quizAccuracyPct": 82,
+      "simPnlPaise": 125000
     },
     "seasonRewards": {
       "promote": {
@@ -5813,7 +5830,7 @@ Ranks every learner by XP earned since Monday IST, for the requested scope. 'sta
 
 **Get the Worlds leaderboard (AR-04/05)**
 
-Every currently-populated world, ranked by total weekly XP earned by learners currently attributed to it (their furthest world with a completed lesson) - includes xpPerMember so a small world can compete on average, week-over-week deltaPct, and a 7-day daily sparkline.
+Every currently-populated world, ranked by total weekly XP earned by learners currently attributed to it (their furthest world with a completed lesson) - includes xpPerMember so a small world can compete on average, week-over-week deltaPct, and a 7-day daily sparkline. `self` is the caller's own world/rank/contribution/gap-to-next-world/daily target, null only if no published world could be resolved for them at all.
 
 **Auth:** bearerAuth
 
@@ -5844,7 +5861,14 @@ Every currently-populated world, ranked by total weekly XP earned by learners cu
           }
         ]
       }
-    ]
+    ],
+    "self": {
+      "worldId": "00000000-0000-0000-0000-000000000000",
+      "rank": 3,
+      "myContributionXp": 180,
+      "gapToNextWorldXp": 1200,
+      "dailyTargetXp": 500
+    }
   }
 }
 ```
@@ -5900,6 +5924,8 @@ Drilling into a specific world tapped from GET /arena/worlds - not necessarily t
     "fallbackApplied": true,
     "notEnoughPlayers": false,
     "weekStartDate": "2026-09-28",
+    "weekEndsAt": "2026-10-05T18:30:00.000Z",
+    "serverNow": "2026-09-28T10:12:00.000Z",
     "world": {
       "id": "c1c6c6f0-8f2a-4b8b-9f0a-2b8b8b8b8b8b",
       "name": {
@@ -5924,13 +5950,20 @@ Drilling into a specific world tapped from GET /arena/worlds - not necessarily t
         "isSelf": false,
         "zone": "promote",
         "rankDelta": 3,
-        "streak": 4
+        "streak": 4,
+        "badgeCount": 5,
+        "todayXp": 180
       }
     ],
     "self": {
       "rank": 0,
       "xp": 0,
       "rankDelta": 3
+    },
+    "myStats": {
+      "lessonsCompleted": 6,
+      "quizAccuracyPct": 82,
+      "simPnlPaise": 125000
     },
     "seasonRewards": {
       "promote": {
@@ -5992,12 +6025,19 @@ The most recent real XP credits app-wide, newest first, the handle only (D73).
   "data": {
     "items": [
       {
+        "kind": "lesson",
         "handle": {
           "en": "Smart Saver",
           "hi": "समझदार बचतकर्ता",
           "hx": "Smart Saver"
         },
         "amount": 80,
+        "worldName": {
+          "en": "string",
+          "hi": "string",
+          "hx": "string"
+        },
+        "deltaPct": 21,
         "createdAt": "2026-09-28T10:12:00.000Z"
       }
     ]
@@ -6424,7 +6464,8 @@ Opened by tapping any other learner's name/avatar in Arena. A strict allowlist: 
       },
       "completedLessons": 6,
       "totalLessons": 40
-    }
+    },
+    "competitionRoiBps": 823
   }
 }
 ```
@@ -6469,7 +6510,7 @@ Opened by tapping any other learner's name/avatar in Arena. A strict allowlist: 
 
 **Get the current Monthly Competition (AR-14)**
 
-The competition hero card: name, instrument (symbol/exchange/display name - pass `symbol` to GET /trade/instruments/{symbol} for a live quote), virtual capital (a non-convertible sandbox balance - docs/ARCHITECTURE.md D57, never V Money), window, days left, prize bands, rules text, and the enforced limits (`maxTrades`, `minQualifyingTrades`, `entryClosesAt`) - the same settings_kv values trade placement, settlement and the entry-window check actually use, not a second hardcoded copy. Null when no competition is currently published and within its window - the app should show an empty state, not an error. Live LTP/% change isn't included here - use GET /trade/instruments/{symbol} for that.
+The competition hero card: name, instrument (symbol/exchange/display name - pass `symbol` to GET /trade/instruments/{symbol} for a live quote), virtual capital (a non-convertible sandbox balance - docs/ARCHITECTURE.md D57, never V Money), window, days left, prize bands, prizePoolVm (the bands' total, virtual V Money only), rules text, and the enforced limits (`maxTrades`, `minQualifyingTrades`, `entryClosesAt`) - the same settings_kv values trade placement, settlement and the entry-window check actually use, not a second hardcoded copy. `serverNow` lets the app render a drift-free countdown against `windowEnd`/`entryClosesAt`. Null when no competition is currently published and within its window - the app should show an empty state, not an error. Live LTP/% change isn't included here - use GET /trade/instruments/{symbol} for that.
 
 **Auth:** bearerAuth
 
@@ -6504,6 +6545,7 @@ The competition hero card: name, instrument (symbol/exchange/display name - pass
         "badgeId": "00000000-0000-0000-0000-000000000000"
       }
     ],
+    "prizePoolVm": 12500,
     "rules": {
       "en": "string",
       "hi": "string",
@@ -6512,7 +6554,8 @@ The competition hero card: name, instrument (symbol/exchange/display name - pass
     "playersCount": 340,
     "maxTrades": 10,
     "minQualifyingTrades": 5,
-    "entryClosesAt": "2026-10-16T00:00:00.000Z"
+    "entryClosesAt": "2026-10-16T00:00:00.000Z",
+    "serverNow": "2026-10-04T08:12:00.000Z"
   }
 }
 ```
@@ -6860,7 +6903,7 @@ The "You" rank card - live rank/ROI% among every entrant, computed the instant i
 
 **Get the current Monthly Competition's ranked board (AR-16)**
 
-Every entrant ranked live by ROI% (top 50, plus the caller's own row if they'd otherwise fall outside that window - same shape as GET /arena/leaderboard). The handle only (D73). Row expansion (best trade, win rate, avg hold time) isn't built yet - a fast-follow, same as the Worlds/Players ladders' own AR-10 row expansion. Null when there's no active competition right now.
+Every entrant ranked live by ROI% (top 50, plus the caller's own row if they'd otherwise fall outside that window - same shape as GET /arena/leaderboard). The handle only (D73). Each row also carries tradesCount/avgBuyPricePaise/bestTradePct/winRatePct/avgHoldHours, derived from a FIFO replay of that entry's own trades (a separate, display-only cost basis from the weighted-average one ROI/settlement actually use) - null wherever there's nothing to compute yet. Null when there's no active competition right now.
 
 **Auth:** bearerAuth
 
@@ -6881,10 +6924,75 @@ Every entrant ranked live by ROI% (top 50, plus the caller's own row if they'd o
           "hx": "Smart Saver"
         },
         "roiPctBasisPoints": 0,
-        "isSelf": true
+        "isSelf": true,
+        "tradesCount": 6,
+        "avgBuyPricePaise": 142050,
+        "bestTradePct": 4.35,
+        "winRatePct": 66.67,
+        "avgHoldHours": 18.5
       }
     ],
     "poolSize": 0
+  }
+}
+```
+
+- **401** — Not signed in
+
+```json
+{
+  "error": {
+    "code": "UNAUTHENTICATED",
+    "message": "Sign-in required"
+  }
+}
+```
+
+- **403** — Onboarding, parental consent or legal acceptance is incomplete
+
+```json
+{
+  "error": {
+    "code": "FORBIDDEN",
+    "message": "Complete onboarding before using this feature"
+  }
+}
+```
+
+
+---
+
+### `GET /api/v1/arena/khelo`
+
+**Get "what should I do next" suggestions (arena-update Phase 1 item 7)**
+
+Server-composed next-best-action suggestions for the Khelo sheet: the next not-yet-completed lesson in the caller's current world (with its real XP preview, via the same reward_rules path GET /worlds/{id}/lessons already uses - null once every published lesson in that world is complete), and today's Pulse Check state (startable/completed/not_ready) plus how much VM is still available today under the daily cap. Pulse Check pays VM only, never XP (docs/ARCHITECTURE.md D51) - unchanged by this redesign.
+
+**Auth:** bearerAuth
+
+**Responses**
+
+- **200** — The caller's Khelo suggestions
+
+```json
+{
+  "data": {
+    "nextLesson": {
+      "lessonId": "00000000-0000-0000-0000-000000000000",
+      "title": {
+        "en": "string",
+        "hi": "string",
+        "hx": "string"
+      },
+      "worldId": "00000000-0000-0000-0000-000000000000",
+      "xpReward": 0,
+      "lessonsRemainingInWorld": 2
+    },
+    "pulseCheck": {
+      "state": "startable",
+      "rewardKind": "vm",
+      "vmRemainingToday": 180
+    }
   }
 }
 ```

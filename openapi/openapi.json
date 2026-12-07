@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Finlamma API",
-    "version": "2.13.0",
+    "version": "2.14.0",
     "description": "REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints."
   },
   "components": {
@@ -218,6 +218,37 @@
                 "example": "mock",
                 "description": "'configured' means a real push vendor (Expo) is in effect; 'mock' means sends are only logged."
               },
+              "relayPriceFreshness": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "symbol": {
+                      "type": "string",
+                      "example": "RELIANCE"
+                    },
+                    "exchange": {
+                      "type": "string",
+                      "example": "NSE"
+                    },
+                    "ageSeconds": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "example": 4,
+                      "description": "Seconds since the relay's last tick for this symbol. Null means the px:<SYMBOL>:NSE key is missing or expired."
+                    }
+                  },
+                  "required": [
+                    "symbol",
+                    "exchange",
+                    "ageSeconds"
+                  ]
+                },
+                "description": "Read-only sample (the first 3 active instruments) of whether the market relay (a separate deployment, docs/ARCHITECTURE.md D40) is actually writing fresh prices right now - nothing else in this codebase checks that. A null ageSeconds (or one well past the 60s trade-staleness window) means trades/competition settlement for that symbol are currently blocked or degraded."
+              },
               "appUrl": {
                 "type": "string",
                 "enum": [
@@ -260,6 +291,7 @@
               "tradingHalt",
               "market",
               "push",
+              "relayPriceFreshness",
               "appUrl",
               "inngest",
               "timestamp"
@@ -15569,6 +15601,17 @@
                           "example": "2026-09-28",
                           "description": "Monday IST, this week."
                         },
+                        "weekEndsAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "example": "2026-10-05T18:30:00.000Z",
+                          "description": "Exclusive end of this settlement week (next Monday 00:00 IST) - diff against serverNow for a drift-free countdown."
+                        },
+                        "serverNow": {
+                          "type": "string",
+                          "format": "date-time",
+                          "example": "2026-09-28T10:12:00.000Z"
+                        },
                         "world": {
                           "type": [
                             "object",
@@ -15706,6 +15749,21 @@
                                 "minimum": 0,
                                 "example": 4,
                                 "description": "This learner's current learning streak - the same value GET /users/{userId}/public-profile already exposes. Nothing beyond that public value is added here."
+                              },
+                              "badgeCount": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "example": 5,
+                                "description": "Unlocked badge count."
+                              },
+                              "todayXp": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0,
+                                "example": 180,
+                                "description": "XP earned since IST midnight today. Only ever populated on GET /arena/worlds/{worldId}/leaderboard - null on every other leaderboard surface."
                               }
                             },
                             "required": [
@@ -15716,7 +15774,9 @@
                               "isSelf",
                               "zone",
                               "rankDelta",
-                              "streak"
+                              "streak",
+                              "badgeCount",
+                              "todayXp"
                             ]
                           }
                         },
@@ -15748,6 +15808,37 @@
                             "rankDelta"
                           ],
                           "description": "The caller's own rank/xp, even if outside `rows` (AR-06)."
+                        },
+                        "myStats": {
+                          "type": "object",
+                          "properties": {
+                            "lessonsCompleted": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "example": 6,
+                              "description": "Completed lessons in the caller's own CURRENT world - independent of the scope this response resolved to."
+                            },
+                            "quizAccuracyPct": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100,
+                              "example": 82
+                            },
+                            "simPnlPaise": {
+                              "type": "integer",
+                              "example": 125000,
+                              "description": "All-time P&L from the real trading simulator (holdings/orders, GET /portfolio's own allTimePnlPaise) - NOT the Monthly Competition's isolated sandbox."
+                            }
+                          },
+                          "required": [
+                            "lessonsCompleted",
+                            "quizAccuracyPct",
+                            "simPnlPaise"
+                          ],
+                          "description": "The Players tab's \"My stats\" tile - computed once for the caller, never per row."
                         },
                         "seasonRewards": {
                           "type": "object",
@@ -15832,12 +15923,15 @@
                         "fallbackApplied",
                         "notEnoughPlayers",
                         "weekStartDate",
+                        "weekEndsAt",
+                        "serverNow",
                         "world",
                         "poolSize",
                         "promoteCount",
                         "demoteCount",
                         "rows",
                         "self",
+                        "myStats",
                         "seasonRewards"
                       ]
                     }
@@ -15903,7 +15997,7 @@
     "/api/v1/arena/worlds": {
       "get": {
         "summary": "Get the Worlds leaderboard (AR-04/05)",
-        "description": "Every currently-populated world, ranked by total weekly XP earned by learners currently attributed to it (their furthest world with a completed lesson) - includes xpPerMember so a small world can compete on average, week-over-week deltaPct, and a 7-day daily sparkline.",
+        "description": "Every currently-populated world, ranked by total weekly XP earned by learners currently attributed to it (their furthest world with a completed lesson) - includes xpPerMember so a small world can compete on average, week-over-week deltaPct, and a 7-day daily sparkline. `self` is the caller's own world/rank/contribution/gap-to-next-world/daily target, null only if no published world could be resolved for them at all.",
         "tags": [
           "Arena"
         ],
@@ -16018,11 +16112,58 @@
                               "sparkline"
                             ]
                           }
+                        },
+                        "self": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "worldId": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "rank": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "example": 3
+                            },
+                            "myContributionXp": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "example": 180,
+                              "description": "This learner's own weekly XP, already folded into their world's total above."
+                            },
+                            "gapToNextWorldXp": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "example": 1200,
+                              "description": "XP gap to overtake the world ranked just above mine. Null when mine is already #1."
+                            },
+                            "dailyTargetXp": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "example": 500,
+                              "description": "A cosmetic admin-set daily pace guide (settings_kv arena_daily_xp_target_per_learner) - never a gate."
+                            }
+                          },
+                          "required": [
+                            "worldId",
+                            "rank",
+                            "myContributionXp",
+                            "gapToNextWorldXp",
+                            "dailyTargetXp"
+                          ],
+                          "description": "Null only if no published world could be resolved for this learner at all."
                         }
                       },
                       "required": [
                         "weekStartDate",
-                        "worlds"
+                        "worlds",
+                        "self"
                       ]
                     }
                   },
@@ -16126,6 +16267,17 @@
                           "type": "string",
                           "example": "2026-09-28",
                           "description": "Monday IST, this week."
+                        },
+                        "weekEndsAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "example": "2026-10-05T18:30:00.000Z",
+                          "description": "Exclusive end of this settlement week (next Monday 00:00 IST) - diff against serverNow for a drift-free countdown."
+                        },
+                        "serverNow": {
+                          "type": "string",
+                          "format": "date-time",
+                          "example": "2026-09-28T10:12:00.000Z"
                         },
                         "world": {
                           "type": [
@@ -16264,6 +16416,21 @@
                                 "minimum": 0,
                                 "example": 4,
                                 "description": "This learner's current learning streak - the same value GET /users/{userId}/public-profile already exposes. Nothing beyond that public value is added here."
+                              },
+                              "badgeCount": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "example": 5,
+                                "description": "Unlocked badge count."
+                              },
+                              "todayXp": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0,
+                                "example": 180,
+                                "description": "XP earned since IST midnight today. Only ever populated on GET /arena/worlds/{worldId}/leaderboard - null on every other leaderboard surface."
                               }
                             },
                             "required": [
@@ -16274,7 +16441,9 @@
                               "isSelf",
                               "zone",
                               "rankDelta",
-                              "streak"
+                              "streak",
+                              "badgeCount",
+                              "todayXp"
                             ]
                           }
                         },
@@ -16306,6 +16475,37 @@
                             "rankDelta"
                           ],
                           "description": "The caller's own rank/xp, even if outside `rows` (AR-06)."
+                        },
+                        "myStats": {
+                          "type": "object",
+                          "properties": {
+                            "lessonsCompleted": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "example": 6,
+                              "description": "Completed lessons in the caller's own CURRENT world - independent of the scope this response resolved to."
+                            },
+                            "quizAccuracyPct": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100,
+                              "example": 82
+                            },
+                            "simPnlPaise": {
+                              "type": "integer",
+                              "example": 125000,
+                              "description": "All-time P&L from the real trading simulator (holdings/orders, GET /portfolio's own allTimePnlPaise) - NOT the Monthly Competition's isolated sandbox."
+                            }
+                          },
+                          "required": [
+                            "lessonsCompleted",
+                            "quizAccuracyPct",
+                            "simPnlPaise"
+                          ],
+                          "description": "The Players tab's \"My stats\" tile - computed once for the caller, never per row."
                         },
                         "seasonRewards": {
                           "type": "object",
@@ -16390,12 +16590,15 @@
                         "fallbackApplied",
                         "notEnoughPlayers",
                         "weekStartDate",
+                        "weekEndsAt",
+                        "serverNow",
                         "world",
                         "poolSize",
                         "promoteCount",
                         "demoteCount",
                         "rows",
                         "self",
+                        "myStats",
                         "seasonRewards"
                       ]
                     }
@@ -16470,6 +16673,19 @@
                           "items": {
                             "type": "object",
                             "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "lesson",
+                                  "quiz",
+                                  "pulse",
+                                  "cheer",
+                                  "promotion",
+                                  "world_change",
+                                  "other"
+                                ],
+                                "description": "'pulse' never actually occurs today - Pulse Check pays VM only, never XP (docs/ARCHITECTURE.md D51) - kept for forward-compatibility with reward_activity_kind's own 'pulse_check' value."
+                              },
                               "handle": {
                                 "type": [
                                   "object",
@@ -16496,11 +16712,46 @@
                                   "hi": "समझदार बचतकर्ता",
                                   "hx": "Smart Saver"
                                 },
-                                "description": "The learner's current peer-visible handle - staff-curated, never learner-authored (D73, docs/ARCHITECTURE.md). Replaces the old firstName+lastInitial display name everywhere another learner can see it."
+                                "description": "Null for a world_change item - no learner involved."
                               },
                               "amount": {
-                                "type": "integer",
-                                "example": 80
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "example": 80,
+                                "description": "XP amount - set only for lesson/quiz/pulse/cheer/other items."
+                              },
+                              "worldName": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "en": {
+                                    "type": "string"
+                                  },
+                                  "hi": {
+                                    "type": "string"
+                                  },
+                                  "hx": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "en",
+                                  "hi",
+                                  "hx"
+                                ],
+                                "description": "Set for promotion (when the scope was a world) and world_change items."
+                              },
+                              "deltaPct": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "example": 21,
+                                "description": "Set only for world_change items."
                               },
                               "createdAt": {
                                 "type": "string",
@@ -16509,8 +16760,11 @@
                               }
                             },
                             "required": [
+                              "kind",
                               "handle",
                               "amount",
+                              "worldName",
+                              "deltaPct",
                               "createdAt"
                             ]
                           }
@@ -17431,6 +17685,14 @@
                             "completedLessons",
                             "totalLessons"
                           ]
+                        },
+                        "competitionRoiBps": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "example": 823,
+                          "description": "This learner's live ROI% x 100 in the CURRENT Monthly Competition (823 = 8.23%). Null if there's no active competition right now, or this learner hasn't entered it."
                         }
                       },
                       "required": [
@@ -17442,7 +17704,8 @@
                         "weekXp",
                         "streak",
                         "quizAccuracyPct",
-                        "currentWorld"
+                        "currentWorld",
+                        "competitionRoiBps"
                       ]
                     }
                   },
@@ -17507,7 +17770,7 @@
     "/api/v1/arena/competitions/current": {
       "get": {
         "summary": "Get the current Monthly Competition (AR-14)",
-        "description": "The competition hero card: name, instrument (symbol/exchange/display name - pass `symbol` to GET /trade/instruments/{symbol} for a live quote), virtual capital (a non-convertible sandbox balance - docs/ARCHITECTURE.md D57, never V Money), window, days left, prize bands, rules text, and the enforced limits (`maxTrades`, `minQualifyingTrades`, `entryClosesAt`) - the same settings_kv values trade placement, settlement and the entry-window check actually use, not a second hardcoded copy. Null when no competition is currently published and within its window - the app should show an empty state, not an error. Live LTP/% change isn't included here - use GET /trade/instruments/{symbol} for that.",
+        "description": "The competition hero card: name, instrument (symbol/exchange/display name - pass `symbol` to GET /trade/instruments/{symbol} for a live quote), virtual capital (a non-convertible sandbox balance - docs/ARCHITECTURE.md D57, never V Money), window, days left, prize bands, prizePoolVm (the bands' total, virtual V Money only), rules text, and the enforced limits (`maxTrades`, `minQualifyingTrades`, `entryClosesAt`) - the same settings_kv values trade placement, settlement and the entry-window check actually use, not a second hardcoded copy. `serverNow` lets the app render a drift-free countdown against `windowEnd`/`entryClosesAt`. Null when no competition is currently published and within its window - the app should show an empty state, not an error. Live LTP/% change isn't included here - use GET /trade/instruments/{symbol} for that.",
         "tags": [
           "Arena"
         ],
@@ -17616,7 +17879,7 @@
                               "vmAmount": {
                                 "type": "integer",
                                 "minimum": 0,
-                                "maximum": 5000
+                                "maximum": 10000
                               },
                               "badgeId": {
                                 "type": [
@@ -17633,6 +17896,12 @@
                               "badgeId"
                             ]
                           }
+                        },
+                        "prizePoolVm": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "example": 12500,
+                          "description": "Sum of every prize band's vmAmount x band size - virtual V Money only, before the global VM issuance multiplier. Never a real-currency figure."
                         },
                         "rules": {
                           "type": "object",
@@ -17675,6 +17944,12 @@
                           "format": "date-time",
                           "example": "2026-10-16T00:00:00.000Z",
                           "description": "Entry closes at this timestamp (the configured % of the competition window) - entering after this fails with COMPETITION_ENTRY_CLOSED."
+                        },
+                        "serverNow": {
+                          "type": "string",
+                          "format": "date-time",
+                          "example": "2026-10-04T08:12:00.000Z",
+                          "description": "The server's clock at response time - diff this against windowEnd/entryClosesAt for a drift-free countdown instead of trusting the device clock."
                         }
                       },
                       "required": [
@@ -17687,11 +17962,13 @@
                         "windowEnd",
                         "daysLeft",
                         "prizes",
+                        "prizePoolVm",
                         "rules",
                         "playersCount",
                         "maxTrades",
                         "minQualifyingTrades",
-                        "entryClosesAt"
+                        "entryClosesAt",
+                        "serverNow"
                       ],
                       "description": "Null when no competition is currently published and within its window."
                     }
@@ -18393,7 +18670,7 @@
     "/api/v1/arena/competitions/current/leaderboard": {
       "get": {
         "summary": "Get the current Monthly Competition's ranked board (AR-16)",
-        "description": "Every entrant ranked live by ROI% (top 50, plus the caller's own row if they'd otherwise fall outside that window - same shape as GET /arena/leaderboard). The handle only (D73). Row expansion (best trade, win rate, avg hold time) isn't built yet - a fast-follow, same as the Worlds/Players ladders' own AR-10 row expansion. Null when there's no active competition right now.",
+        "description": "Every entrant ranked live by ROI% (top 50, plus the caller's own row if they'd otherwise fall outside that window - same shape as GET /arena/leaderboard). The handle only (D73). Each row also carries tradesCount/avgBuyPricePaise/bestTradePct/winRatePct/avgHoldHours, derived from a FIFO replay of that entry's own trades (a separate, display-only cost basis from the weighted-average one ROI/settlement actually use) - null wherever there's nothing to compute yet. Null when there's no active competition right now.",
         "tags": [
           "Arena"
         ],
@@ -18462,6 +18739,47 @@
                               },
                               "isSelf": {
                                 "type": "boolean"
+                              },
+                              "tradesCount": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "example": 6
+                              },
+                              "avgBuyPricePaise": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0,
+                                "example": 142050,
+                                "description": "Simple average fill price across every BUY in this entry. Null if it never bought."
+                              },
+                              "bestTradePct": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ],
+                                "example": 4.35,
+                                "description": "Best single sell's % gain vs. its own FIFO-matched buy cost. Null if it never sold."
+                              },
+                              "winRatePct": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ],
+                                "minimum": 0,
+                                "maximum": 100,
+                                "example": 66.67,
+                                "description": "Share of sells (FIFO-matched) that were profitable. Null if it never sold."
+                              },
+                              "avgHoldHours": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ],
+                                "minimum": 0,
+                                "example": 18.5,
+                                "description": "Qty-weighted average hours between a FIFO-matched buy and its sell. Null if it never sold."
                               }
                             },
                             "required": [
@@ -18469,7 +18787,12 @@
                               "userId",
                               "handle",
                               "roiPctBasisPoints",
-                              "isSelf"
+                              "isSelf",
+                              "tradesCount",
+                              "avgBuyPricePaise",
+                              "bestTradePct",
+                              "winRatePct",
+                              "avgHoldHours"
                             ]
                           }
                         },
@@ -18481,6 +18804,166 @@
                       "required": [
                         "rows",
                         "poolSize"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "Sign-in required"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Onboarding, parental consent or legal acceptance is incomplete",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Complete onboarding before using this feature"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/arena/khelo": {
+      "get": {
+        "summary": "Get \"what should I do next\" suggestions (arena-update Phase 1 item 7)",
+        "description": "Server-composed next-best-action suggestions for the Khelo sheet: the next not-yet-completed lesson in the caller's current world (with its real XP preview, via the same reward_rules path GET /worlds/{id}/lessons already uses - null once every published lesson in that world is complete), and today's Pulse Check state (startable/completed/not_ready) plus how much VM is still available today under the daily cap. Pulse Check pays VM only, never XP (docs/ARCHITECTURE.md D51) - unchanged by this redesign.",
+        "tags": [
+          "Arena"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller's Khelo suggestions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "nextLesson": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "lessonId": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "title": {
+                              "type": "object",
+                              "properties": {
+                                "en": {
+                                  "type": "string"
+                                },
+                                "hi": {
+                                  "type": "string"
+                                },
+                                "hx": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "en",
+                                "hi",
+                                "hx"
+                              ]
+                            },
+                            "worldId": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "xpReward": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "description": "Via previewLessonReward/reward_rules - null only if no active reward rule exists for this lesson's kind."
+                            },
+                            "lessonsRemainingInWorld": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "example": 2
+                            }
+                          },
+                          "required": [
+                            "lessonId",
+                            "title",
+                            "worldId",
+                            "xpReward",
+                            "lessonsRemainingInWorld"
+                          ],
+                          "description": "Null when every published lesson in this learner's current world is already completed."
+                        },
+                        "pulseCheck": {
+                          "type": "object",
+                          "properties": {
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "startable",
+                                "completed",
+                                "not_ready"
+                              ],
+                              "description": "'not_ready' when today's edition hasn't been built yet (the daily job hasn't run, or produced zero eligible questions) - 'completed' once the caller's first attempt for it is done - otherwise 'startable'."
+                            },
+                            "rewardKind": {
+                              "type": "string",
+                              "enum": [
+                                "vm"
+                              ],
+                              "description": "Pulse Check pays VM only, never XP (docs/ARCHITECTURE.md D51) - unchanged by this redesign."
+                            },
+                            "vmRemainingToday": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "example": 180,
+                              "description": "settings_kv pulse_check_scoring.dailyVmCap minus what this learner has already banked today."
+                            }
+                          },
+                          "required": [
+                            "state",
+                            "rewardKind",
+                            "vmRemainingToday"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "nextLesson",
+                        "pulseCheck"
                       ]
                     }
                   },

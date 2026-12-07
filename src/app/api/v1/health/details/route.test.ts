@@ -64,8 +64,15 @@ vi.mock("@/lib/redis", () => ({
 }));
 
 const mockGetOrCreateMarketControls = vi.fn();
+const mockListActiveInstruments = vi.fn();
 vi.mock("@/server/trading/repo", () => ({
   getOrCreateMarketControls: () => mockGetOrCreateMarketControls(),
+  listActiveInstruments: () => mockListActiveInstruments(),
+}));
+
+const mockGetRelayPrice = vi.fn();
+vi.mock("@/server/trading/relay-price", () => ({
+  getRelayPrice: (symbol: unknown, exchange: unknown) => mockGetRelayPrice(symbol, exchange),
 }));
 
 import { db } from "@/db/client";
@@ -120,6 +127,10 @@ beforeEach(() => {
   // No global halt by default - existing tests below don't need to know
   // about the tradingHalt warning field at all.
   mockGetOrCreateMarketControls.mockReset().mockResolvedValue({ globalHalt: false });
+  // No active instruments by default - existing tests below don't need to
+  // know about the relayPriceFreshness field at all.
+  mockListActiveInstruments.mockReset().mockResolvedValue([]);
+  mockGetRelayPrice.mockReset();
   // A real, non-localhost URL by default - existing tests below don't need
   // to know about the appUrl warning field at all.
   mockEnv.APP_URL = "https://finlamma-backend-rho.vercel.app";
@@ -162,6 +173,7 @@ describe("GET /api/v1/health/details", () => {
     expect(body.data.worldsMissingBossQuiz).toEqual([]);
     expect(body.data.inngest).toBe("ok");
     expect(body.data.appUrl).toBe("ok");
+    expect(body.data.relayPriceFreshness).toEqual([]);
     expect(typeof body.data.timestamp).toBe("string");
   });
 
@@ -543,6 +555,51 @@ describe("GET /api/v1/health/details", () => {
       const res = await GET();
 
       expect((await res.json()).data.appUrl).toBe("ok");
+    });
+  });
+
+  // arena-update Phase 3 item 2.
+  describe("relayPriceFreshness", () => {
+    it("reports ageSeconds for a symbol the relay has a fresh price for", async () => {
+      mockListActiveInstruments.mockResolvedValue([{ symbol: "RELIANCE", exchange: "NSE" }]);
+      mockGetRelayPrice.mockResolvedValueOnce({ pricePaise: 150000, ts: Date.now() - 4000 });
+
+      const res = await GET();
+
+      const body = await res.json();
+      expect(body.data.relayPriceFreshness).toHaveLength(1);
+      expect(body.data.relayPriceFreshness[0].symbol).toBe("RELIANCE");
+      expect(body.data.relayPriceFreshness[0].ageSeconds).toBeGreaterThanOrEqual(4);
+      expect(body.data.relayPriceFreshness[0].ageSeconds).toBeLessThan(6);
+    });
+
+    it("reports ageSeconds: null for a symbol with no relay price at all", async () => {
+      mockListActiveInstruments.mockResolvedValue([{ symbol: "TCS", exchange: "NSE" }]);
+      mockGetRelayPrice.mockResolvedValueOnce(null);
+
+      const res = await GET();
+
+      expect((await res.json()).data.relayPriceFreshness).toEqual([{ symbol: "TCS", exchange: "NSE", ageSeconds: null }]);
+    });
+
+    it("samples only the first 3 active instruments, never the whole catalog", async () => {
+      mockListActiveInstruments.mockResolvedValue(
+        Array.from({ length: 10 }, (_, i) => ({ symbol: `SYM${i}`, exchange: "NSE" })),
+      );
+      mockGetRelayPrice.mockResolvedValue({ pricePaise: 100, ts: Date.now() });
+
+      const res = await GET();
+
+      expect((await res.json()).data.relayPriceFreshness).toHaveLength(3);
+    });
+
+    it("degrades to [] (not a 503) if the check itself throws", async () => {
+      mockListActiveInstruments.mockRejectedValue(new Error("boom"));
+
+      const res = await GET();
+
+      expect(res.status).toBe(200);
+      expect((await res.json()).data.relayPriceFreshness).toEqual([]);
     });
   });
 });

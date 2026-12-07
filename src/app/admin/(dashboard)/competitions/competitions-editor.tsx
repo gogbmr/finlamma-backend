@@ -15,6 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { GLASS_PANEL, GLASS_PANEL_SUBTLE } from "@/components/admin/glass";
 import { cn } from "@/lib/cn";
 import type { LocalizedText } from "@/server/shared/schemas";
+import { MAX_COMPETITION_PRIZE_VM } from "@/server/competitions/schemas";
 import {
   createCompetitionDraftAction,
   publishCompetitionAction,
@@ -35,6 +36,8 @@ type CompetitionRow = {
   prizes: PrizeBand[];
   rules: LocalizedText;
   status: "draft" | "published";
+  settledAt: string | null;
+  unsettledReason: "no_entries" | "no_qualifying_entries" | "likely_no_price" | null;
 };
 
 type InstrumentOption = { id: string; symbol: string; name: string };
@@ -81,11 +84,13 @@ function PrizeBandRow({
   band,
   label,
   badges,
+  disabled,
   onChange,
 }: {
   band: PrizeBand;
   label: string;
   badges: BadgeOption[];
+  disabled?: boolean;
   onChange: (b: PrizeBand) => void;
 }) {
   return (
@@ -93,11 +98,25 @@ function PrizeBandRow({
       <div className="w-20 text-sm font-medium text-foreground">{label}</div>
       <div className="space-y-1">
         <Label>VM amount</Label>
-        <Input type="number" value={band.vmAmount} onChange={(e) => onChange({ ...band, vmAmount: Number(e.target.value) })} />
+        <Input
+          type="number"
+          max={MAX_COMPETITION_PRIZE_VM}
+          disabled={disabled}
+          value={band.vmAmount}
+          onChange={(e) => onChange({ ...band, vmAmount: Number(e.target.value) })}
+        />
+        <p className="text-xs text-muted-foreground">
+          Up to {MAX_COMPETITION_PRIZE_VM.toLocaleString("en-IN")} VM per band - a separate, higher
+          ceiling than lessons/badges/Arena (arena-update Phase 3, owner decision).
+        </p>
       </div>
       <div className="space-y-1">
         <Label>Badge</Label>
-        <Select value={band.badgeId ?? "none"} onValueChange={(v) => onChange({ ...band, badgeId: v === "none" ? null : v })}>
+        <Select
+          value={band.badgeId ?? "none"}
+          disabled={disabled}
+          onValueChange={(v) => onChange({ ...band, badgeId: v === "none" ? null : v })}
+        >
           <SelectTrigger className="w-56">
             <SelectValue />
           </SelectTrigger>
@@ -119,12 +138,14 @@ function CompetitionForm({
   competition,
   instruments,
   badges,
+  vmIssuanceMultiplier,
   onSaved,
   onDirtyChange,
 }: {
   competition: CompetitionRow | null;
   instruments: InstrumentOption[];
   badges: BadgeOption[];
+  vmIssuanceMultiplier: number;
   onSaved: () => void;
   onDirtyChange: (dirty: boolean) => void;
 }) {
@@ -136,6 +157,16 @@ function CompetitionForm({
   const [windowEnd, setWindowEnd] = useState(competition ? toDatetimeLocal(competition.windowEnd) : "");
   const [prizes, setPrizes] = useState<PrizeBand[]>(competition?.prizes ?? DEFAULT_PRIZES);
   const [rules, setRules] = useState<LocalizedText>(competition?.rules ?? BLANK_TEXT);
+
+  // arena-update Phase 2 item 11: once a PUBLISHED competition's window has
+  // actually started, instrument/capital/window/prizes lock - the server
+  // (updateCompetitionDraft, src/server/competitions/service.ts) is the
+  // real enforcement; this only disables the inputs so staff aren't shown
+  // controls that would just come back as a VALIDATION_FAILED error.
+  const structuralFieldsLocked =
+    competition !== null && competition.status === "published" && new Date(competition.windowStart) <= new Date();
+
+  const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
 
   // Dirty the moment anything changes after the first render - safe here
   // (unlike a reset-in-place form) because onSaved() below always triggers
@@ -236,6 +267,11 @@ function CompetitionForm({
 
   function publish() {
     if (!competition) return;
+    setPublishConfirmOpen(true);
+  }
+
+  function doPublish() {
+    if (!competition) return;
     startTransition(async () => {
       const result = await publishCompetitionAction(competition.id);
       if (!result.ok) {
@@ -246,13 +282,32 @@ function CompetitionForm({
     });
   }
 
+  // arena-update Phase 2 item 11: the same prizePoolVm sum GET /arena/
+  // competitions/current exposes to the app (src/server/competitions/
+  // service.ts's getCurrentCompetitionView) - band size x vmAmount, summed -
+  // x the current VM issuance multiplier, so staff see the real worst-case
+  // total before committing real money to every qualifying entrant.
+  const maxPayoutVm = prizes.reduce((sum, b) => sum + b.vmAmount * (b.rankTo - b.rankFrom + 1), 0);
+  const maxPayoutVmAfterMultiplier = Math.round(maxPayoutVm * vmIssuanceMultiplier);
+  const attachedBadgeNames = prizes
+    .map((b) => (b.badgeId ? badgeLabel(b.badgeId) : null))
+    .filter((n): n is string => n !== null);
+
   return (
     <div className={cn(GLASS_PANEL_SUBTLE, "space-y-4 p-4")}>
       <TextInputs label="Name" value={name} onChange={setName} />
 
+      {structuralFieldsLocked && (
+        <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-700">
+          This competition&apos;s window has started - instrument, virtual capital, window and
+          prizes are locked (real entries/trades already depend on them). Name and rules text stay
+          editable.
+        </p>
+      )}
+
       <div className="space-y-1">
         <Label>Instrument</Label>
-        <Select value={instrumentId} onValueChange={setInstrumentId}>
+        <Select value={instrumentId} onValueChange={setInstrumentId} disabled={structuralFieldsLocked}>
           <SelectTrigger className="w-72">
             <SelectValue />
           </SelectTrigger>
@@ -269,24 +324,57 @@ function CompetitionForm({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="space-y-1">
           <Label>Virtual capital (₹)</Label>
-          <Input type="number" value={capitalRupees} onChange={(e) => setCapitalRupees(Number(e.target.value))} />
+          <Input
+            type="number"
+            disabled={structuralFieldsLocked}
+            value={capitalRupees}
+            onChange={(e) => setCapitalRupees(Number(e.target.value))}
+          />
           <p className="text-xs text-muted-foreground">A sandbox balance - never V Money (D57).</p>
         </div>
         <div className="space-y-1">
           <Label>Window start</Label>
-          <Input type="datetime-local" value={windowStart} onChange={(e) => setWindowStart(e.target.value)} />
+          <Input
+            type="datetime-local"
+            disabled={structuralFieldsLocked}
+            value={windowStart}
+            onChange={(e) => setWindowStart(e.target.value)}
+          />
         </div>
         <div className="space-y-1">
           <Label>Window end</Label>
-          <Input type="datetime-local" value={windowEnd} onChange={(e) => setWindowEnd(e.target.value)} />
+          <Input
+            type="datetime-local"
+            disabled={structuralFieldsLocked}
+            value={windowEnd}
+            onChange={(e) => setWindowEnd(e.target.value)}
+          />
         </div>
       </div>
 
       <div className="space-y-2">
-        <Label>Prizes (D58 - all admin-editable)</Label>
-        <PrizeBandRow label="1st" band={prizes[0]!} badges={badges} onChange={(b) => setPrizes([b, prizes[1]!, prizes[2]!])} />
-        <PrizeBandRow label="2nd-3rd" band={prizes[1]!} badges={badges} onChange={(b) => setPrizes([prizes[0]!, b, prizes[2]!])} />
-        <PrizeBandRow label="4th-10th" band={prizes[2]!} badges={badges} onChange={(b) => setPrizes([prizes[0]!, prizes[1]!, b])} />
+        <Label>Prizes (D58 - admin-editable until the window starts)</Label>
+        <PrizeBandRow
+          label="1st"
+          band={prizes[0]!}
+          badges={badges}
+          disabled={structuralFieldsLocked}
+          onChange={(b) => setPrizes([b, prizes[1]!, prizes[2]!])}
+        />
+        <PrizeBandRow
+          label="2nd-3rd"
+          band={prizes[1]!}
+          badges={badges}
+          disabled={structuralFieldsLocked}
+          onChange={(b) => setPrizes([prizes[0]!, b, prizes[2]!])}
+        />
+        <PrizeBandRow
+          label="4th-10th"
+          band={prizes[2]!}
+          badges={badges}
+          disabled={structuralFieldsLocked}
+          onChange={(b) => setPrizes([prizes[0]!, prizes[1]!, b])}
+        />
       </div>
 
       <RulesTextareas value={rules} onChange={setRules} />
@@ -312,6 +400,34 @@ function CompetitionForm({
           onConfirm={() => {
             setConfirmOpen(false);
             doSave();
+          }}
+        />
+      )}
+
+      {competition && (
+        <ConfirmChangesDialog
+          open={publishConfirmOpen}
+          onOpenChange={setPublishConfirmOpen}
+          title={`Publish "${competition.name.en || competition.id}"?`}
+          description="Once published, entrants can join and trade - instrument, virtual capital, window and prizes lock the moment the window starts."
+          fields={diffChangedFields([
+            {
+              label: "Maximum total payout (every band fully qualifies, at the current VM multiplier)",
+              oldValue: "—",
+              newValue: maxPayoutVmAfterMultiplier,
+              kind: "vmoney",
+            },
+            {
+              label: "Badges awarded",
+              oldValue: "—",
+              newValue: attachedBadgeNames.length > 0 ? attachedBadgeNames.join(", ") : "None",
+            },
+          ])}
+          confirmLabel="Publish"
+          pending={isPending}
+          onConfirm={() => {
+            setPublishConfirmOpen(false);
+            doPublish();
           }}
         />
       )}
@@ -391,6 +507,7 @@ export function CompetitionsEditor({
   instruments,
   badges,
   settings,
+  vmIssuanceMultiplier,
 }: {
   competitions: CompetitionRow[];
   total: number;
@@ -404,6 +521,7 @@ export function CompetitionsEditor({
   instruments: InstrumentOption[];
   badges: BadgeOption[];
   settings: SettingsValue;
+  vmIssuanceMultiplier: number;
 }) {
   const [selectedId, setSelectedId] = useState<string | "new">(competitions[0]?.id ?? "new");
   const selected = competitions.find((c) => c.id === selectedId) ?? null;
@@ -449,6 +567,8 @@ export function CompetitionsEditor({
             windowStart: c.windowStart,
             windowEnd: c.windowEnd,
             status: c.status,
+            settledAt: c.settledAt,
+            unsettledReason: c.unsettledReason,
           }))}
           total={total}
           page={page}
@@ -467,6 +587,7 @@ export function CompetitionsEditor({
           competition={selected}
           instruments={instruments}
           badges={badges}
+          vmIssuanceMultiplier={vmIssuanceMultiplier}
           onDirtyChange={setIsDirty}
           onSaved={() => {
             setIsDirty(false);

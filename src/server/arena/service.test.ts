@@ -33,6 +33,10 @@ const mockUpsertLeaderboardSnapshotIfNew = vi.fn();
 const mockInsertLeagueSettlementIfNew = vi.fn();
 const mockSumCheerXpFromSenderToReceiverSince = vi.fn();
 const mockGetSnapshotEntryForUser = vi.fn();
+const mockCountBadgesForUserIds = vi.fn();
+const mockTodayXpForUserIds = vi.fn();
+const mockGetLatestSettledWeekStartDate = vi.fn();
+const mockListPromotionsForWeek = vi.fn();
 vi.mock("./repo", () => ({
   getSnapshotEntryForUser: (scope: unknown, week: unknown, userId: unknown) =>
     mockGetSnapshotEntryForUser(scope, week, userId),
@@ -65,6 +69,10 @@ vi.mock("./repo", () => ({
   insertLeagueSettlementIfNew: (tx: unknown, input: unknown) => mockInsertLeagueSettlementIfNew(tx, input),
   sumCheerXpFromSenderToReceiverSince: (s: unknown, r: unknown, since: unknown) =>
     mockSumCheerXpFromSenderToReceiverSince(s, r, since),
+  countBadgesForUserIds: (ids: unknown) => mockCountBadgesForUserIds(ids),
+  todayXpForUserIds: (ids: unknown, since: unknown) => mockTodayXpForUserIds(ids, since),
+  getLatestSettledWeekStartDate: () => mockGetLatestSettledWeekStartDate(),
+  listPromotionsForWeek: (week: unknown, limit: unknown) => mockListPromotionsForWeek(week, limit),
 }));
 
 const mockDbTransaction = vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({ execute: vi.fn() }));
@@ -73,8 +81,11 @@ vi.mock("@/db/client", () => ({ db: { transaction: (fn: (tx: unknown) => Promise
 vi.mock("@/server/economy/schemas", () => ({ VM_TO_LEDGER_PAISE: 100 }));
 
 const mockGetVmIssuanceMultiplier = vi.fn();
+const mockPreviewLessonReward = vi.fn();
 vi.mock("@/server/economy/service", () => ({
   getVmIssuanceMultiplier: () => mockGetVmIssuanceMultiplier(),
+  previewLessonReward: (lesson: unknown, rules: unknown, multiplier: unknown) =>
+    mockPreviewLessonReward(lesson, rules, multiplier),
 }));
 
 const mockInsertUserBadgeIfAbsent = vi.fn();
@@ -86,10 +97,40 @@ vi.mock("@/server/badges/repo", () => ({
 const mockInsertXpEventIfNew = vi.fn();
 const mockSumXpSince = vi.fn();
 const mockInsertVmoneyLedgerEntryIfNew = vi.fn();
+const mockListRewardRules = vi.fn();
 vi.mock("@/server/economy/repo", () => ({
   insertXpEventIfNew: (tx: unknown, input: unknown) => mockInsertXpEventIfNew(tx, input),
   sumXpSince: (userId: unknown, since: unknown) => mockSumXpSince(userId, since),
   insertVmoneyLedgerEntryIfNew: (tx: unknown, input: unknown) => mockInsertVmoneyLedgerEntryIfNew(tx, input),
+  listRewardRules: () => mockListRewardRules(),
+}));
+
+const mockGetPortfolioSummary = vi.fn();
+vi.mock("@/server/portfolio/service", () => ({
+  getPortfolioSummary: (userId: unknown) => mockGetPortfolioSummary(userId),
+}));
+
+const mockGetMyCompetitionStatus = vi.fn();
+vi.mock("@/server/competitions/service", () => ({
+  getMyCompetitionStatus: (user: unknown) => mockGetMyCompetitionStatus(user),
+}));
+
+const mockGetCurrentPulseCheck = vi.fn();
+const mockGetPulseCheckScoring = vi.fn();
+vi.mock("@/server/pulse-check/service", () => ({
+  getCurrentPulseCheck: (userId: unknown) => mockGetCurrentPulseCheck(userId),
+  getPulseCheckScoring: () => mockGetPulseCheckScoring(),
+}));
+
+const mockListPublishedLessonsForWorld = vi.fn();
+vi.mock("@/server/lessons/repo", () => ({
+  listPublishedLessonsForWorld: (worldId: unknown) => mockListPublishedLessonsForWorld(worldId),
+}));
+
+const mockGetLessonProgressStatusesForUser = vi.fn();
+vi.mock("@/server/lesson-progress/repo", () => ({
+  getLessonProgressStatusesForUser: (userId: unknown, lessonIds: unknown) =>
+    mockGetLessonProgressStatusesForUser(userId, lessonIds),
 }));
 
 const mockGetLevelInfo = vi.fn();
@@ -147,6 +188,7 @@ import {
   createAboutMeChipForAdmin,
   deleteAboutMeChipForAdmin,
   getActivityFeed,
+  getKheloSuggestions,
   getLeaderboard,
   getMyArenaRankSummary,
   getMyCheersSummary,
@@ -177,6 +219,20 @@ beforeEach(() => {
   mockGetLeagueZonesForScope.mockResolvedValue(new Map());
   mockGetLastWeekRanksForScope.mockResolvedValue(new Map());
   mockGetCurrentStreaksForUserIds.mockResolvedValue(new Map());
+  // arena-update Phase 1: "My stats"/badgeCount/todayXp are computed on
+  // every leaderboard response now (items 3/9) - sensible empty-state
+  // defaults so every pre-existing leaderboard test (which knows nothing
+  // about these new fields) keeps passing unchanged.
+  mockCountBadgesForUserIds.mockResolvedValue(new Map());
+  mockTodayXpForUserIds.mockResolvedValue(new Map());
+  mockGetQuizAccuracyTotalsForUser.mockResolvedValue({ correct: 0, total: 0 });
+  mockGetPortfolioSummary.mockResolvedValue({ allTimePnlPaise: 0 });
+  mockGetLatestSettledWeekStartDate.mockResolvedValue(null);
+  mockListPromotionsForWeek.mockResolvedValue([]);
+  mockGetMyCompetitionStatus.mockResolvedValue(null);
+  // getActivityFeed's world_change composition (item 5) calls these too now.
+  mockXpByWorldInRange.mockResolvedValue([]);
+  mockListPublishedWorldsOrdered.mockResolvedValue([]);
 });
 
 describe("getLeaderboard", () => {
@@ -192,6 +248,43 @@ describe("getLeaderboard", () => {
     expect(result.notEnoughPlayers).toBe(false);
     expect(result.rows[0]).toMatchObject({ rank: 1, userId: "u24", xp: 24, isSelf: true });
     expect(result.rows).toHaveLength(25);
+  });
+
+  // arena-update Phase 1 item 3: badgeCount is batched for every visible
+  // row; todayXp stays null here (only ever populated by getWorldLeaderboard).
+  it("includes badgeCount per row (batched) and leaves todayXp null on the general leaderboard", async () => {
+    mockWeeklyXpByScope.mockResolvedValueOnce([{ userId: "u1", xp: 10 }, { userId: "u2", xp: 5 }]);
+    mockCountBadgesForUserIds.mockResolvedValueOnce(new Map([["u1", 3]]));
+
+    const result = await getLeaderboard({ id: "u1", state: null }, "global");
+
+    expect(result.rows.find((r) => r.userId === "u1")).toMatchObject({ badgeCount: 3, todayXp: null });
+    expect(result.rows.find((r) => r.userId === "u2")).toMatchObject({ badgeCount: 0, todayXp: null });
+    expect(mockTodayXpForUserIds).not.toHaveBeenCalled();
+  });
+
+  // arena-update Phase 1 item 9: the Players "My stats" tile.
+  it("includes myStats (lessonsCompleted in my current world, quizAccuracyPct, simPnlPaise), independent of the requested scope", async () => {
+    mockWeeklyXpByScope.mockResolvedValueOnce([{ userId: "u1", xp: 10 }]);
+    mockGetCurrentWorldIdForUser.mockResolvedValueOnce("w1");
+    mockCountCompletedLessonsForUserInWorld.mockResolvedValueOnce(6);
+    mockGetQuizAccuracyTotalsForUser.mockResolvedValueOnce({ correct: 41, total: 50 });
+    mockGetPortfolioSummary.mockResolvedValueOnce({ allTimePnlPaise: -12500 });
+
+    const result = await getLeaderboard({ id: "u1", state: null }, "global");
+
+    expect(result.myStats).toEqual({ lessonsCompleted: 6, quizAccuracyPct: 82, simPnlPaise: -12500 });
+    expect(mockCountCompletedLessonsForUserInWorld).toHaveBeenCalledWith("u1", "w1");
+  });
+
+  it("myStats.lessonsCompleted is 0 and quizAccuracyPct is null when the caller has no current world/quiz history", async () => {
+    mockWeeklyXpByScope.mockResolvedValueOnce([{ userId: "u1", xp: 10 }]);
+    mockGetCurrentWorldIdForUser.mockResolvedValueOnce(null);
+
+    const result = await getLeaderboard({ id: "u1", state: null }, "global");
+
+    expect(result.myStats).toEqual({ lessonsCompleted: 0, quizAccuracyPct: null, simPnlPaise: 0 });
+    expect(mockCountCompletedLessonsForUserInWorld).not.toHaveBeenCalled();
   });
 
   // App asks batch, item A7.
@@ -420,8 +513,11 @@ describe("getWorldLeaderboard", () => {
 
     const result = await getWorldLeaderboard({ id: "u2", state: null }, "world-9");
 
+    // The RESOLVED scope is the drilled-into world, never the caller's own
+    // current world - getCurrentWorldIdForUser is still called once now
+    // (arena-update Phase 1 item 9's scope-independent myStats block), but
+    // its result only ever feeds myStats, never which scope gets ranked.
     expect(result.scope).toBe("world:world-9");
-    expect(mockGetCurrentWorldIdForUser).not.toHaveBeenCalled();
     expect(result.self).toEqual({ rank: 2, xp: 10, rankDelta: null });
   });
 
@@ -448,6 +544,18 @@ describe("getWorldLeaderboard", () => {
     expect(result.rows.find((r) => r.userId === "u1")).toMatchObject({ streak: 3 });
     expect(result.rows.find((r) => r.userId === "u2")).toMatchObject({ streak: 1 });
   });
+
+  // arena-update Phase 1 item 3: todayXp is populated ONLY here, never on
+  // the general GET /arena/leaderboard (see getLeaderboard's own test above).
+  it("includes todayXp per row, scoped to the visible rows only", async () => {
+    mockWeeklyXpByScope.mockResolvedValueOnce([{ userId: "u1", xp: 50 }, { userId: "u2", xp: 10 }]);
+    mockTodayXpForUserIds.mockResolvedValueOnce(new Map([["u1", 120]]));
+
+    const result = await getWorldLeaderboard({ id: "u2", state: null }, "world-9");
+
+    expect(result.rows.find((r) => r.userId === "u1")).toMatchObject({ todayXp: 120 });
+    expect(result.rows.find((r) => r.userId === "u2")).toMatchObject({ todayXp: 0 });
+  });
 });
 
 describe("getWorldsLeaderboard", () => {
@@ -463,8 +571,9 @@ describe("getWorldsLeaderboard", () => {
       { id: "w2", title: { en: "Trade World", hi: "", hx: "" }, order: 2 },
     ]);
     mockGetWorldXpSparklines.mockResolvedValueOnce(new Map());
+    mockGetCurrentWorldIdForUser.mockResolvedValueOnce(null);
 
-    const result = await getWorldsLeaderboard();
+    const result = await getWorldsLeaderboard({ id: "u1" });
 
     expect(result.worlds).toHaveLength(2);
     expect(result.worlds[0]).toMatchObject({ worldId: "w2", xp: 500, memberCount: 5, xpPerMember: 100, deltaPct: null });
@@ -475,10 +584,56 @@ describe("getWorldsLeaderboard", () => {
     mockXpByWorldInRange.mockResolvedValueOnce([{ worldId: "ghost", xp: 10, memberCount: 1 }]).mockResolvedValueOnce([]);
     mockListPublishedWorldsOrdered.mockResolvedValueOnce([]);
     mockGetWorldXpSparklines.mockResolvedValueOnce(new Map());
+    mockGetCurrentWorldIdForUser.mockResolvedValueOnce(null);
 
-    const result = await getWorldsLeaderboard();
+    const result = await getWorldsLeaderboard({ id: "u1" });
 
     expect(result.worlds).toHaveLength(0);
+  });
+
+  it("returns a self block with rank/contribution/gap-to-next-world when the caller's current world is in the table", async () => {
+    mockXpByWorldInRange
+      .mockResolvedValueOnce([
+        { worldId: "w1", xp: 1000, memberCount: 10 },
+        { worldId: "w2", xp: 400, memberCount: 5 },
+      ])
+      .mockResolvedValueOnce([]);
+    mockListPublishedWorldsOrdered.mockResolvedValueOnce([
+      { id: "w1", title: { en: "Money World", hi: "", hx: "" }, order: 1 },
+      { id: "w2", title: { en: "Trade World", hi: "", hx: "" }, order: 2 },
+    ]);
+    mockGetWorldXpSparklines.mockResolvedValueOnce(new Map());
+    mockGetCurrentWorldIdForUser.mockResolvedValueOnce("w2");
+    mockSumXpSince.mockResolvedValueOnce(180);
+    mockGetSettingNumber.mockImplementation((key: string, fallback: number) =>
+      Promise.resolve(key === "arena_daily_xp_target_per_learner" ? 500 : fallback),
+    );
+
+    const result = await getWorldsLeaderboard({ id: "u1" });
+
+    expect(result.self).toEqual({
+      worldId: "w2",
+      rank: 2,
+      myContributionXp: 180,
+      gapToNextWorldXp: 600, // w1's 1000 - w2's 400
+      dailyTargetXp: 500,
+    });
+  });
+
+  it("reports gapToNextWorldXp null when the caller's world is already #1", async () => {
+    mockXpByWorldInRange
+      .mockResolvedValueOnce([{ worldId: "w1", xp: 1000, memberCount: 10 }])
+      .mockResolvedValueOnce([]);
+    mockListPublishedWorldsOrdered.mockResolvedValueOnce([
+      { id: "w1", title: { en: "Money World", hi: "", hx: "" }, order: 1 },
+    ]);
+    mockGetWorldXpSparklines.mockResolvedValueOnce(new Map());
+    mockGetCurrentWorldIdForUser.mockResolvedValueOnce("w1");
+    mockSumXpSince.mockResolvedValueOnce(1000);
+
+    const result = await getWorldsLeaderboard({ id: "u1" });
+
+    expect(result.self?.gapToNextWorldXp).toBeNull();
   });
 });
 
@@ -590,10 +745,10 @@ describe("getMyCheersSummary", () => {
 });
 
 describe("getActivityFeed", () => {
-  it("shapes recent XP events into handle-only activity items", async () => {
+  it("shapes recent XP events into handle-only activity items, kind from sourceType/activityKind", async () => {
     const createdAt = new Date("2026-09-28T10:00:00.000Z");
     mockListRecentXpEvents.mockResolvedValueOnce([
-      { userId: "u1", amount: 80, createdAt },
+      { userId: "u1", amount: 80, createdAt, sourceType: "lesson_completion", activityKind: "quiz" },
     ]);
     mockGetHandlesForUserIds.mockResolvedValueOnce(
       new Map([["u1", { en: "Bright Bull", hi: "तेज़ बैल", hx: "Bright Bull" }]]),
@@ -603,11 +758,46 @@ describe("getActivityFeed", () => {
 
     expect(result.items).toEqual([
       {
+        kind: "quiz",
         handle: { en: "Bright Bull", hi: "तेज़ बैल", hx: "Bright Bull" },
         amount: 80,
+        worldName: null,
+        deltaPct: null,
         createdAt: "2026-09-28T10:00:00.000Z",
       },
     ]);
+  });
+
+  it("maps a cheer by sourceType and a lesson-kind activity (video/story/role_play/ai_chat) to 'lesson'", async () => {
+    const createdAt = new Date("2026-09-28T10:00:00.000Z");
+    mockListRecentXpEvents.mockResolvedValueOnce([
+      { userId: "u1", amount: 5, createdAt, sourceType: "cheer", activityKind: null },
+      { userId: "u2", amount: 40, createdAt, sourceType: "lesson_completion", activityKind: "video" },
+    ]);
+    mockGetHandlesForUserIds.mockResolvedValueOnce(handlesFor(["u1", "u2"]));
+
+    const result = await getActivityFeed();
+
+    expect(result.items.map((i) => i.kind)).toEqual(["cheer", "lesson"]);
+  });
+
+  it("includes a promotion item (from the latest settled week) and a world_change item, merged by recency", async () => {
+    mockListRecentXpEvents.mockResolvedValueOnce([]);
+    mockGetLatestSettledWeekStartDate.mockResolvedValueOnce("2026-09-21");
+    mockListPromotionsForWeek.mockResolvedValueOnce([
+      { userId: "u1", scope: "world:w1", createdAt: new Date("2026-09-28T00:30:00.000Z") },
+    ]);
+    mockGetWorldTitleById.mockResolvedValueOnce({ en: "Money World", hi: "", hx: "" });
+    mockXpByWorldInRange
+      .mockResolvedValueOnce([{ worldId: "w1", xp: 200, memberCount: 10 }])
+      .mockResolvedValueOnce([{ worldId: "w1", xp: 100, memberCount: 10 }]);
+    mockListPublishedWorldsOrdered.mockResolvedValueOnce([{ id: "w1", title: { en: "Money World", hi: "", hx: "" }, order: 1 }]);
+    mockGetHandlesForUserIds.mockResolvedValueOnce(handlesFor(["u1"]));
+
+    const result = await getActivityFeed();
+
+    expect(result.items).toContainEqual(expect.objectContaining({ kind: "promotion", worldName: { en: "Money World", hi: "", hx: "" } }));
+    expect(result.items).toContainEqual(expect.objectContaining({ kind: "world_change", deltaPct: 100 }));
   });
 });
 
@@ -733,6 +923,7 @@ describe("getPublicProfile", () => {
       streak: { current: 4, longest: 12 },
       quizAccuracyPct: 82,
       currentWorld: { id: "w1", title: { en: "Money World" }, completedLessons: 6, totalLessons: 40 },
+      competitionRoiBps: null,
     });
     // Never in the output at all - not just falsy:
     expect(result).not.toHaveProperty("email");
@@ -758,6 +949,25 @@ describe("getPublicProfile", () => {
     expect(result.currentWorld).toBeNull();
     expect(result.quizAccuracyPct).toBeNull();
     expect(mockGetWorldTitleById).not.toHaveBeenCalled();
+  });
+
+  it("surfaces competitionRoiBps only when this learner has actually entered the current competition", async () => {
+    mockFindCheerableUser.mockResolvedValueOnce({ id: "u2", deletedAt: null });
+    mockGetHandlesForUserIds.mockResolvedValueOnce(new Map());
+    mockGetLevelInfo.mockResolvedValueOnce({ level: 1, totalXp: 0 });
+    mockGetStreakStats.mockResolvedValueOnce({ learning: { current: 0, longest: 0 }, pulseCheck: {} });
+    mockGetQuizAccuracyTotalsForUser.mockResolvedValueOnce({ correct: 0, total: 0 });
+    mockGetMyBadges.mockResolvedValueOnce([]);
+    mockGetSelectedChipsForUser.mockResolvedValueOnce([]);
+    mockGetCurrentWorldIdForUser.mockResolvedValueOnce(null);
+    mockSumXpSince.mockResolvedValueOnce(0);
+    mockGetRankTitleForLevel.mockResolvedValueOnce(null);
+    mockGetMyCompetitionStatus.mockResolvedValueOnce({ entered: true, roiPctBasisPoints: 823, rank: 2, poolSize: 10, tradeCount: 4, cashPaise: 0, qtyHeld: 0 });
+
+    const result = await getPublicProfile("u2");
+
+    expect(result.competitionRoiBps).toBe(823);
+    expect(mockGetMyCompetitionStatus).toHaveBeenCalledWith({ id: "u2" });
   });
 });
 
@@ -989,6 +1199,9 @@ describe("getArenaLeagueSettingsForAdmin / updateArenaLeagueSettingsForAdmin", (
       weeklyVmCap: 500,
       cheerWeeklySenderReceiverCap: 15,
       crestBadgeId: null,
+      zonePct: 25,
+      minLeaderboardPoolSize: 20,
+      dailyXpTargetPerLearner: 500,
     });
   });
 
@@ -1001,12 +1214,20 @@ describe("getArenaLeagueSettingsForAdmin / updateArenaLeagueSettingsForAdmin", (
       weeklyVmCap: 600,
       cheerWeeklySenderReceiverCap: 20,
       crestBadgeId: "badge-1",
+      zonePct: 30,
+      minLeaderboardPoolSize: 25,
+      dailyXpTargetPerLearner: 600,
     };
 
     const result = await updateArenaLeagueSettingsForAdmin({ id: "staff1" }, input, META);
 
     expect(result).toEqual(input);
-    expect(mockSetSettingJson).toHaveBeenCalledTimes(5);
+    expect(mockSetSettingJson).toHaveBeenCalledTimes(8);
+    expect(mockSetSettingJson).toHaveBeenCalledWith(
+      "arena_league_zone_pct",
+      30,
+      expect.stringContaining("NOT YET wired"),
+    );
     expect(mockLogActivity).toHaveBeenCalledWith(
       expect.objectContaining({ action: "arena.league_settings_updated", actorId: "staff1" }),
     );
@@ -1125,5 +1346,69 @@ describe("getMyArenaRankSummary", () => {
     const result = await getMyArenaRankSummary({ id: "u1", state: "Sikkim" });
 
     expect(result.stateOrIndia?.scope).toBe("india");
+  });
+});
+
+describe("getKheloSuggestions", () => {
+  it("suggests the first not-yet-completed published lesson in the caller's current world, with its real XP preview", async () => {
+    mockGetCurrentWorldIdForUser.mockResolvedValueOnce("w1");
+    mockListPublishedLessonsForWorld.mockResolvedValueOnce([
+      { id: "l1", title: { en: "Intro" }, worldId: "w1", kind: "video", xpOverride: null, vmOverride: null },
+      { id: "l2", title: { en: "Quiz 1" }, worldId: "w1", kind: "quiz", xpOverride: null, vmOverride: null },
+    ]);
+    mockGetLessonProgressStatusesForUser.mockResolvedValueOnce(new Map([["l1", "completed"]]));
+    mockListRewardRules.mockResolvedValueOnce([{ activityKind: "quiz", defaultXp: 30, defaultVm: 10, active: true }]);
+    mockGetVmIssuanceMultiplier.mockResolvedValueOnce(1);
+    mockPreviewLessonReward.mockReturnValueOnce({ xpReward: 30, vmRewardPaise: 1000 });
+    mockGetCurrentPulseCheck.mockResolvedValueOnce({
+      editionId: "e1",
+      alreadyCompletedToday: false,
+      vmEarnedToday: 40,
+    });
+    mockGetPulseCheckScoring.mockResolvedValueOnce({ dailyVmCap: 200 });
+
+    const result = await getKheloSuggestions({ id: "u1" });
+
+    expect(result.nextLesson).toEqual({
+      lessonId: "l2",
+      title: { en: "Quiz 1" },
+      worldId: "w1",
+      xpReward: 30,
+      lessonsRemainingInWorld: 1,
+    });
+  });
+
+  it("returns nextLesson: null once every published lesson in the current world is completed", async () => {
+    mockGetCurrentWorldIdForUser.mockResolvedValueOnce("w1");
+    mockListPublishedLessonsForWorld.mockResolvedValueOnce([
+      { id: "l1", title: { en: "Intro" }, worldId: "w1", kind: "video", xpOverride: null, vmOverride: null },
+    ]);
+    mockGetLessonProgressStatusesForUser.mockResolvedValueOnce(new Map([["l1", "completed"]]));
+    mockGetCurrentPulseCheck.mockResolvedValueOnce({ editionId: null, alreadyCompletedToday: false, vmEarnedToday: 0 });
+    mockGetPulseCheckScoring.mockResolvedValueOnce({ dailyVmCap: 200 });
+
+    const result = await getKheloSuggestions({ id: "u1" });
+
+    expect(result.nextLesson).toBeNull();
+    expect(mockListRewardRules).not.toHaveBeenCalled();
+  });
+
+  it("reports pulseCheck.state as not_ready/completed/startable from getCurrentPulseCheck, and never sets rewardKind to anything but 'vm'", async () => {
+    mockGetCurrentWorldIdForUser.mockResolvedValueOnce(null);
+    mockGetCurrentPulseCheck.mockResolvedValueOnce({ editionId: null, alreadyCompletedToday: false, vmEarnedToday: 0 });
+    mockGetPulseCheckScoring.mockResolvedValueOnce({ dailyVmCap: 200 });
+
+    const notReady = await getKheloSuggestions({ id: "u1" });
+    expect(notReady.pulseCheck).toEqual({ state: "not_ready", rewardKind: "vm", vmRemainingToday: 200 });
+
+    mockGetCurrentPulseCheck.mockResolvedValueOnce({ editionId: "e1", alreadyCompletedToday: true, vmEarnedToday: 150 });
+    mockGetPulseCheckScoring.mockResolvedValueOnce({ dailyVmCap: 200 });
+    const completed = await getKheloSuggestions({ id: "u1" });
+    expect(completed.pulseCheck).toEqual({ state: "completed", rewardKind: "vm", vmRemainingToday: 50 });
+
+    mockGetCurrentPulseCheck.mockResolvedValueOnce({ editionId: "e1", alreadyCompletedToday: false, vmEarnedToday: 200 });
+    mockGetPulseCheckScoring.mockResolvedValueOnce({ dailyVmCap: 200 });
+    const capped = await getKheloSuggestions({ id: "u1" });
+    expect(capped.pulseCheck).toEqual({ state: "startable", rewardKind: "vm", vmRemainingToday: 0 }); // never negative
   });
 });

@@ -12,6 +12,7 @@ import {
   checkMarketDataProvider,
   checkMigrationsApplied,
   checkPushProvider,
+  checkRelayPriceFreshness,
   checkStorageConfigured,
   checkTradingHalt,
   checkTradingUnlockWorldMissing,
@@ -103,6 +104,25 @@ const HealthDetailsDataSchema = z.object({
     example: "mock",
     description: "'configured' means a real push vendor (Expo) is in effect; 'mock' means sends are only logged.",
   }),
+  relayPriceFreshness: z
+    .array(
+      z.object({
+        symbol: z.string().openapi({ example: "RELIANCE" }),
+        exchange: z.string().openapi({ example: "NSE" }),
+        ageSeconds: z.number().int().nonnegative().nullable().openapi({
+          example: 4,
+          description: "Seconds since the relay's last tick for this symbol. Null means the px:<SYMBOL>:NSE key is missing or expired.",
+        }),
+      }),
+    )
+    .openapi({
+      description:
+        "Read-only sample (the first 3 active instruments) of whether the market relay " +
+        "(a separate deployment, docs/ARCHITECTURE.md D40) is actually writing fresh prices right " +
+        "now - nothing else in this codebase checks that. A null ageSeconds (or one well past the " +
+        "60s trade-staleness window) means trades/competition settlement for that symbol are " +
+        "currently blocked or degraded.",
+    }),
   appUrl: z.enum(["ok", "localhost", "empty", "mismatched_host"]).openapi({
     example: "ok",
     description: "APP_URL feeds every parent-consent/withdraw/re-approval email link and this deployment's own metadataBase/robots.txt/sitemap.xml.",
@@ -171,6 +191,7 @@ export const GET = withErrors(async () => {
   const tradingUnlockWorldMissing = await checkTradingUnlockWorldMissing();
   const tradingHalt = await checkTradingHalt();
   const redis = await checkRedisReachable();
+  const relayPriceFreshness = await checkRelayPriceFreshness();
   // Matches src/lib/inngest.ts's own isDev logic: only a real Vercel
   // deployment (VERCEL_ENV set) is ever in Cloud mode and actually needs a
   // signing key - local dev is unconditionally fine.
@@ -189,6 +210,7 @@ export const GET = withErrors(async () => {
     market: checkMarketDataProvider(),
     push: checkPushProvider(),
     redis,
+    relayPriceFreshness,
     worldsMissingBossQuiz,
     tradingUnlockWorldMissing,
     tradingHalt,
