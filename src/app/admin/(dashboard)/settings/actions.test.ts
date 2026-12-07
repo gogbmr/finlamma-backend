@@ -339,6 +339,9 @@ describe("happy path", () => {
       weeklyVmCap: 600,
       cheerWeeklySenderReceiverCap: 20,
       crestBadgeId: "b3b6c6f0-8f2a-4b8b-9f0a-2b8b8b8b8b8b",
+      zonePct: 25,
+      minLeaderboardPoolSize: 20,
+      dailyXpTargetPerLearner: 500,
     };
     mockUpdateArenaLeagueSettingsForAdmin.mockResolvedValueOnce(input);
 

@@ -23,7 +23,21 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-const COMPETITION = {
+type TestCompetition = {
+  id: string;
+  name: { en: string; hi: string; hx: string };
+  instrumentId: string;
+  virtualCapitalPaise: number;
+  windowStart: string;
+  windowEnd: string;
+  prizes: { rankFrom: number; rankTo: number; vmAmount: number; badgeId: string | null }[];
+  rules: { en: string; hi: string; hx: string };
+  status: "draft" | "published";
+  settledAt: string | null;
+  unsettledReason: "no_entries" | "no_qualifying_entries" | "likely_no_price" | null;
+};
+
+const COMPETITION: TestCompetition = {
   id: "comp-1",
   name: { en: "October Trading Cup", hi: "x", hx: "x" },
   instrumentId: "instrument-1",
@@ -36,15 +50,18 @@ const COMPETITION = {
     { rankFrom: 4, rankTo: 10, vmAmount: 500, badgeId: null },
   ],
   rules: { en: "Trade responsibly", hi: "x", hx: "x" },
-  status: "draft" as const,
+  status: "draft",
+  settledAt: null,
+  unsettledReason: null,
 };
 
 const SETTINGS = { minQualifyingTrades: 5, maxTrades: 10, entryWindowPct: 50 };
 
-function renderEditor() {
+function renderEditor(overrides: { competition?: TestCompetition } = {}) {
+  const competition = overrides.competition ?? COMPETITION;
   return render(
     <CompetitionsEditor
-      competitions={[COMPETITION]}
+      competitions={[competition]}
       total={1}
       page={1}
       pageCount={1}
@@ -54,8 +71,9 @@ function renderEditor() {
       dir="asc"
       status={null}
       instruments={[{ id: "instrument-1", symbol: "RELIANCE", name: "Reliance Industries" }]}
-      badges={[]}
+      badges={[{ id: "badge-1", name: { en: "Champion", hi: "x", hx: "x" } }]}
       settings={SETTINGS}
+      vmIssuanceMultiplier={1}
     />,
   );
 }
@@ -114,5 +132,59 @@ describe("CompetitionsEditor - Task 7 confirm-before-save", () => {
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText(/1st prize/)).toBeInTheDocument();
     expect(within(dialog).getByText(/₹6,000 V Money/)).toBeInTheDocument();
+  });
+});
+
+// arena-update Phase 2 item 11.
+describe("CompetitionsEditor - structural field locking", () => {
+  it("leaves every field editable for a draft competition, even with a past windowStart", () => {
+    renderEditor({ competition: { ...COMPETITION, status: "draft", windowStart: "2020-01-01T00:00:00.000Z" } });
+
+    expect(screen.getByDisplayValue("100000")).not.toBeDisabled();
+    expect(screen.queryByText(/instrument, virtual capital, window and prizes are locked/)).not.toBeInTheDocument();
+  });
+
+  it("leaves every field editable for a published competition whose window hasn't started yet", () => {
+    const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    renderEditor({ competition: { ...COMPETITION, status: "published", windowStart: future } });
+
+    expect(screen.getByDisplayValue("100000")).not.toBeDisabled();
+  });
+
+  it("locks instrument/capital/window/prizes once a published competition's window has started, but not name/rules", () => {
+    const past = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    renderEditor({ competition: { ...COMPETITION, status: "published", windowStart: past } });
+
+    expect(screen.getByText(/instrument, virtual capital, window and prizes are locked/)).toBeInTheDocument();
+    expect(screen.getByDisplayValue("100000")).toBeDisabled();
+    expect(screen.getByDisplayValue("5000")).toBeDisabled();
+    expect(screen.getByDisplayValue("October Trading Cup")).not.toBeDisabled();
+    expect(screen.getByDisplayValue("Trade responsibly")).not.toBeDisabled();
+    // A published, already-started competition has no Publish button at all.
+    expect(screen.queryByRole("button", { name: "Publish" })).not.toBeInTheDocument();
+  });
+});
+
+// arena-update Phase 2 item 11.
+describe("CompetitionsEditor - publish confirmation", () => {
+  it("shows the maximum total payout at the current multiplier and the attached badges before publishing", async () => {
+    const user = userEvent.setup();
+    renderEditor({
+      competition: {
+        ...COMPETITION,
+        prizes: [
+          { rankFrom: 1, rankTo: 1, vmAmount: 5000, badgeId: "badge-1" },
+          { rankFrom: 2, rankTo: 3, vmAmount: 2000, badgeId: null },
+          { rankFrom: 4, rankTo: 10, vmAmount: 500, badgeId: null },
+        ],
+      },
+    });
+
+    await user.click(screen.getByRole("button", { name: "Publish" }));
+
+    const dialog = await screen.findByRole("alertdialog");
+    // 1*5000 + 2*2000 + 7*500 = 12,500, x1 multiplier.
+    expect(within(dialog).getByText(/₹12,500 V Money/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Champion/)).toBeInTheDocument();
   });
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import type { ColumnDef } from "@tanstack/react-table";
-import { Trophy } from "lucide-react";
+import { AlertTriangle, Trophy } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useMemo } from "react";
@@ -46,6 +46,16 @@ export type CompetitionTableRow = {
   windowStart: string;
   windowEnd: string;
   status: "draft" | "published";
+  // arena-update Phase 2, Part B: read-only display only - no settlement
+  // button anywhere in this table.
+  settledAt: string | null;
+  unsettledReason: "no_entries" | "no_qualifying_entries" | "likely_no_price" | null;
+};
+
+const UNSETTLED_REASON_LABEL: Record<NonNullable<CompetitionTableRow["unsettledReason"]>, string> = {
+  no_entries: "no entries at all",
+  no_qualifying_entries: "no entries met the minimum trade requirement",
+  likely_no_price: "likely no price data from the relay - entries qualify but settlement hasn't run",
 };
 
 // Competitions' master list (Task 3a). The separate settings panel
@@ -116,7 +126,25 @@ export function CompetitionsTable({
           <DataTableSortHeader label="Status" field="status" pathname={pathname} state={state} />
         ),
         cell: ({ row }) => (
-          <StatusBadge status={row.original.status}>{row.original.status}</StatusBadge>
+          <div className="flex items-center gap-2">
+            <StatusBadge status={row.original.status}>{row.original.status}</StatusBadge>
+            {row.original.status === "published" &&
+              row.original.settledAt === null &&
+              new Date(row.original.windowEnd) < new Date() && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600"
+                  title={
+                    `Unsettled since ${new Date(row.original.windowEnd).toLocaleDateString("en-IN")}` +
+                    (row.original.unsettledReason
+                      ? ` - ${UNSETTLED_REASON_LABEL[row.original.unsettledReason]}`
+                      : "")
+                  }
+                >
+                  <AlertTriangle className="size-3" />
+                  Unsettled since {new Date(row.original.windowEnd).toLocaleDateString("en-IN")}
+                </span>
+              )}
+          </div>
         ),
       },
     ],

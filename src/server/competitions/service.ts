@@ -28,15 +28,19 @@ import {
   listCompetitionTradesForEntryPage,
   listEntriesForCompetition,
   listPublishedCompetitionsPastWindowEnd,
+  listTradesForEntries,
   lockCompetitionForSettlement,
   markCompetitionSettled,
   placeCompetitionTradeTx,
   publishCompetitionRow,
+  updateCompetitionNameAndRules,
   updateDraftCompetition,
+  updatePublishedCompetitionBeforeStart,
   type CompetitionDraftInput,
   type CompetitionEntryRow,
   type CompetitionRow,
   type CompetitionTradeListCursor,
+  type CompetitionTradeRow,
 } from "./repo";
 
 type RequestMeta = ReturnType<typeof requestMeta>;
@@ -126,6 +130,105 @@ export function rankEntriesByRoi(
     .map((e, i) => ({ ...e, rank: i + 1 }));
 }
 
+// arena-update Phase 1 item 1: the documented "row expansion" gap on GET
+// /arena/competitions/current/leaderboard. Pure and exported for direct
+// testing, same reasoning as rankEntriesByRoi above - fed a plain trade
+// list, no DB/Redis.
+//
+// Deliberately FIFO, not the weighted-average cost basis
+// competition_entries.avgPricePaise/competition_trades.realizedPnlPaise
+// actually use (D43-style) - this is a separate, display-only computation
+// for "best trade / win rate / avg hold time", which only make sense
+// against a specific matched buy lot (a weighted average has no single
+// "this is the trade that was held N hours" to point at). It never writes
+// anywhere or feeds ROI/ranking/settlement - those keep using the real
+// weighted-average fields untouched. maxTrades is admin-tunable but small
+// (default 10) by design (COMPETITION_MAX_TRADES_KEY), so replaying every
+// trade for one entry in memory is cheap.
+export type EntryTradeStats = {
+  tradesCount: number;
+  avgBuyPricePaise: number | null;
+  bestTradePct: number | null;
+  winRatePct: number | null;
+  avgHoldHours: number | null;
+};
+
+const NO_TRADE_STATS: EntryTradeStats = {
+  tradesCount: 0,
+  avgBuyPricePaise: null,
+  bestTradePct: null,
+  winRatePct: null,
+  avgHoldHours: null,
+};
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+export function computeTradeStatsForEntry(
+  trades: Pick<CompetitionTradeRow, "side" | "qty" | "fillPricePaise" | "filledAt">[],
+): EntryTradeStats {
+  if (trades.length === 0) return NO_TRADE_STATS;
+  const sorted = [...trades].sort((a, b) => a.filledAt.getTime() - b.filledAt.getTime());
+
+  // A FIFO queue of still-open buy lots, oldest first - each sell below
+  // consumes from the front, same matching order a real FIFO cost-basis
+  // system uses (unlike this entry's actual weighted-average accounting).
+  const openLots: { qty: number; pricePaise: number; filledAt: Date }[] = [];
+  let totalBuyQty = 0;
+  let totalBuyCostPaise = 0;
+  let sellCount = 0;
+  let winCount = 0;
+  let bestPct: number | null = null;
+  let holdHoursWeightedSum = 0;
+  let holdQtyMatched = 0;
+
+  for (const t of sorted) {
+    if (t.side === "buy") {
+      openLots.push({ qty: t.qty, pricePaise: t.fillPricePaise, filledAt: t.filledAt });
+      totalBuyQty += t.qty;
+      totalBuyCostPaise += t.qty * t.fillPricePaise;
+      continue;
+    }
+
+    // Sell: match FIFO against open lots. `remaining` should reach 0 for any
+    // well-formed entry (a sell can never exceed held qty, enforced at
+    // placeCompetitionTradeTx) - a nonzero remainder here would only mean
+    // this specific sell had no earlier buy to match, which simply isn't
+    // counted as a "trade" for best%/win-rate purposes below.
+    let remaining = t.qty;
+    let matchedCostPaise = 0;
+    let matchedQty = 0;
+    while (remaining > 0 && openLots.length > 0) {
+      const lot = openLots[0]!;
+      const take = Math.min(remaining, lot.qty);
+      matchedCostPaise += take * lot.pricePaise;
+      matchedQty += take;
+      const holdHours = (t.filledAt.getTime() - lot.filledAt.getTime()) / (60 * 60 * 1000);
+      holdHoursWeightedSum += take * holdHours;
+      holdQtyMatched += take;
+      lot.qty -= take;
+      remaining -= take;
+      if (lot.qty === 0) openLots.shift();
+    }
+
+    if (matchedQty > 0 && matchedCostPaise > 0) {
+      sellCount++;
+      const pct = ((t.fillPricePaise * matchedQty - matchedCostPaise) / matchedCostPaise) * 100;
+      if (pct > 0) winCount++;
+      if (bestPct === null || pct > bestPct) bestPct = pct;
+    }
+  }
+
+  return {
+    tradesCount: sorted.length,
+    avgBuyPricePaise: totalBuyQty > 0 ? Math.round(totalBuyCostPaise / totalBuyQty) : null,
+    bestTradePct: bestPct !== null ? round2(bestPct) : null,
+    winRatePct: sellCount > 0 ? round2((winCount / sellCount) * 100) : null,
+    avgHoldHours: holdQtyMatched > 0 ? round2(holdHoursWeightedSum / holdQtyMatched) : null,
+  };
+}
+
 // --- Learner-facing views ---
 
 export type CompetitionInstrumentSummary = { symbol: string; exchange: string; name: string };
@@ -140,11 +243,23 @@ export type CurrentCompetitionView = {
   windowEnd: string;
   daysLeft: number;
   prizes: CompetitionRow["prizes"];
+  // arena-update Phase 1 item 2: sum of each prize band's vmAmount x band
+  // size (rankTo - rankFrom + 1) - e.g. the seeded bands {1:5000, 2-3:2000,
+  // 4-10:500} sum to 5000 + 2*2000 + 7*500 = 12500. Virtual V Money ONLY,
+  // before the global vm_issuance_multiplier (same "nominal, pre-multiplier"
+  // convention the Arena league settings preview already uses) - never a
+  // real-currency figure, since prizes here are vmAmount, not rupees.
+  prizePoolVm: number;
   rules: { en: string; hi: string; hx: string };
   playersCount: number;
   maxTrades: number;
   minQualifyingTrades: number;
   entryClosesAt: string;
+  // arena-update Phase 1 item 8: lets the app compute a drift-free
+  // days:hours:minutes:seconds countdown against `windowEnd` using its own
+  // clock's offset from this timestamp, rather than trusting the device
+  // clock outright.
+  serverNow: string;
 };
 
 // AR-14's hero card, minus live LTP/%-change - the app already has a
@@ -181,11 +296,13 @@ export async function getCurrentCompetitionView(now: Date = new Date()): Promise
     windowEnd: competition.windowEnd.toISOString(),
     daysLeft: Math.max(0, Math.ceil((competition.windowEnd.getTime() - now.getTime()) / (24 * 60 * 60 * 1000))),
     prizes: competition.prizes,
+    prizePoolVm: competition.prizes.reduce((sum, band) => sum + band.vmAmount * (band.rankTo - band.rankFrom + 1), 0),
     rules: competition.rules,
     playersCount: entries.length,
     maxTrades,
     minQualifyingTrades,
     entryClosesAt: entryWindowDeadline(competition, entryWindowPct).toISOString(),
+    serverNow: now.toISOString(),
   };
 }
 
@@ -398,16 +515,16 @@ export type CompetitionLeaderboardRow = {
   handle: LocalizedText | null;
   roiPctBasisPoints: number;
   isSelf: boolean;
-};
+} & EntryTradeStats;
 
 const COMPETITION_LEADERBOARD_LIMIT = 50;
 
 // AR-16's ranked board - same top-N + self-outside-the-window shape Arena's
-// own leaderboard already established (src/server/arena/service.ts). Row
-// expansion (best trade, win rate, avg hold time) is a fast-follow, not
-// built this checkpoint - same "ship the base ladder first" precedent
-// Phase 6 Checkpoint 2 already set for the Worlds/Players ladders' own
-// AR-10 row expansion.
+// own leaderboard already established (src/server/arena/service.ts).
+// arena-update Phase 1 item 1: row expansion (best trade, win rate, avg
+// hold time, trades count, avg buy price) via computeTradeStatsForEntry,
+// fed only the trades belonging to the rows actually returned (top 50 +
+// the caller's own row) - never every entrant's trades.
 export async function getCompetitionLeaderboard(
   user: { id: string },
   now: Date = new Date(),
@@ -429,12 +546,22 @@ export async function getCompetitionLeaderboard(
   const selfInTop = top.some((r) => r.userId === user.id);
   const mine = ranked.find((r) => r.userId === user.id);
 
+  const returned = mine && !selfInTop ? [...top, mine] : top;
+  const tradesByEntryId = new Map<string, CompetitionTradeRow[]>();
+  for (const t of await listTradesForEntries(returned.map((r) => r.entryId))) {
+    const list = tradesByEntryId.get(t.entryId) ?? [];
+    list.push(t);
+    tradesByEntryId.set(t.entryId, list);
+  }
+  const statsFor = (entryId: string) => computeTradeStatsForEntry(tradesByEntryId.get(entryId) ?? []);
+
   const rows: CompetitionLeaderboardRow[] = top.map((r) => ({
     rank: r.rank,
     userId: r.userId,
     handle: handles.get(r.userId) ?? null,
     roiPctBasisPoints: r.roiPctBasisPoints,
     isSelf: r.userId === user.id,
+    ...statsFor(r.entryId),
   }));
 
   if (mine && !selfInTop) {
@@ -444,6 +571,7 @@ export async function getCompetitionLeaderboard(
       handle: handles.get(mine.userId) ?? null,
       roiPctBasisPoints: mine.roiPctBasisPoints,
       isSelf: true,
+      ...statsFor(mine.entryId),
     });
   }
 
@@ -566,7 +694,20 @@ async function settleOneCompetition(competitionId: string, now: Date): Promise<b
   } catch {
     price = null;
   }
-  if (!price) return false;
+  if (!price) {
+    // arena-update Phase 3 item 2: this used to return silently - a
+    // competition could sit unsettled indefinitely with zero visibility
+    // (confirmed in practice, STEP 0's Arena diagnosis). A warning, not
+    // logInternalError (console.error) - this is an expected, retried-
+    // tomorrow condition (the relay hasn't written a price), not a code
+    // defect - same console.warn + bracketed-tag convention src/lib/redis.ts
+    // already uses for its own non-fatal, expected-but-worth-knowing cases.
+    const daysSinceWindowEnd = Math.floor((now.getTime() - competition.windowEnd.getTime()) / (24 * 60 * 60 * 1000));
+    console.warn(
+      `[competitions.settlement_no_price] competitionId=${competitionId} symbol=${instrument.symbol}:${instrument.exchange} daysSinceWindowEnd=${daysSinceWindowEnd}`,
+    );
+    return false;
+  }
 
   const minQualifyingTrades = await getSettingNumber(COMPETITION_MIN_QUALIFYING_TRADES_KEY, DEFAULT_COMPETITION_MIN_QUALIFYING_TRADES);
   const multiplier = await getVmIssuanceMultiplier();
@@ -647,25 +788,67 @@ export async function createCompetitionDraft(actor: { id: string }, input: Compe
   return created;
 }
 
+// arena-update Phase 2 item 11: instrument/virtual capital/window/prize
+// bands are what real entries and trades already depend on (D57/D59) -
+// once a published competition's window has actually started, those stay
+// fixed; name and rules text (pure display copy, never money) stay
+// editable forever. A still-draft row, or a published one whose window
+// hasn't started yet, can still have every field edited (same as today).
+function structuralFieldsChanged(current: CompetitionRow, input: CompetitionDraftInput): boolean {
+  return (
+    current.instrumentId !== input.instrumentId ||
+    current.virtualCapitalPaise !== input.virtualCapitalPaise ||
+    current.windowStart.getTime() !== input.windowStart.getTime() ||
+    current.windowEnd.getTime() !== input.windowEnd.getTime() ||
+    JSON.stringify(current.prizes) !== JSON.stringify(input.prizes)
+  );
+}
+
 export async function updateCompetitionDraft(
   actor: { id: string },
   id: string,
   input: CompetitionDraftInput,
   meta: RequestMeta,
+  now: Date = new Date(),
 ) {
-  const updated = await updateDraftCompetition(id, input);
-  if (!updated) throw new AppError("NOT_FOUND", "Draft competition not found (or already published)");
-  await logActivity({
-    actorType: "staff",
-    actorId: actor.id,
-    action: "competitions.updated",
-    targetType: "competitions",
-    targetId: id,
-    metadata: input,
-    ip: meta.ip,
-    userAgent: meta.userAgent,
-  });
-  return updated;
+  async function logAndReturn(updated: CompetitionRow) {
+    await logActivity({
+      actorType: "staff",
+      actorId: actor.id,
+      action: "competitions.updated",
+      targetType: "competitions",
+      targetId: id,
+      metadata: input,
+      ip: meta.ip,
+      userAgent: meta.userAgent,
+    });
+    return updated;
+  }
+
+  const draftUpdated = await updateDraftCompetition(id, input);
+  if (draftUpdated) return logAndReturn(draftUpdated);
+
+  const current = await getCompetitionById(id);
+  if (!current) throw new AppError("NOT_FOUND", "Competition not found");
+
+  if (current.status === "published" && now < current.windowStart) {
+    const updated = await updatePublishedCompetitionBeforeStart(id, input, now);
+    // A null here (rather than falling through) would only mean the window
+    // started in the instant between the read above and this write - the
+    // locked path below is still the correct fallback for that race.
+    if (updated) return logAndReturn(updated);
+  }
+
+  if (structuralFieldsChanged(current, input)) {
+    throw new AppError(
+      "VALIDATION_FAILED",
+      "This competition has started - only its name and rules text can still be edited",
+    );
+  }
+
+  const updated = await updateCompetitionNameAndRules(id, { name: input.name, rules: input.rules });
+  if (!updated) throw new AppError("NOT_FOUND", "Competition not found");
+  return logAndReturn(updated);
 }
 
 export async function publishCompetition(actor: { id: string }, id: string, meta: RequestMeta) {
@@ -689,4 +872,36 @@ export async function getCompetitionPrizeForUser(competitionId: string, userId: 
 
 export async function getCompetitionByIdForAdmin(id: string) {
   return getCompetitionById(id);
+}
+
+// arena-update Phase 2, Part B: a read-only display helper for the admin
+// competitions list's "unsettled since <date>" warning badge - no
+// settlement button, no write path. Reused from existing data only: no new
+// table, and no live Redis read (the actual "is a price available right
+// now" question needs a live relay check, which an admin LIST page render
+// shouldn't be doing per-row) - so "likely_no_price" is a plausible,
+// non-committal label when entries exist and qualify, not a confirmed
+// diagnosis the way STEP 0's one-off script could make it for a single
+// competition.
+export type UnsettledReason = "no_entries" | "no_qualifying_entries" | "likely_no_price";
+
+export async function getUnsettledCompetitionReasons(competitionIds: string[]): Promise<Map<string, UnsettledReason>> {
+  if (competitionIds.length === 0) return new Map();
+  const minQualifyingTrades = await getSettingNumber(
+    COMPETITION_MIN_QUALIFYING_TRADES_KEY,
+    DEFAULT_COMPETITION_MIN_QUALIFYING_TRADES,
+  );
+
+  const result = new Map<string, UnsettledReason>();
+  for (const id of competitionIds) {
+    const entries = await listEntriesForCompetition(id);
+    if (entries.length === 0) {
+      result.set(id, "no_entries");
+      continue;
+    }
+    const tradeCounts = await countTradesForEntries(entries.map((e) => e.id));
+    const qualifying = entries.filter((e) => (tradeCounts.get(e.id) ?? 0) >= minQualifyingTrades);
+    result.set(id, qualifying.length === 0 ? "no_qualifying_entries" : "likely_no_price");
+  }
+  return result;
 }

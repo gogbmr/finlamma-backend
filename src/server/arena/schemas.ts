@@ -40,6 +40,13 @@ const LeaderboardRowSchema = z.object({
       "This learner's current learning streak - the same value GET /users/{userId}/public-profile " +
       "already exposes. Nothing beyond that public value is added here.",
   }),
+  badgeCount: z.number().int().nonnegative().openapi({ example: 5, description: "Unlocked badge count." }),
+  todayXp: z.number().int().nonnegative().nullable().openapi({
+    example: 180,
+    description:
+      "XP earned since IST midnight today. Only ever populated on GET " +
+      "/arena/worlds/{worldId}/leaderboard - null on every other leaderboard surface.",
+  }),
 });
 
 const SeasonRewardSchema = z.object({
@@ -70,6 +77,11 @@ export const ArenaLeaderboardResponseSchema = z.object({
         "should render 'not enough players yet' rather than this (possibly empty) list.",
     }),
     weekStartDate: z.string().openapi({ example: "2026-09-28", description: "Monday IST, this week." }),
+    weekEndsAt: z.string().datetime().openapi({
+      example: "2026-10-05T18:30:00.000Z",
+      description: "Exclusive end of this settlement week (next Monday 00:00 IST) - diff against serverNow for a drift-free countdown.",
+    }),
+    serverNow: z.string().datetime().openapi({ example: "2026-09-28T10:12:00.000Z" }),
     world: z
       .object({
         id: z.uuid().openapi({ example: "c1c6c6f0-8f2a-4b8b-9f0a-2b8b8b8b8b8b" }),
@@ -100,6 +112,19 @@ export const ArenaLeaderboardResponseSchema = z.object({
       })
       .nullable()
       .openapi({ description: "The caller's own rank/xp, even if outside `rows` (AR-06)." }),
+    myStats: z.object({
+      lessonsCompleted: z.number().int().nonnegative().openapi({
+        example: 6,
+        description: "Completed lessons in the caller's own CURRENT world - independent of the scope this response resolved to.",
+      }),
+      quizAccuracyPct: z.number().int().min(0).max(100).nullable().openapi({ example: 82 }),
+      simPnlPaise: z.number().int().openapi({
+        example: 125000,
+        description:
+          "All-time P&L from the real trading simulator (holdings/orders, GET /portfolio's own " +
+          "allTimePnlPaise) - NOT the Monthly Competition's isolated sandbox.",
+      }),
+    }).openapi({ description: "The Players tab's \"My stats\" tile - computed once for the caller, never per row." }),
     // App asks batch, item A6: what this week's settlement would actually
     // pay for each zone - the same admin-tunable settings the weekly
     // settlement job reads, never a duplicated/guessed copy. demote always
@@ -133,16 +158,48 @@ const WorldsLeaderboardRowSchema = z.object({
     .openapi({ description: "Oldest-first daily totals, up to the last 7 IST days. Shorter if less history exists." }),
 });
 
+const WorldsLeaderboardSelfSchema = z
+  .object({
+    worldId: z.uuid(),
+    rank: z.number().int().positive().openapi({ example: 3 }),
+    myContributionXp: z.number().int().nonnegative().openapi({ example: 180, description: "This learner's own weekly XP, already folded into their world's total above." }),
+    gapToNextWorldXp: z.number().int().nonnegative().nullable().openapi({
+      example: 1200,
+      description: "XP gap to overtake the world ranked just above mine. Null when mine is already #1.",
+    }),
+    dailyTargetXp: z.number().int().nonnegative().openapi({
+      example: 500,
+      description: "A cosmetic admin-set daily pace guide (settings_kv arena_daily_xp_target_per_learner) - never a gate.",
+    }),
+  })
+  .nullable()
+  .openapi({ description: "Null only if no published world could be resolved for this learner at all." });
+
 export const ArenaWorldsResponseSchema = z.object({
   data: z.object({
     weekStartDate: z.string().openapi({ example: "2026-09-28" }),
     worlds: z.array(WorldsLeaderboardRowSchema),
+    self: WorldsLeaderboardSelfSchema,
   }),
 });
 
+// arena-update Phase 1 item 5. One unified, merged-and-sorted feed - a
+// field is null whenever this item's kind has nothing to say for it (no new
+// table backs any of this: xp_events + reward_rules for lesson/quiz/pulse/
+// cheer/other, league_settlements for promotion, world_xp_snapshots for
+// world_change).
+const ActivityFeedKindSchema = z.enum(["lesson", "quiz", "pulse", "cheer", "promotion", "world_change", "other"]).openapi({
+  description:
+    "'pulse' never actually occurs today - Pulse Check pays VM only, never XP (docs/ARCHITECTURE.md " +
+    "D51) - kept for forward-compatibility with reward_activity_kind's own 'pulse_check' value.",
+});
+
 const ActivityFeedItemSchema = z.object({
-  handle: PeerHandleSchema,
-  amount: z.number().int().openapi({ example: 80 }),
+  kind: ActivityFeedKindSchema,
+  handle: PeerHandleSchema.openapi({ description: "Null for a world_change item - no learner involved." }),
+  amount: z.number().int().nullable().openapi({ example: 80, description: "XP amount - set only for lesson/quiz/pulse/cheer/other items." }),
+  worldName: LocalizedTextSchema.nullable().openapi({ description: "Set for promotion (when the scope was a world) and world_change items." }),
+  deltaPct: z.number().int().nullable().openapi({ example: 21, description: "Set only for world_change items." }),
   createdAt: z.string().datetime().openapi({ example: "2026-09-28T10:12:00.000Z" }),
 });
 
@@ -231,6 +288,48 @@ export const PublicProfileResponseSchema = z.object({
     }),
     quizAccuracyPct: z.number().int().min(0).max(100).nullable().openapi({ example: 82 }),
     currentWorld: PublicWorldProgressSchema,
+    competitionRoiBps: z.number().int().nullable().openapi({
+      example: 823,
+      description:
+        "This learner's live ROI% x 100 in the CURRENT Monthly Competition (823 = 8.23%). Null " +
+        "if there's no active competition right now, or this learner hasn't entered it.",
+    }),
+  }),
+});
+
+// --- Khelo (arena-update Phase 1 item 7) ---
+
+const KheloLessonSuggestionSchema = z
+  .object({
+    lessonId: z.uuid(),
+    title: LocalizedTextSchema,
+    worldId: z.uuid(),
+    xpReward: z.number().int().nonnegative().nullable().openapi({
+      description: "Via previewLessonReward/reward_rules - null only if no active reward rule exists for this lesson's kind.",
+    }),
+    lessonsRemainingInWorld: z.number().int().nonnegative().openapi({ example: 2 }),
+  })
+  .nullable()
+  .openapi({ description: "Null when every published lesson in this learner's current world is already completed." });
+
+const KheloPulseCheckSuggestionSchema = z.object({
+  state: z.enum(["startable", "completed", "not_ready"]).openapi({
+    description:
+      "'not_ready' when today's edition hasn't been built yet (the daily job hasn't run, or " +
+      "produced zero eligible questions) - 'completed' once the caller's first attempt for it is " +
+      "done - otherwise 'startable'.",
+  }),
+  rewardKind: z.literal("vm").openapi({ description: "Pulse Check pays VM only, never XP (docs/ARCHITECTURE.md D51) - unchanged by this redesign." }),
+  vmRemainingToday: z.number().int().nonnegative().openapi({
+    example: 180,
+    description: "settings_kv pulse_check_scoring.dailyVmCap minus what this learner has already banked today.",
+  }),
+});
+
+export const ArenaKheloResponseSchema = z.object({
+  data: z.object({
+    nextLesson: KheloLessonSuggestionSchema,
+    pulseCheck: KheloPulseCheckSuggestionSchema,
   }),
 });
 
@@ -263,5 +362,12 @@ export const ArenaLeagueSettingsInputSchema = z.object({
   weeklyVmCap: z.number().int().nonnegative().max(MAX_ARENA_VM_AMOUNT),
   cheerWeeklySenderReceiverCap: z.number().int().nonnegative().max(MAX_ARENA_VM_AMOUNT),
   crestBadgeId: z.string().uuid().nullable(),
+  // arena-update Phase 2 item 10: stored and admin-editable here now, but
+  // NOT yet wired into computeZonesForRankedList (which still hardcodes
+  // Math.round(n/4), i.e. 25%) - that change feeds live settlement and was
+  // explicitly held back pending a separate review.
+  zonePct: z.number().int().min(10).max(40),
+  minLeaderboardPoolSize: z.number().int().min(5).max(500),
+  dailyXpTargetPerLearner: z.number().int().min(1).max(5000),
 });
 export type ArenaLeagueSettingsInput = z.infer<typeof ArenaLeagueSettingsInputSchema>;

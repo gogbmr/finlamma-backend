@@ -22,16 +22,30 @@ type ArenaLeagueSettings = {
   weeklyVmCap: number;
   cheerWeeklySenderReceiverCap: number;
   crestBadgeId: string | null;
+  zonePct: number;
+  minLeaderboardPoolSize: number;
+  dailyXpTargetPerLearner: number;
 };
 
 type ExternalBadgeOption = { id: string; name: LocalizedText };
 
+// arena-update Phase 2 item 10: the same promote/safe VM x multiplier,
+// clamped by the weekly cap, settleArenaLeaguesForWeek itself computes
+// (src/server/arena/service.ts) - a preview only, never written anywhere.
+function effectivePayout(nominalVm: number, multiplier: number, weeklyCap: number) {
+  const beforeCap = Math.round(nominalVm * multiplier);
+  const afterCap = Math.min(beforeCap, weeklyCap);
+  return { beforeCap, afterCap, clamped: afterCap < beforeCap };
+}
+
 export function ArenaLeagueSettingsEditor({
   settings,
   externalBadges,
+  vmIssuanceMultiplier,
 }: {
   settings: ArenaLeagueSettings;
   externalBadges: ExternalBadgeOption[];
+  vmIssuanceMultiplier: number;
 }) {
   const [isPending, startTransition] = useTransition();
   const [form, setForm] = useState(settings);
@@ -58,7 +72,17 @@ export function ArenaLeagueSettingsEditor({
       newValue: form.cheerWeeklySenderReceiverCap,
     },
     { label: "Promote-zone crest badge", oldValue: badgeLabel(saved.crestBadgeId), newValue: badgeLabel(form.crestBadgeId) },
+    {
+      label: "Zone size (% of pool, stored only - not yet wired into settlement)",
+      oldValue: `${saved.zonePct}%`,
+      newValue: `${form.zonePct}%`,
+    },
+    { label: "Min leaderboard pool size (D52 floor)", oldValue: saved.minLeaderboardPoolSize, newValue: form.minLeaderboardPoolSize },
+    { label: "Daily XP target per learner (Worlds tab, cosmetic)", oldValue: saved.dailyXpTargetPerLearner, newValue: form.dailyXpTargetPerLearner },
   ];
+
+  const promotePreview = effectivePayout(form.promoteVmReward, vmIssuanceMultiplier, form.weeklyVmCap);
+  const safePreview = effectivePayout(form.safeVmReward, vmIssuanceMultiplier, form.weeklyVmCap);
 
   function doSave() {
     startTransition(async () => {
@@ -131,6 +155,78 @@ export function ArenaLeagueSettingsEditor({
             Closes a collusion gap (D56): the same two accounts cheering each other every day would
             otherwise net XP toward league rank all week.
           </p>
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="zonePct">Promote/demote zone size (% of pool)</Label>
+          <Input
+            id="zonePct"
+            type="number"
+            min={10}
+            max={40}
+            value={form.zonePct}
+            onChange={(e) => setForm({ ...form, zonePct: Number(e.target.value) })}
+          />
+          <p className="text-xs text-muted-foreground">
+            Stored here, but NOT YET used by settlement - computeZonesForRankedList still hardcodes
+            25% (Math.round(n/4)). Wiring this in is a separate, reviewed change.
+          </p>
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="minLeaderboardPoolSize">Min pool size to settle (D52 privacy floor)</Label>
+          <Input
+            id="minLeaderboardPoolSize"
+            type="number"
+            min={5}
+            max={500}
+            value={form.minLeaderboardPoolSize}
+            onChange={(e) => setForm({ ...form, minLeaderboardPoolSize: Number(e.target.value) })}
+          />
+          <p className="text-xs text-muted-foreground">
+            A scope below this many learners doesn&apos;t settle at all this week (state falls back
+            to India; world/india/global just report &quot;not enough players&quot;).
+          </p>
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor="dailyXpTargetPerLearner">Daily XP target per learner (Worlds tab)</Label>
+          <Input
+            id="dailyXpTargetPerLearner"
+            type="number"
+            min={1}
+            max={5000}
+            value={form.dailyXpTargetPerLearner}
+            onChange={(e) => setForm({ ...form, dailyXpTargetPerLearner: Number(e.target.value) })}
+          />
+          <p className="text-xs text-muted-foreground">Cosmetic daily pace guide only - never a gate.</p>
+        </div>
+      </div>
+
+      <div className="space-y-2 rounded-md border border-border p-3">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          Effective payout preview
+        </h3>
+        <p className="text-xs text-muted-foreground">
+          Nominal reward x current VM issuance multiplier ({vmIssuanceMultiplier}x), capped at the
+          weekly limit above.
+        </p>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="text-sm">
+            <span className="text-muted-foreground">Promote zone pays: </span>
+            <span className="font-medium text-foreground">{promotePreview.afterCap} VM</span>
+            {promotePreview.clamped && (
+              <span className="ml-2 text-xs font-medium text-amber-600">
+                clamped from {promotePreview.beforeCap} by the weekly cap
+              </span>
+            )}
+          </div>
+          <div className="text-sm">
+            <span className="text-muted-foreground">Safe zone pays: </span>
+            <span className="font-medium text-foreground">{safePreview.afterCap} VM</span>
+            {safePreview.clamped && (
+              <span className="ml-2 text-xs font-medium text-amber-600">
+                clamped from {safePreview.beforeCap} by the weekly cap
+              </span>
+            )}
+          </div>
         </div>
       </div>
 

@@ -31,6 +31,13 @@ export const limitOrderMatchingJob = inngest.createFunction(
     const candidates = await step.run("list-open-orders", () => listOpenLimitOrdersWithInstrument());
 
     let filled = 0;
+    // arena-update Phase 3 item 2: this used to be folded silently into
+    // "not filled" with zero visibility, same gap STEP 0's Arena diagnosis
+    // found on the competition-settlement side - counted and logged
+    // separately now, distinct from every other reason an order stays open
+    // (not marketable yet, halted, margin/holdings shortfall, ...), which
+    // are all expected/routine and not worth a line per run.
+    let skippedNoPrice = 0;
     for (const { order, instrument } of candidates) {
       const result = await step.run(`match-order-${order.id}`, async () => {
         try {
@@ -41,8 +48,13 @@ export const limitOrderMatchingJob = inngest.createFunction(
         }
       });
       if (result.status === "filled") filled += 1;
+      if (result.status === "price_unavailable") skippedNoPrice += 1;
     }
 
-    return { checked: candidates.length, filled };
+    if (skippedNoPrice > 0) {
+      console.warn(`[orders.limit_match_no_price] skippedNoPrice=${skippedNoPrice} checked=${candidates.length}`);
+    }
+
+    return { checked: candidates.length, filled, skippedNoPrice };
   },
 );

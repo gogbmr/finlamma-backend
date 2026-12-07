@@ -12,7 +12,9 @@ registry.registerPath({
   description:
     "Every currently-populated world, ranked by total weekly XP earned by learners currently " +
     "attributed to it (their furthest world with a completed lesson) - includes xpPerMember so " +
-    "a small world can compete on average, week-over-week deltaPct, and a 7-day daily sparkline.",
+    "a small world can compete on average, week-over-week deltaPct, and a 7-day daily sparkline. " +
+    "`self` is the caller's own world/rank/contribution/gap-to-next-world/daily target, null " +
+    "only if no published world could be resolved for them at all.",
   tags: ["Arena"],
   security: [{ bearerAuth: [] }],
   responses: {
@@ -46,5 +48,5 @@ registry.registerPath({
 export const GET = withErrors(async (req: Request) => {
   const user = await requireUser(req);
   await requireFullAccess(user);
-  return ok(await getWorldsLeaderboard());
+  return ok(await getWorldsLeaderboard(user));
 });
