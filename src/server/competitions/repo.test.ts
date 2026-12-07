@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import {
   instruments,
   marketControls,
+  orders,
   roles,
   staffMembers,
   users,
@@ -40,6 +41,13 @@ const {
   placeCompetitionTradeTx,
   publishCompetitionRow,
   updateDraftCompetition,
+  listPublishedContests,
+  getPublishedContestById,
+  countEntriesForCompetition,
+  insertContestEntryIfNew,
+  listQualifyingOrdersForEntry,
+  insertContestLeaderboardSnapshotIfNew,
+  getContestLeaderboardSnapshot,
 } = await import("./repo");
 const { db } = (await import("@/db/client")) as unknown as { db: TestDb };
 
@@ -591,6 +599,204 @@ describe("listTradesForEntries", () => {
 
   it("returns an empty array for an empty input, with no query at all", async () => {
     expect(await listTradesForEntries([])).toEqual([]);
+  });
+});
+
+// --- Contests ('trade_tab' model) - arena-contests Phase 1 ---
+
+async function makeContestCompetition(instrumentId: string, overrides: Partial<Record<string, unknown>> = {}) {
+  const draft = await insertDraftCompetition({
+    name: { en: "Contest Cup", hi: "Contest Cup", hx: "Contest Cup" },
+    instrumentId,
+    virtualCapitalPaise: 10_000_000,
+    windowStart: new Date("2026-10-01T00:00:00.000Z"),
+    windowEnd: new Date("2026-10-31T00:00:00.000Z"),
+    prizes: [{ rankFrom: 1, rankTo: 1, vmAmount: 5000, xpAmount: 500, badgeId: null }],
+    rules: { en: "r", hi: "r", hx: "r" },
+    model: "trade_tab",
+    criterion: "total_realized_profit",
+    entryWindowPct: 50,
+    minQualifyingTrades: 1,
+    minInvestedVm: 1,
+    ...overrides,
+  });
+  const staff = await makeStaffMember();
+  const published = await publishCompetitionRow(draft.id, staff.id);
+  return published!;
+}
+
+async function makeOrder(
+  userId: string,
+  instrumentId: string,
+  overrides: Partial<Record<string, unknown>> = {},
+) {
+  const [row] = await db
+    .insert(orders)
+    .values({
+      userId,
+      instrumentId,
+      side: "buy",
+      type: "market",
+      qty: 1,
+      status: "filled",
+      fillPricePaise: 10_000,
+      filledAt: new Date("2026-10-05T00:00:00.000Z"),
+      createdAt: new Date("2026-10-05T00:00:00.000Z"),
+      idempotencyKey: randomUUID(),
+      ...overrides,
+    })
+    .returning();
+  return row!;
+}
+
+describe("listPublishedContests / getPublishedContestById", () => {
+  it("only ever returns published trade_tab rows - never a draft, and never a legacy sandbox row", async () => {
+    const instrument = await makeInstrument();
+    const contest = await makeContestCompetition(instrument.id);
+    const sandbox = await makeDraftCompetition(instrument.id); // draft, model defaults to 'sandbox'
+    const staff = await makeStaffMember();
+    const publishedSandbox = await publishCompetitionRow(sandbox.id, staff.id);
+
+    const list = await listPublishedContests();
+
+    expect(list.map((c) => c.id)).toContain(contest.id);
+    expect(list.map((c) => c.id)).not.toContain(publishedSandbox!.id);
+    expect(await getPublishedContestById(publishedSandbox!.id)).toBeNull();
+    expect((await getPublishedContestById(contest.id))?.id).toBe(contest.id);
+  });
+
+  it("getPublishedContestById returns null for a draft trade_tab row (not yet publicly visible)", async () => {
+    const instrument = await makeInstrument();
+    const draft = await insertDraftCompetition({
+      name: { en: "Draft Cup", hi: "Draft Cup", hx: "Draft Cup" },
+      instrumentId: instrument.id,
+      virtualCapitalPaise: 10_000_000,
+      windowStart: new Date("2026-10-01T00:00:00.000Z"),
+      windowEnd: new Date("2026-10-31T00:00:00.000Z"),
+      prizes: [{ rankFrom: 1, rankTo: 1, vmAmount: 5000, badgeId: null }],
+      rules: { en: "r", hi: "r", hx: "r" },
+      model: "trade_tab",
+      criterion: "total_realized_profit",
+      entryWindowPct: 50,
+      minQualifyingTrades: 1,
+      minInvestedVm: 1,
+    });
+
+    expect(await getPublishedContestById(draft.id)).toBeNull();
+  });
+});
+
+describe("countEntriesForCompetition / insertContestEntryIfNew", () => {
+  it("is idempotent: a second join for the same (competition, user) is a no-op, and the count stays 1", async () => {
+    const instrument = await makeInstrument();
+    const contest = await makeContestCompetition(instrument.id);
+    const user = await makeUser();
+    const joinedAt = new Date("2026-10-02T00:00:00.000Z");
+
+    const first = await insertContestEntryIfNew(contest.id, user.id, joinedAt);
+    const second = await insertContestEntryIfNew(contest.id, user.id, joinedAt);
+
+    expect(first).not.toBeNull();
+    expect(first!.joinedAt).toEqual(joinedAt);
+    expect(first!.cashPaise).toBe(0); // free to join - never seeds a sandbox cash balance
+    expect(second).toBeNull();
+    expect(await countEntriesForCompetition(contest.id)).toBe(1);
+  });
+
+  it("counts 0 for a contest nobody has joined", async () => {
+    const instrument = await makeInstrument();
+    const contest = await makeContestCompetition(instrument.id);
+    expect(await countEntriesForCompetition(contest.id)).toBe(0);
+  });
+});
+
+describe("listQualifyingOrdersForEntry", () => {
+  const JOINED_AT = new Date("2026-10-05T00:00:00.000Z");
+  const WINDOW_START = new Date("2026-10-01T00:00:00.000Z");
+  const WINDOW_END = new Date("2026-10-31T00:00:00.000Z");
+
+  it("excludes an order placed BEFORE joinedAt even if it fills after (amendment a - both conditions required)", async () => {
+    const instrument = await makeInstrument();
+    const user = await makeUser();
+    await makeOrder(user.id, instrument.id, {
+      createdAt: new Date("2026-10-04T00:00:00.000Z"), // placed before joining
+      filledAt: new Date("2026-10-06T00:00:00.000Z"), // fills after joining
+    });
+
+    const result = await listQualifyingOrdersForEntry(user.id, instrument.id, JOINED_AT, WINDOW_START, WINDOW_END);
+    expect(result).toEqual([]);
+  });
+
+  it("excludes an order that fills before windowStart or at/after windowEnd", async () => {
+    const instrument = await makeInstrument();
+    const user = await makeUser();
+    await makeOrder(user.id, instrument.id, { createdAt: JOINED_AT, filledAt: new Date("2026-09-30T23:59:59.000Z") });
+    await makeOrder(user.id, instrument.id, { createdAt: JOINED_AT, filledAt: WINDOW_END }); // exclusive upper bound
+
+    const result = await listQualifyingOrdersForEntry(user.id, instrument.id, JOINED_AT, WINDOW_START, WINDOW_END);
+    expect(result).toEqual([]);
+  });
+
+  it("excludes an order that never filled (open/cancelled)", async () => {
+    const instrument = await makeInstrument();
+    const user = await makeUser();
+    await makeOrder(user.id, instrument.id, {
+      createdAt: JOINED_AT,
+      status: "open",
+      fillPricePaise: null,
+      filledAt: null,
+    });
+
+    const result = await listQualifyingOrdersForEntry(user.id, instrument.id, JOINED_AT, WINDOW_START, WINDOW_END);
+    expect(result).toEqual([]);
+  });
+
+  it("excludes another user's order and another instrument's order", async () => {
+    const instrument = await makeInstrument();
+    const otherInstrument = await makeInstrument();
+    const user = await makeUser();
+    const otherUser = await makeUser();
+    await makeOrder(otherUser.id, instrument.id, { createdAt: JOINED_AT, filledAt: new Date("2026-10-10T00:00:00.000Z") });
+    await makeOrder(user.id, otherInstrument.id, { createdAt: JOINED_AT, filledAt: new Date("2026-10-10T00:00:00.000Z") });
+
+    const result = await listQualifyingOrdersForEntry(user.id, instrument.id, JOINED_AT, WINDOW_START, WINDOW_END);
+    expect(result).toEqual([]);
+  });
+
+  it("includes a qualifying order and returns results oldest-filledAt-first", async () => {
+    const instrument = await makeInstrument();
+    const user = await makeUser();
+    const second = await makeOrder(user.id, instrument.id, { createdAt: JOINED_AT, filledAt: new Date("2026-10-11T00:00:00.000Z") });
+    const first = await makeOrder(user.id, instrument.id, { createdAt: JOINED_AT, filledAt: new Date("2026-10-10T00:00:00.000Z") });
+
+    const result = await listQualifyingOrdersForEntry(user.id, instrument.id, JOINED_AT, WINDOW_START, WINDOW_END);
+
+    expect(result.map((o) => o.id)).toEqual([first.id, second.id]);
+  });
+});
+
+describe("insertContestLeaderboardSnapshotIfNew / getContestLeaderboardSnapshot", () => {
+  it("is idempotent (onConflictDoNothing): a second write for the same competition never overwrites the first", async () => {
+    const instrument = await makeInstrument();
+    const contest = await makeContestCompetition(instrument.id);
+    const first = [
+      { userId: "u1", rank: 1, criterionValueScaled: 100, tradesCount: 2, avgBuyPricePaise: 10_000, bestTradePct: 5, winRatePct: 100, avgHoldHours: 10 },
+    ];
+    const second = [
+      { userId: "u2", rank: 1, criterionValueScaled: 999, tradesCount: 9, avgBuyPricePaise: null, bestTradePct: null, winRatePct: null, avgHoldHours: null },
+    ];
+
+    await insertContestLeaderboardSnapshotIfNew(contest.id, first);
+    await insertContestLeaderboardSnapshotIfNew(contest.id, second);
+
+    const snapshot = await getContestLeaderboardSnapshot(contest.id);
+    expect(snapshot?.rankings).toEqual(first);
+  });
+
+  it("returns null when no snapshot has been written yet", async () => {
+    const instrument = await makeInstrument();
+    const contest = await makeContestCompetition(instrument.id);
+    expect(await getContestLeaderboardSnapshot(contest.id)).toBeNull();
   });
 });
 

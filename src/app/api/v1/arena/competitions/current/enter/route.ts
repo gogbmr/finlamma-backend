@@ -14,8 +14,10 @@ registry.registerPath({
     "docs/ARCHITECTURE.md D57). Calling this again after already entering just returns the " +
     "existing entry, not an error. Requires trading to already be unlocked, and only accepts " +
     "entries within the first part of the competition's window (docs/ARCHITECTURE.md D59, " +
-    "settings_kv-tunable) - closes a late-entry-lucky-trade gap.",
+    "settings_kv-tunable) - closes a late-entry-lucky-trade gap.\n\n" +
+    "Deprecated (arena-contests): use POST /arena/competitions/{id}/join instead.",
   tags: ["Arena"],
+  deprecated: true,
   security: [{ bearerAuth: [] }],
   responses: {
     200: {

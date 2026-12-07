@@ -21,6 +21,12 @@ const mockUpdatePublishedCompetitionBeforeStart = vi.fn();
 const mockUpdateCompetitionNameAndRules = vi.fn();
 const mockPublishCompetitionRow = vi.fn();
 const mockListCompetitionsForAdmin = vi.fn();
+const mockListPublishedContests = vi.fn();
+const mockGetPublishedContestById = vi.fn();
+const mockCountEntriesForCompetition = vi.fn();
+const mockInsertContestEntryIfNew = vi.fn();
+const mockListQualifyingOrdersForEntry = vi.fn();
+const mockGetContestLeaderboardSnapshot = vi.fn();
 vi.mock("./repo", () => ({
   getCurrentCompetition: (now: unknown) => mockGetCurrentCompetition(now),
   getCompetitionById: (id: unknown) => mockGetCompetitionById(id),
@@ -53,6 +59,19 @@ vi.mock("./repo", () => ({
   updateCompetitionNameAndRules: (id: unknown, input: unknown) => mockUpdateCompetitionNameAndRules(id, input),
   publishCompetitionRow: (id: unknown, staffId: unknown) => mockPublishCompetitionRow(id, staffId),
   listCompetitionsForAdmin: () => mockListCompetitionsForAdmin(),
+  listPublishedContests: () => mockListPublishedContests(),
+  getPublishedContestById: (id: unknown) => mockGetPublishedContestById(id),
+  countEntriesForCompetition: (competitionId: unknown) => mockCountEntriesForCompetition(competitionId),
+  insertContestEntryIfNew: (competitionId: unknown, userId: unknown, joinedAt: unknown) =>
+    mockInsertContestEntryIfNew(competitionId, userId, joinedAt),
+  listQualifyingOrdersForEntry: (
+    userId: unknown,
+    instrumentId: unknown,
+    joinedAt: unknown,
+    windowStart: unknown,
+    windowEnd: unknown,
+  ) => mockListQualifyingOrdersForEntry(userId, instrumentId, joinedAt, windowStart, windowEnd),
+  getContestLeaderboardSnapshot: (competitionId: unknown) => mockGetContestLeaderboardSnapshot(competitionId),
 }));
 
 const mockDbTransaction = vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({}));
@@ -97,9 +116,19 @@ vi.mock("@/server/worlds/service", () => ({
 }));
 
 const mockCheckRateLimit = vi.fn();
+// getOrSetJsonCache: a passthrough that always computes (never actually
+// caches in tests) - the live contest-ranking path calls this directly, and
+// its own fail-open compute-on-miss contract is exercised for real, not
+// re-mocked away, since it's a trivial, side-effect-free wrapper here.
 vi.mock("@/lib/redis", () => ({
   checkRateLimit: (id: unknown, config: unknown, failOpen: unknown) => mockCheckRateLimit(id, config, failOpen),
   TRADE_ORDER_RATE_LIMIT: { requests: 20, window: "60 s", prefix: "ratelimit:trade-order" },
+  getOrSetJsonCache: async <T>(_key: unknown, _ttl: unknown, compute: () => Promise<T>) => compute(),
+}));
+
+const mockGetCachedQuote = vi.fn();
+vi.mock("@/server/market/cache", () => ({
+  getCachedQuote: (symbol: unknown, exchange: unknown) => mockGetCachedQuote(symbol, exchange),
 }));
 
 const mockGetSettingNumber = vi.fn();
@@ -129,6 +158,15 @@ const {
   rankEntriesByRoi,
   settleDueCompetitions,
   updateCompetitionDraft,
+  computeContestEntryMetrics,
+  contestEntryQualifies,
+  computeContestCriterionValue,
+  rankContestEntries,
+  getContestsList,
+  getContestDetail,
+  getContestLeaderboard,
+  getMyContestStatus,
+  joinContest,
 } = await import("./service");
 
 const USER = { id: "user_1" };
@@ -165,6 +203,59 @@ function entryRow(overrides: Partial<Record<string, unknown>> = {}) {
     avgPricePaise: 0,
     ...overrides,
   };
+}
+
+// arena-contests Phase 1: a 'trade_tab' contest row - a separate shape from
+// competitionRow() above (that one's prizes/fields are the legacy 'sandbox'
+// model and several existing tests assert against it as-is).
+function contestRow(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: "contest_1",
+    name: { en: "RELIANCE Cup", hi: "RELIANCE Cup", hx: "RELIANCE Cup" },
+    instrumentId: "inst_1",
+    virtualCapitalPaise: 10_000_000,
+    windowStart: new Date("2026-10-01T00:00:00.000Z"),
+    windowEnd: new Date("2026-10-31T00:00:00.000Z"),
+    prizes: [
+      { rankFrom: 1, rankTo: 1, vmAmount: 5000, xpAmount: 500, badgeId: "badge_champion" },
+      { rankFrom: 2, rankTo: 10, vmAmount: 1000, xpAmount: 100, badgeId: null },
+    ],
+    rules: { en: "r", hi: "r", hx: "r" },
+    status: "published",
+    settledAt: null,
+    model: "trade_tab",
+    criterion: "total_realized_profit",
+    entryWindowPct: 50,
+    minQualifyingTrades: 2,
+    minInvestedVm: 10,
+    settlementClosingPricePaise: null,
+    ...overrides,
+  };
+}
+
+function contestEntryRow(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: "contest_entry_1",
+    competitionId: "contest_1",
+    userId: USER.id,
+    cashPaise: 0,
+    qtyHeld: 0,
+    avgPricePaise: 0,
+    joinedAt: new Date("2026-10-02T00:00:00.000Z"),
+    ...overrides,
+  };
+}
+
+// A filled BUY then a filled SELL at a higher price - one qualifying
+// round-trip trade, matching computeContestEntryMetrics' FIFO replay.
+function qualifyingOrders(
+  overrides: Partial<{ id: string; side: "buy" | "sell"; qty: number; fillPricePaise: number; filledAt: Date }>[] = [],
+): Array<{ id: string; side: "buy" | "sell"; qty: number; fillPricePaise: number; filledAt: Date }> {
+  const base: Array<{ id: string; side: "buy" | "sell"; qty: number; fillPricePaise: number; filledAt: Date }> = [
+    { id: "o1", side: "buy", qty: 10, fillPricePaise: 100_00, filledAt: new Date("2026-10-03T00:00:00.000Z") },
+    { id: "o2", side: "sell", qty: 10, fillPricePaise: 120_00, filledAt: new Date("2026-10-04T00:00:00.000Z") },
+  ];
+  return overrides.length > 0 ? overrides.map((o, i) => ({ ...base[i]!, ...o })) : base;
 }
 
 beforeEach(() => {
@@ -913,5 +1004,391 @@ describe("getUnsettledCompetitionReasons", () => {
     const result = await getUnsettledCompetitionReasons(["comp_1"]);
 
     expect(result.get("comp_1")).toBe("likely_no_price");
+  });
+});
+
+// --- Contests ('trade_tab' model) - arena-contests Phase 1 ---
+
+describe("computeContestEntryMetrics - pure FIFO replay", () => {
+  it("returns zeroed/null metrics for an empty order list", () => {
+    expect(computeContestEntryMetrics([])).toEqual({
+      tradesCount: 0,
+      avgBuyPricePaise: null,
+      bestTradePct: null,
+      winRatePct: null,
+      avgHoldHours: null,
+      totalBuyCostPaise: 0,
+      realizedProfitPaise: 0,
+      remainingQty: 0,
+      remainingLotsCostPaise: 0,
+      lastFilledAt: null,
+    });
+  });
+
+  it("FIFO-matches a buy then a profitable sell and derives every stat from it", () => {
+    const metrics = computeContestEntryMetrics(qualifyingOrders());
+
+    expect(metrics.tradesCount).toBe(2);
+    expect(metrics.avgBuyPricePaise).toBe(10_000);
+    expect(metrics.totalBuyCostPaise).toBe(100_000);
+    expect(metrics.realizedProfitPaise).toBe(20_000); // 10 * (12000 - 10000)
+    expect(metrics.bestTradePct).toBe(20);
+    expect(metrics.winRatePct).toBe(100);
+    expect(metrics.avgHoldHours).toBe(24);
+    expect(metrics.remainingQty).toBe(0);
+    expect(metrics.remainingLotsCostPaise).toBe(0);
+    expect(metrics.lastFilledAt).toEqual(new Date("2026-10-04T00:00:00.000Z"));
+  });
+
+  it("drops a sell's unmatched remainder instead of matching it against nothing (pre-join holdings never count)", () => {
+    // A lone sell with no prior qualifying buy - every bit of it is an
+    // unmatched remainder, so it contributes nothing to realized P&L/win
+    // rate, yet it still counts toward tradesCount (the order itself
+    // qualified by joinedAt/window, even though FIFO found nothing to match
+    // it against).
+    const metrics = computeContestEntryMetrics([
+      { id: "o1", side: "sell", qty: 10, fillPricePaise: 12_000, filledAt: new Date("2026-10-04T00:00:00.000Z") },
+    ]);
+
+    expect(metrics.tradesCount).toBe(1);
+    expect(metrics.realizedProfitPaise).toBe(0);
+    expect(metrics.winRatePct).toBeNull();
+    expect(metrics.avgBuyPricePaise).toBeNull();
+  });
+
+  it("filters out any order missing fillPricePaise/filledAt rather than trusting the 'filled' status alone", () => {
+    const metrics = computeContestEntryMetrics([
+      { id: "o1", side: "buy", qty: 10, fillPricePaise: null, filledAt: null },
+    ]);
+
+    expect(metrics.tradesCount).toBe(0);
+  });
+});
+
+describe("contestEntryQualifies - pure", () => {
+  const metrics = computeContestEntryMetrics(qualifyingOrders()); // tradesCount 2, totalBuyCostPaise 100_000
+
+  it("fails below minQualifyingTrades even with plenty invested", () => {
+    expect(contestEntryQualifies(metrics, 3, 1)).toBe(false);
+  });
+
+  it("fails below minInvestedVm even with enough trades (VM_TO_LEDGER_PAISE mocked to 100)", () => {
+    // investedVm = 100_000 / 100 = 1000
+    expect(contestEntryQualifies(metrics, 2, 1001)).toBe(false);
+  });
+
+  it("passes once both gates clear", () => {
+    expect(contestEntryQualifies(metrics, 2, 1000)).toBe(true);
+  });
+});
+
+describe("computeContestCriterionValue - pure", () => {
+  const metrics = computeContestEntryMetrics(qualifyingOrders()); // realized +20,000 paise, cost 100,000, flat (no open lots)
+
+  it("total_realized_profit: realized + unrealized (mark price only matters against any still-open qty)", () => {
+    expect(computeContestCriterionValue(metrics, 15_000, "total_realized_profit")).toBe(20_000);
+  });
+
+  it("roi_pct: total P&L / total buy cost, in basis points of percent", () => {
+    expect(computeContestCriterionValue(metrics, 15_000, "roi_pct")).toBe(2000); // 20% * 100
+  });
+
+  it("roi_pct: null when nothing was ever bought (can't divide by zero cost)", () => {
+    const empty = computeContestEntryMetrics([]);
+    expect(computeContestCriterionValue(empty, 15_000, "roi_pct")).toBeNull();
+  });
+
+  it("win_rate_pct: the win rate scaled x100", () => {
+    expect(computeContestCriterionValue(metrics, 15_000, "win_rate_pct")).toBe(10_000); // 100% * 100
+  });
+
+  it("win_rate_pct: null when the entry never sold", () => {
+    const neverSold = computeContestEntryMetrics([
+      { id: "o1", side: "buy", qty: 10, fillPricePaise: 10_000, filledAt: new Date("2026-10-03T00:00:00.000Z") },
+    ]);
+    expect(computeContestCriterionValue(neverSold, 15_000, "win_rate_pct")).toBeNull();
+  });
+});
+
+describe("rankContestEntries - pure tie-break ladder", () => {
+  function entry(overrides: Partial<Record<string, unknown>>) {
+    return {
+      userId: "u",
+      criterionValue: 0,
+      metrics: { ...computeContestEntryMetrics([]), tradesCount: 1, lastFilledAt: new Date("2026-10-04T00:00:00.000Z") },
+      ...overrides,
+    } as { userId: string; criterionValue: number; metrics: ReturnType<typeof computeContestEntryMetrics> };
+  }
+
+  it("ranks by criterionValue descending first", () => {
+    const ranked = rankContestEntries([entry({ userId: "low", criterionValue: 10 }), entry({ userId: "high", criterionValue: 50 })]);
+    expect(ranked.map((r) => r.userId)).toEqual(["high", "low"]);
+    expect(ranked[0]!.rank).toBe(1);
+    expect(ranked[1]!.rank).toBe(2);
+  });
+
+  it("breaks a criterionValue tie by more qualifying trades", () => {
+    const ranked = rankContestEntries([
+      entry({ userId: "fewer", criterionValue: 10, metrics: { ...computeContestEntryMetrics([]), tradesCount: 2 } }),
+      entry({ userId: "more", criterionValue: 10, metrics: { ...computeContestEntryMetrics([]), tradesCount: 5 } }),
+    ]);
+    expect(ranked.map((r) => r.userId)).toEqual(["more", "fewer"]);
+  });
+
+  it("breaks a further tie by an earlier last-qualifying-fill (rewards not padding at the last second)", () => {
+    const ranked = rankContestEntries([
+      entry({
+        userId: "later",
+        criterionValue: 10,
+        metrics: { ...computeContestEntryMetrics([]), tradesCount: 3, lastFilledAt: new Date("2026-10-05T00:00:00.000Z") },
+      }),
+      entry({
+        userId: "earlier",
+        criterionValue: 10,
+        metrics: { ...computeContestEntryMetrics([]), tradesCount: 3, lastFilledAt: new Date("2026-10-04T00:00:00.000Z") },
+      }),
+    ]);
+    expect(ranked.map((r) => r.userId)).toEqual(["earlier", "later"]);
+  });
+
+  it("falls back to userId so no two entries can ever tie all the way down", () => {
+    const ranked = rankContestEntries([
+      entry({ userId: "zed", criterionValue: 10, metrics: { ...computeContestEntryMetrics([]), tradesCount: 1, lastFilledAt: null } }),
+      entry({ userId: "alpha", criterionValue: 10, metrics: { ...computeContestEntryMetrics([]), tradesCount: 1, lastFilledAt: null } }),
+    ]);
+    expect(ranked.map((r) => r.userId)).toEqual(["alpha", "zed"]);
+  });
+});
+
+describe("getContestsList", () => {
+  beforeEach(() => {
+    mockGetInstrumentById.mockResolvedValue({ id: "inst_1", symbol: "RELI", exchange: "NSE", name: "Reliance" });
+    mockCountEntriesForCompetition.mockResolvedValue(42);
+    mockGetEntry.mockResolvedValue(null);
+  });
+
+  it("returns an empty list when nothing is published", async () => {
+    mockListPublishedContests.mockResolvedValue([]);
+    expect(await getContestsList(USER, null, NOW)).toEqual([]);
+  });
+
+  it("filters to the requested status", async () => {
+    mockListPublishedContests.mockResolvedValue([
+      contestRow({ id: "active", windowStart: new Date("2026-10-01T00:00:00.000Z"), windowEnd: new Date("2026-10-31T00:00:00.000Z") }),
+      contestRow({ id: "upcoming", windowStart: new Date("2026-11-01T00:00:00.000Z"), windowEnd: new Date("2026-11-30T00:00:00.000Z") }),
+    ]);
+
+    const active = await getContestsList(USER, "active", NOW);
+    expect(active.map((c) => c.id)).toEqual(["active"]);
+
+    const upcoming = await getContestsList(USER, "upcoming", NOW);
+    expect(upcoming.map((c) => c.id)).toEqual(["upcoming"]);
+  });
+
+  it("skips a contest whose instrument lookup comes back empty (defensive - the FK should prevent this)", async () => {
+    mockListPublishedContests.mockResolvedValue([contestRow()]);
+    mockGetInstrumentById.mockResolvedValue(null);
+
+    expect(await getContestsList(USER, null, NOW)).toEqual([]);
+  });
+
+  it("only computes myRank/myCriterionValue once the caller has actually joined", async () => {
+    mockListPublishedContests.mockResolvedValue([contestRow()]);
+
+    const notJoined = await getContestsList(USER, null, NOW);
+    expect(notJoined[0]!.joined).toBe(false);
+    expect(notJoined[0]!.myRank).toBeNull();
+    expect(mockListEntriesForCompetition).not.toHaveBeenCalled();
+
+    mockGetEntry.mockResolvedValue(contestEntryRow());
+    mockListEntriesForCompetition.mockResolvedValue([contestEntryRow()]);
+    mockListQualifyingOrdersForEntry.mockResolvedValue(qualifyingOrders());
+    mockGetCachedQuote.mockResolvedValue({ pricePaise: 15_000 });
+
+    const joined = await getContestsList(USER, null, NOW);
+    expect(joined[0]!.joined).toBe(true);
+    expect(joined[0]!.myRank).toBe(1);
+    expect(joined[0]!.myCriterionValue).toBe(20_000); // contestRow()'s criterion is total_realized_profit
+  });
+});
+
+describe("getContestDetail", () => {
+  beforeEach(() => {
+    mockGetInstrumentById.mockResolvedValue({ id: "inst_1", symbol: "RELI", exchange: "NSE", name: "Reliance" });
+    mockCountEntriesForCompetition.mockResolvedValue(7);
+    mockGetEntry.mockResolvedValue(null);
+  });
+
+  it("returns null when no published trade_tab contest matches the id", async () => {
+    mockGetPublishedContestById.mockResolvedValue(null);
+    expect(await getContestDetail("missing", USER, NOW)).toBeNull();
+  });
+
+  it("includes prizes/rules/qualification settings and the entry-window deadline", async () => {
+    mockGetPublishedContestById.mockResolvedValue(contestRow());
+
+    const detail = await getContestDetail("contest_1", USER, NOW);
+
+    expect(detail?.prizes).toEqual(contestRow().prizes);
+    expect(detail?.minQualifyingTrades).toBe(2);
+    expect(detail?.minInvestedVm).toBe(10);
+    expect(detail?.entryWindowPct).toBe(50);
+    // windowStart 10-01, windowEnd 10-31 (30 days), 50% -> +15 days
+    expect(detail?.entryClosesAt).toBe(new Date("2026-10-16T00:00:00.000Z").toISOString());
+    expect(detail?.settlementClosingPricePaise).toBeNull();
+  });
+});
+
+describe("getContestLeaderboard", () => {
+  it("returns null when no published trade_tab contest matches the id", async () => {
+    mockGetPublishedContestById.mockResolvedValue(null);
+    expect(await getContestLeaderboard("missing", USER)).toBeNull();
+  });
+
+  it("reads the permanent snapshot for a settled contest instead of recomputing live", async () => {
+    mockGetPublishedContestById.mockResolvedValue(contestRow({ settledAt: NOW }));
+    mockGetContestLeaderboardSnapshot.mockResolvedValue({
+      rankings: [
+        {
+          userId: "winner",
+          rank: 1,
+          criterionValueScaled: 20_000,
+          tradesCount: 2,
+          avgBuyPricePaise: 10_000,
+          bestTradePct: 20,
+          winRatePct: 100,
+          avgHoldHours: 24,
+        },
+      ],
+    });
+    mockGetHandlesForUserIds.mockResolvedValue(new Map([["winner", { en: "Winner", hi: "Winner", hx: "Winner" }]]));
+
+    const board = await getContestLeaderboard("contest_1", USER);
+
+    expect(board?.poolSize).toBe(1);
+    expect(board?.rows[0]).toMatchObject({ userId: "winner", rank: 1, criterionValue: 20_000, isSelf: false });
+    expect(mockListEntriesForCompetition).not.toHaveBeenCalled();
+  });
+
+  it("computes live and appends the caller's own row when they fall outside the top 50", async () => {
+    mockGetPublishedContestById.mockResolvedValue(contestRow());
+    mockGetInstrumentById.mockResolvedValue({ id: "inst_1", symbol: "RELI", exchange: "NSE", name: "Reliance" });
+    mockGetCachedQuote.mockResolvedValue({ pricePaise: 15_000 });
+    const entries = Array.from({ length: 51 }, (_, i) => contestEntryRow({ userId: `u${i}`, id: `e${i}` }));
+    mockListEntriesForCompetition.mockResolvedValue(entries);
+    // Give every entry the same qualifying round trip (so every one clears
+    // the contest's minimums and shares the same criterionValue), varying
+    // only lastFilledAt so the self-row (u50, the latest fill) sorts last
+    // via the tie-break ladder and lands at rank 51.
+    mockListQualifyingOrdersForEntry.mockImplementation(async (userId: string) => {
+      const dayOffset = Number(userId.replace("u", ""));
+      return qualifyingOrders([
+        { filledAt: new Date(`2026-10-03T00:00:00.000Z`) },
+        { filledAt: new Date(Date.UTC(2026, 9, 4, 0, 0, dayOffset)) },
+      ]);
+    });
+    mockGetHandlesForUserIds.mockResolvedValue(new Map());
+
+    const board = await getContestLeaderboard("contest_1", { id: "u50" });
+
+    expect(board?.poolSize).toBe(51);
+    expect(board?.rows).toHaveLength(51); // top 50 + self appended
+    expect(board?.rows[board.rows.length - 1]).toMatchObject({ userId: "u50", isSelf: true, rank: 51 });
+  });
+});
+
+describe("getMyContestStatus", () => {
+  it("returns null when no published trade_tab contest matches the id", async () => {
+    mockGetPublishedContestById.mockResolvedValue(null);
+    expect(await getMyContestStatus("missing", USER)).toBeNull();
+  });
+
+  it("reports joined: false when the caller never joined", async () => {
+    mockGetPublishedContestById.mockResolvedValue(contestRow());
+    mockGetEntry.mockResolvedValue(null);
+
+    expect(await getMyContestStatus("contest_1", USER)).toEqual({ joined: false });
+  });
+
+  it("reports qualifies: true with a rank once the entry clears both minimums", async () => {
+    mockGetPublishedContestById.mockResolvedValue(contestRow());
+    mockGetEntry.mockResolvedValue(contestEntryRow());
+    mockListEntriesForCompetition.mockResolvedValue([contestEntryRow()]);
+    mockListQualifyingOrdersForEntry.mockResolvedValue(qualifyingOrders());
+    mockGetInstrumentById.mockResolvedValue({ id: "inst_1", symbol: "RELI", exchange: "NSE", name: "Reliance" });
+    mockGetCachedQuote.mockResolvedValue({ pricePaise: 15_000 });
+
+    const status = await getMyContestStatus("contest_1", USER);
+
+    expect(status).toMatchObject({ joined: true, qualifies: true, rank: 1, poolSize: 1, criterionValue: 20_000, tradesCount: 2 });
+  });
+
+  it("still reports tradesCount (not qualifying) when the entry hasn't cleared the minimums yet", async () => {
+    mockGetPublishedContestById.mockResolvedValue(contestRow({ minQualifyingTrades: 10 })); // this entry's 2 trades won't clear it
+    mockGetEntry.mockResolvedValue(contestEntryRow());
+    mockListEntriesForCompetition.mockResolvedValue([contestEntryRow()]);
+    mockListQualifyingOrdersForEntry.mockResolvedValue(qualifyingOrders());
+    mockGetInstrumentById.mockResolvedValue({ id: "inst_1", symbol: "RELI", exchange: "NSE", name: "Reliance" });
+    mockGetCachedQuote.mockResolvedValue({ pricePaise: 15_000 });
+
+    const status = await getMyContestStatus("contest_1", USER);
+
+    expect(status).toMatchObject({ joined: true, qualifies: false, rank: null, criterionValue: null, tradesCount: 2 });
+  });
+});
+
+describe("joinContest", () => {
+  it("throws NOT_FOUND when there's no such published contest", async () => {
+    mockGetPublishedContestById.mockResolvedValue(null);
+    await expect(joinContest(USER, "missing", META, NOW)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("returns the existing entry on a repeat join, without inserting again or logging a second activity entry", async () => {
+    mockGetPublishedContestById.mockResolvedValue(contestRow());
+    const existing = contestEntryRow();
+    mockGetEntry.mockResolvedValue(existing);
+
+    const result = await joinContest(USER, "contest_1", META, NOW);
+
+    expect(result).toBe(existing);
+    expect(mockInsertContestEntryIfNew).not.toHaveBeenCalled();
+    expect(mockLogActivity).not.toHaveBeenCalled();
+  });
+
+  it("rejects a join attempt after the entry window has closed", async () => {
+    // windowStart 10-01, windowEnd 10-31, 50% entry window -> closes 10-16
+    mockGetPublishedContestById.mockResolvedValue(contestRow());
+    mockGetEntry.mockResolvedValue(null);
+
+    await expect(
+      joinContest(USER, "contest_1", META, new Date("2026-10-20T00:00:00.000Z")),
+    ).rejects.toMatchObject({ code: "COMPETITION_ENTRY_CLOSED" });
+    expect(mockInsertContestEntryIfNew).not.toHaveBeenCalled();
+  });
+
+  it("joins within the entry window and logs the activity", async () => {
+    mockGetPublishedContestById.mockResolvedValue(contestRow());
+    mockGetEntry.mockResolvedValue(null);
+    const created = contestEntryRow();
+    mockInsertContestEntryIfNew.mockResolvedValue(created);
+
+    const result = await joinContest(USER, "contest_1", META, NOW);
+
+    expect(result).toBe(created);
+    expect(mockInsertContestEntryIfNew).toHaveBeenCalledWith("contest_1", USER.id, NOW);
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.objectContaining({ actorId: USER.id, action: "contests.joined", targetId: "contest_1" }),
+    );
+  });
+
+  it("recovers from a racing insert by re-reading the entry instead of erroring", async () => {
+    mockGetPublishedContestById.mockResolvedValue(contestRow());
+    mockGetEntry.mockResolvedValueOnce(null); // first check: not joined yet
+    mockInsertContestEntryIfNew.mockResolvedValue(null); // lost the race - onConflictDoNothing fired
+    const racedEntry = contestEntryRow();
+    mockGetEntry.mockResolvedValueOnce(racedEntry); // re-read after the race finds it
+
+    const result = await joinContest(USER, "contest_1", META, NOW);
+    expect(result).toBe(racedEntry);
   });
 });

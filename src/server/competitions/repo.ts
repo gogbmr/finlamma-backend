@@ -1,7 +1,14 @@
-import { and, asc, count, desc, eq, gt, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { encodeCursor } from "@/lib/http";
-import { competitionEntries, competitionPrizes, competitions, competitionTrades } from "@/db/schema";
+import {
+  competitionEntries,
+  competitionPrizes,
+  competitions,
+  competitionTrades,
+  contestLeaderboardSnapshots,
+  orders,
+} from "@/db/schema";
 import type { DbOrTx } from "@/server/economy/repo";
 import { isMarketOpen } from "@/server/market/hours";
 import { getRelayPrice } from "@/server/trading/relay-price";
@@ -341,8 +348,19 @@ export type CompetitionDraftInput = {
   virtualCapitalPaise: number;
   windowStart: Date;
   windowEnd: Date;
-  prizes: Array<{ rankFrom: number; rankTo: number; vmAmount: number; badgeId: string | null }>;
+  prizes: Array<{ rankFrom: number; rankTo: number; vmAmount: number; xpAmount?: number; badgeId: string | null }>;
   rules: { en: string; hi: string; hx: string };
+  // arena-contests Phase 1: all optional so the existing 'sandbox' admin
+  // create/update flow (which never sets any of these) keeps working
+  // unchanged - a 'trade_tab' contest's service-layer validation requires
+  // model/criterion/entryWindowPct/minQualifyingTrades/minInvestedVm
+  // together, but this repo layer just passes through whatever it's given,
+  // same as it always has.
+  model?: "sandbox" | "trade_tab";
+  criterion?: "roi_pct" | "win_rate_pct" | "total_realized_profit" | null;
+  entryWindowPct?: number | null;
+  minQualifyingTrades?: number | null;
+  minInvestedVm?: number | null;
 };
 
 export async function insertDraftCompetition(input: CompetitionDraftInput): Promise<CompetitionRow> {
@@ -395,6 +413,163 @@ export async function publishCompetitionRow(id: string, staffId: string): Promis
     .update(competitions)
     .set({ status: "published", publishedAt: new Date(), publishedBy: staffId })
     .where(and(eq(competitions.id, id), eq(competitions.status, "draft")))
+    .returning();
+  return row ?? null;
+}
+
+// --- Contests ('trade_tab' model) - arena-contests Phase 1 ---
+
+// Every published 'trade_tab' row - the service layer buckets these into
+// active/upcoming/ended against `now` (status alone can't tell them apart,
+// since "ended" is a window/settlement fact, not a separate status value -
+// same "status is draft/published only" convention the sandbox model
+// already uses).
+export async function listPublishedContests(): Promise<CompetitionRow[]> {
+  return db
+    .select()
+    .from(competitions)
+    .where(and(eq(competitions.model, "trade_tab"), eq(competitions.status, "published")))
+    .orderBy(desc(competitions.windowEnd));
+}
+
+// Public detail/leaderboard/me/join all resolve a contest through this one
+// function - null for a draft row (never publicly visible) or a 'sandbox'
+// row (the legacy /arena/competitions/current* family owns those).
+export async function getPublishedContestById(id: string): Promise<CompetitionRow | null> {
+  const [row] = await db
+    .select()
+    .from(competitions)
+    .where(and(eq(competitions.id, id), eq(competitions.model, "trade_tab"), eq(competitions.status, "published")))
+    .limit(1);
+  return row ?? null;
+}
+
+export async function countEntriesForCompetition(competitionId: string): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(competitionEntries)
+    .where(eq(competitionEntries.competitionId, competitionId));
+  return row?.n ?? 0;
+}
+
+// arena-contests Phase 1: a 'trade_tab' join - free, no cash/ledger write at
+// all (owner decision: "joining is FREE"). cashPaise/qtyHeld/avgPricePaise
+// are the 'sandbox' model's isolated-position columns (unused here, so an
+// explicit 0 - qtyHeld/avgPricePaise already default to 0, cashPaise has no
+// default and must be stated). Same insert-and-treat-conflict-as-done shape
+// as insertEntryIfNew above (D26).
+export async function insertContestEntryIfNew(
+  competitionId: string,
+  userId: string,
+  joinedAt: Date,
+): Promise<CompetitionEntryRow | null> {
+  const [row] = await db
+    .insert(competitionEntries)
+    .values({ competitionId, userId, joinedAt, cashPaise: 0, qtyHeld: 0, avgPricePaise: 0 })
+    .onConflictDoNothing({ target: [competitionEntries.competitionId, competitionEntries.userId] })
+    .returning();
+  return row ?? null;
+}
+
+// Drizzle types fillPricePaise/filledAt as nullable (true for an 'open'
+// order in general), even though the `status: "filled"` filter below
+// guarantees both are actually set on every row this returns - the FIFO
+// replay this feeds (computeContestEntryMetrics, service.ts) still checks
+// defensively rather than asserting past the type.
+export type QualifyingOrderRow = {
+  id: string;
+  side: "buy" | "sell";
+  qty: number;
+  fillPricePaise: number | null;
+  filledAt: Date | null;
+};
+
+// arena-contests Phase 1, amendment (a): a qualifying order must be PLACED
+// (orders.createdAt) at or after the entry's own joinedAt, AND FILLED
+// (orders.filledAt) inside [windowStart, windowEnd) - a pre-join order that
+// happens to fill after joining does NOT count (both conditions required,
+// not just one). Only ever 'filled' orders - an 'open'/'cancelled' order
+// never moved real money or real qty, so it can never be a qualifying trade
+// either. Ordered oldest-first for the FIFO replay in
+// src/server/competitions/service.ts's computeContestEntryMetrics.
+export async function listQualifyingOrdersForEntry(
+  userId: string,
+  instrumentId: string,
+  joinedAt: Date,
+  windowStart: Date,
+  windowEnd: Date,
+): Promise<QualifyingOrderRow[]> {
+  return db
+    .select({
+      id: orders.id,
+      side: orders.side,
+      qty: orders.qty,
+      fillPricePaise: orders.fillPricePaise,
+      filledAt: orders.filledAt,
+    })
+    .from(orders)
+    .where(
+      and(
+        eq(orders.userId, userId),
+        eq(orders.instrumentId, instrumentId),
+        eq(orders.status, "filled"),
+        gte(orders.createdAt, joinedAt),
+        gte(orders.filledAt, windowStart),
+        lt(orders.filledAt, windowEnd),
+      ),
+    )
+    .orderBy(asc(orders.filledAt), asc(orders.id));
+}
+
+export type ContestLeaderboardSnapshotRanking = {
+  userId: string;
+  rank: number;
+  criterionValueScaled: number;
+  tradesCount: number;
+  avgBuyPricePaise: number | null;
+  bestTradePct: number | null;
+  winRatePct: number | null;
+  avgHoldHours: number | null;
+};
+
+// The one-shot settlement record for an ENDED contest's full ranked list -
+// never overwritten once written (same "the finished record is permanent"
+// shape as Arena's own leaderboard_snapshots).
+export async function insertContestLeaderboardSnapshotIfNew(
+  competitionId: string,
+  rankings: ContestLeaderboardSnapshotRanking[],
+  txDb: DbOrTx = db,
+): Promise<void> {
+  await txDb
+    .insert(contestLeaderboardSnapshots)
+    .values({ competitionId, rankings })
+    .onConflictDoNothing({ target: contestLeaderboardSnapshots.competitionId });
+}
+
+export async function getContestLeaderboardSnapshot(
+  competitionId: string,
+): Promise<{ rankings: ContestLeaderboardSnapshotRanking[] } | null> {
+  const [row] = await db
+    .select({ rankings: contestLeaderboardSnapshots.rankings })
+    .from(contestLeaderboardSnapshots)
+    .where(eq(contestLeaderboardSnapshots.competitionId, competitionId))
+    .limit(1);
+  return row ?? null;
+}
+
+// arena-contests Phase 2 (manual force-settle): locks and claims a contest
+// for settlement with a staff-supplied closing price, same outer-gate shape
+// as markCompetitionSettled, plus recording the price used.
+export async function markContestSettledWithClosingPrice(
+  tx: DbOrTx,
+  competitionId: string,
+  settlementClosingPricePaise: number,
+  now: Date,
+): Promise<CompetitionRow | null> {
+  const [row] = await tx
+    .update(competitions)
+    .set({ settledAt: now, settlementClosingPricePaise })
+    .where(and(eq(competitions.id, competitionId), isNull(competitions.settledAt)))
     .returning();
   return row ?? null;
 }

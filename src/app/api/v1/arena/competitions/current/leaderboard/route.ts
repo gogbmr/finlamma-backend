@@ -15,8 +15,10 @@ registry.registerPath({
     "Each row also carries tradesCount/avgBuyPricePaise/bestTradePct/winRatePct/avgHoldHours, " +
     "derived from a FIFO replay of that entry's own trades (a separate, display-only cost basis " +
     "from the weighted-average one ROI/settlement actually use) - null wherever there's nothing " +
-    "to compute yet. Null when there's no active competition right now.",
+    "to compute yet. Null when there's no active competition right now.\n\n" +
+    "Deprecated (arena-contests): use GET /arena/competitions/{id}/leaderboard instead.",
   tags: ["Arena"],
+  deprecated: true,
   security: [{ bearerAuth: [] }],
   responses: {
     200: {

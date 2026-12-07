@@ -19,8 +19,12 @@ registry.registerPath({
     "`serverNow` lets the app render a drift-free countdown against `windowEnd`/`entryClosesAt`. " +
     "Null when no competition is currently published and within its window - the app should show " +
     "an empty state, not an error. Live LTP/% change isn't included here - use GET " +
-    "/trade/instruments/{symbol} for that.",
+    "/trade/instruments/{symbol} for that.\n\n" +
+    "Deprecated (arena-contests): this is the legacy, single-sandbox-balance competition model. " +
+    "New work should use GET /arena/competitions instead, which ranks on the learner's own real " +
+    "Trade-tab orders and supports multiple simultaneous admin-run contests.",
   tags: ["Arena"],
+  deprecated: true,
   security: [{ bearerAuth: [] }],
   responses: {
     200: {

@@ -8,6 +8,28 @@ import { users } from "./users";
 
 export const competitionStatusEnum = pgEnum("competition_status", ["draft", "published"]);
 
+// arena-contests Phase 1: distinguishes the original isolated-sandbox
+// competitions (virtual_capital_paise, competition_entries.cash_paise/
+// qty_held/avg_price_paise, competition_trades - all untouched, still fully
+// working) from the new model measured on the learner's own real Trade-tab
+// orders. Every pre-existing row backfills to 'sandbox' via this column's
+// own DEFAULT (no manual UPDATE needed) - the legacy /arena/competitions/
+// current* endpoints only ever read 'sandbox' rows; the new /arena/
+// competitions* endpoints only ever read 'trade_tab' rows. A single
+// `competitions` table stays the one list admins manage, rather than two
+// parallel tables.
+export const competitionModelEnum = pgEnum("competition_model", ["sandbox", "trade_tab"]);
+
+// Admin-selectable ranking criterion for a 'trade_tab' contest - NULL for
+// every 'sandbox' row (which always ranked by ROI against the fixed virtual
+// capital, hardcoded, never admin-chosen). See src/server/competitions/
+// service.ts for the exact formulas and tie-break ladder.
+export const competitionCriterionEnum = pgEnum("competition_criterion", [
+  "roi_pct",
+  "win_rate_pct",
+  "total_realized_profit",
+]);
+
 // Phase 6 Checkpoint 7 (FEATURE_MAP AR-14..18, docs/ARCHITECTURE.md D57/D58/
 // D59). `virtual_capital_paise` (renamed from an original, misleading
 // `virtual_capital_vm` before any code existed - D57) is NOT V Money: it
@@ -35,14 +57,51 @@ export const competitions = pgTable(
     virtualCapitalPaise: bigint("virtual_capital_paise", { mode: "number" }).notNull(),
     windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
     windowEnd: timestamp("window_end", { withTimezone: true }).notNull(),
+    // arena-contests: xpAmount is additive and optional (a 'sandbox' row's
+    // existing jsonb, with no xpAmount key at all, is still perfectly valid -
+    // every reader treats a missing key as 0) - this widens the TS/Zod shape
+    // only, never a column-level migration (jsonb has no schema of its own).
     prizes: jsonb("prizes")
-      .$type<Array<{ rankFrom: number; rankTo: number; vmAmount: number; badgeId: string | null }>>()
+      .$type<
+        Array<{
+          rankFrom: number;
+          rankTo: number;
+          vmAmount: number;
+          xpAmount?: number;
+          badgeId: string | null;
+        }>
+      >()
       .notNull(),
     rules: jsonb("rules").$type<LocalizedText>().notNull(),
     status: competitionStatusEnum("status").default("draft").notNull(),
     publishedAt: timestamp("published_at", { withTimezone: true }),
     publishedBy: uuid("published_by").references(() => staffMembers.id, { onDelete: "set null" }),
     settledAt: timestamp("settled_at", { withTimezone: true }),
+    // arena-contests Phase 1 - see competitionModelEnum's own comment above.
+    model: competitionModelEnum("model").default("sandbox").notNull(),
+    // Every field below is NULL for a 'sandbox' row (meaningless there - the
+    // sandbox model's rules are hardcoded, never admin-chosen) and REQUIRED
+    // by application-layer validation (not a DB constraint - same "business
+    // rule lives in the service layer" convention cheers' sender!=receiver
+    // check already follows) for any 'trade_tab' row. Deliberately NOT
+    // backfilled from settings_kv for existing rows - there's nothing to
+    // backfill, since no 'trade_tab' contest existed before this migration.
+    criterion: competitionCriterionEnum("criterion"),
+    entryWindowPct: integer("entry_window_pct"),
+    minQualifyingTrades: integer("min_qualifying_trades"),
+    // Owner decision (arena-contests Phase 3 amendment): an entry also needs
+    // total FIFO buy cost of its qualifying lots >= this, in whole VM, or it
+    // doesn't qualify regardless of trade count - closes the "many tiny
+    // trades just to clear minQualifyingTrades" gap that count alone leaves
+    // open.
+    minInvestedVm: integer("min_invested_vm"),
+    // Captured ONCE at settlement (a 'trade_tab' contest only) - the actual
+    // NSE closing price used to value every qualifying entrant's still-held
+    // lots for ranking (never touching real holdings). Stays NULL until
+    // settled; frozen forever after, so re-viewing an ended contest's
+    // leaderboard/profile never needs to re-fetch or re-derive "the" closing
+    // price again.
+    settlementClosingPricePaise: bigint("settlement_closing_price_paise", { mode: "number" }),
   },
   (t) => [index("competitions_status_idx").on(t.status), index("competitions_window_end_idx").on(t.windowEnd)],
 ).enableRLS();
@@ -68,6 +127,14 @@ export const competitionEntries = pgTable(
     cashPaise: bigint("cash_paise", { mode: "number" }).notNull(),
     qtyHeld: integer("qty_held").notNull().default(0),
     avgPricePaise: bigint("avg_price_paise", { mode: "number" }).notNull().default(0),
+    // arena-contests: the canonical join instant for a 'trade_tab' contest -
+    // a qualifying order must be PLACED (orders.createdAt) at or after this.
+    // Nullable, deliberately NOT backfilled from enteredAt for existing
+    // ('sandbox') rows - no 'trade_tab' code path ever reads joinedAt on a
+    // 'sandbox' row (every new query filters to model='trade_tab' first),
+    // so there's nothing to backfill, only a column that would sit unused
+    // either way. A 'trade_tab' join sets this going forward.
+    joinedAt: timestamp("joined_at", { withTimezone: true }),
   },
   (t) => [
     uniqueIndex("competition_entries_competition_user_idx").on(t.competitionId, t.userId),
@@ -130,6 +197,56 @@ export const competitionPrizes = pgTable(
     roiPctBasisPoints: integer("roi_pct_basis_points").notNull(),
     vmAwarded: integer("vm_awarded").notNull(),
     badgeId: uuid("badge_id").references(() => badges.id, { onDelete: "restrict" }),
+    // arena-contests: the XP side of a 'trade_tab' prize band - null for
+    // every 'sandbox' row (that model never paid XP at all).
+    xpAwarded: integer("xp_awarded"),
+    // arena-contests: the actual ranking-metric value this rank was decided
+    // by, self-describingly scaled per the contest's own criterion (ROI bps,
+    // win-rate bps x100, or realized profit in paise) - null for 'sandbox'
+    // rows and for any 'trade_tab' row ranked by roi_pct (roiPctBasisPoints
+    // above already covers that case; this column exists so a settled
+    // win_rate_pct/total_realized_profit contest's record is still
+    // self-describing without re-deriving anything from competitions.prizes
+    // or re-replaying orders).
+    criterionValueScaled: bigint("criterion_value_scaled", { mode: "number" }),
   },
   (t) => [uniqueIndex("competition_prizes_competition_user_idx").on(t.competitionId, t.userId)],
+).enableRLS();
+
+// arena-contests Phase 1: the one-shot settlement record for a 'trade_tab'
+// contest's FULL ranked list (not just the top 10 who got paid -
+// competition_prizes already covers that) - same "never overwritten once
+// written" shape as Arena's own weekly leaderboard_snapshots
+// (src/db/schema/arena.ts), just one-shot per contest instead of recurring
+// per week (a contest settles exactly once, ever - the outer
+// competitions.settled_at gate already guarantees that). An ACTIVE or
+// UPCOMING contest's leaderboard is always computed live (a fresh FIFO
+// replay against current orders, marked at a live cached quote) and never
+// reads this table at all; only an ENDED contest's leaderboard/row-expansion
+// reads from here, so it never needs to re-replay every entrant's orders
+// forever, and stays consistent with whatever settlementClosingPricePaise
+// was actually captured.
+export const contestLeaderboardSnapshots = pgTable(
+  "contest_leaderboard_snapshots",
+  {
+    ...idAndTimestamps(),
+    competitionId: uuid("competition_id")
+      .notNull()
+      .references(() => competitions.id, { onDelete: "cascade" }),
+    rankings: jsonb("rankings")
+      .$type<
+        Array<{
+          userId: string;
+          rank: number;
+          criterionValueScaled: number;
+          tradesCount: number;
+          avgBuyPricePaise: number | null;
+          bestTradePct: number | null;
+          winRatePct: number | null;
+          avgHoldHours: number | null;
+        }>
+      >()
+      .notNull(),
+  },
+  (t) => [uniqueIndex("contest_leaderboard_snapshots_competition_idx").on(t.competitionId)],
 ).enableRLS();

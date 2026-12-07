@@ -14,6 +14,11 @@ import { LocalizedTextSchema } from "@/server/shared/schemas";
 // bands - nothing else in the codebase reads it.
 export const MAX_COMPETITION_PRIZE_VM = 10000;
 
+// arena-contests Phase 1 owner decision: a separate, lower ceiling than
+// MAX_COMPETITION_PRIZE_VM - XP and VM prizes are earned independently and
+// have never shared one scale anywhere else in this codebase either.
+export const MAX_COMPETITION_PRIZE_XP = 2000;
+
 const PrizeBandSchema = z.object({
   rankFrom: z.number().int().positive(),
   rankTo: z.number().int().positive(),
@@ -25,6 +30,9 @@ const PrizeBandSchema = z.object({
   // (MAX_COMPETITION_PRIZE_VM) rather than sharing MAX_REWARD_AMOUNT -
   // owner decision, arena-update Phase 3.
   vmAmount: z.number().int().nonnegative().max(MAX_COMPETITION_PRIZE_VM),
+  // Optional: 'trade_tab' contests (arena-contests Phase 1) can award XP
+  // alongside VM per rank band; 'sandbox' competitions never set this.
+  xpAmount: z.number().int().nonnegative().max(MAX_COMPETITION_PRIZE_XP).optional(),
   badgeId: z.uuid().nullable(),
 });
 
@@ -238,4 +246,135 @@ export const CompetitionSettingsInputSchema = z.object({
   entryWindowPct: z.number().int().min(1).max(100),
 }).refine((v) => v.maxTrades >= v.minQualifyingTrades, {
   message: "maxTrades must be at least minQualifyingTrades",
+});
+
+// --- Contests ('trade_tab' model, arena-contests Phase 1) ---
+// Ranked on the learner's own real Trade-tab orders (CLAUDE.md rule 3's
+// canonical orders/holdings) via a separate, display-only FIFO replay -
+// never the isolated sandbox balance the legacy /current* schemas above
+// use. See src/server/competitions/service.ts's computeContestEntryMetrics.
+
+export const ContestCriterionSchema = z.enum(["roi_pct", "win_rate_pct", "total_realized_profit"]).openapi({
+  description:
+    "roi_pct: total P&L / total qualifying buy cost, in basis points (buy-cost-weighted - gameable by a " +
+    "learner who risks very little on a lucky trade; flagged to admins as a caveat, never enforced server-side). " +
+    "win_rate_pct: share of FIFO-matched sells that were profitable, x100. total_realized_profit: realized P&L " +
+    "only, in paise (ignores any still-open position at window end).",
+});
+
+const ContestRewardsSummarySchema = z.object({
+  bandCount: z.number().int().positive().openapi({ example: 3, description: "Number of prize bands configured." }),
+  topBandVmAmount: z.number().int().nonnegative().openapi({ example: 5000 }),
+  topBandXpAmount: z.number().int().nonnegative().openapi({ example: 500 }),
+});
+
+export const ContestStatusSchema = z.enum(["active", "upcoming", "ended"]);
+
+const ContestListItemSchema = z.object({
+  id: z.uuid(),
+  name: LocalizedTextSchema,
+  instrument: CompetitionInstrumentSummarySchema,
+  status: ContestStatusSchema,
+  windowStart: z.string().datetime(),
+  windowEnd: z.string().datetime(),
+  endsAt: z.string().datetime().openapi({
+    description: "Same instant as windowEnd - included so the app's countdown code never has to branch on status.",
+  }),
+  serverNow: z.string().datetime().openapi({
+    description: "The server's clock at response time - diff against endsAt for a drift-free countdown instead of trusting the device clock.",
+  }),
+  criterion: ContestCriterionSchema,
+  entriesCount: z.number().int().nonnegative().openapi({ example: 128 }),
+  rewards: ContestRewardsSummarySchema,
+  joined: z.boolean(),
+  myRank: z.number().int().positive().nullable().openapi({
+    description: "Null until joined AND this entry clears minQualifyingTrades/minInvestedVm (see the detail endpoint).",
+  }),
+  myCriterionValue: z.number().int().nullable().openapi({
+    description: "Scaled per this contest's own criterion - see ContestCriterionSchema.",
+  }),
+});
+
+export const ContestListResponseSchema = z.object({ data: z.array(ContestListItemSchema) });
+
+export const ContestDetailResponseSchema = z.object({
+  data: ContestListItemSchema.extend({
+    prizes: z.array(PrizeBandSchema),
+    rules: LocalizedTextSchema,
+    minQualifyingTrades: z.number().int().nonnegative().openapi({
+      example: 5,
+      description: "An entry needs at least this many qualifying FIFO-matched trades before it's ranked.",
+    }),
+    minInvestedVm: z.number().int().nonnegative().openapi({
+      example: 1000,
+      description: "In V Money, not paise - an entry's total qualifying buy cost must reach this before it's ranked (owner decision: curbs a 1-share, lucky-trade ROI game).",
+    }),
+    entryWindowPct: z.number().int().min(1).max(100),
+    entryClosesAt: z.string().datetime().openapi({
+      description: "Joining after this timestamp fails with COMPETITION_ENTRY_CLOSED.",
+    }),
+    settlementClosingPricePaise: z.number().int().positive().nullable().openapi({
+      description: "Set only once this contest is settled - the last trading day's NSE close at or before windowEnd (falls back a day over a weekend/holiday).",
+    }),
+  }),
+});
+
+const ContestLeaderboardRowSchema = z.object({
+  userId: z.uuid(),
+  rank: z.number().int().positive(),
+  criterionValue: z.number().int().openapi({
+    description: "Scaled per the contest's own criterion (see ContestCriterionSchema) - can be negative for a losing entry.",
+  }),
+  tradesCount: z.number().int().nonnegative().openapi({ example: 6 }),
+  avgBuyPricePaise: z.number().int().nonnegative().nullable().openapi({
+    example: 142050,
+    description: "Simple average fill price across every qualifying BUY. Null if it never bought.",
+  }),
+  bestTradePct: z.number().nullable().openapi({
+    example: 4.35,
+    description: "Best single sell's % gain vs. its own FIFO-matched buy cost. Null if it never sold.",
+  }),
+  winRatePct: z.number().min(0).max(100).nullable().openapi({
+    example: 66.67,
+    description: "Share of qualifying sells (FIFO-matched) that were profitable. Null if it never sold.",
+  }),
+  avgHoldHours: z.number().nonnegative().nullable().openapi({
+    example: 18.5,
+    description: "Qty-weighted average hours between a FIFO-matched buy and its sell. Null if it never sold.",
+  }),
+  handle: PeerHandleSchema,
+  isSelf: z.boolean(),
+});
+
+export const ContestLeaderboardResponseSchema = z.object({
+  data: z.object({
+    rows: z.array(ContestLeaderboardRowSchema),
+    poolSize: z.number().int().nonnegative().openapi({ example: 128 }),
+  }),
+});
+
+export const MyContestStatusResponseSchema = z.object({
+  data: z.discriminatedUnion("joined", [
+    z.object({ joined: z.literal(false) }),
+    z.object({
+      joined: z.literal(true),
+      qualifies: z.boolean().openapi({
+        description: "False until this entry's own qualifying trades AND invested VM both clear the contest's minimums.",
+      }),
+      rank: z.number().int().positive().nullable().openapi({ description: "Null until qualifies is true." }),
+      poolSize: z.number().int().nonnegative(),
+      criterionValue: z.number().int().nullable(),
+      tradesCount: z.number().int().nonnegative().openapi({
+        description: "This entry's own qualifying trade count, shown even before it qualifies (e.g. \"3 of 5 trades needed\").",
+      }),
+    }),
+  ]),
+});
+
+export const JoinContestResponseSchema = z.object({
+  data: z.object({
+    id: z.uuid(),
+    competitionId: z.uuid(),
+    joinedAt: z.string().datetime().openapi({ description: "The canonical join instant - only orders placed at or after this count toward ranking." }),
+  }),
 });

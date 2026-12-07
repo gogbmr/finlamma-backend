@@ -22,8 +22,12 @@ registry.registerPath({
     "(docs/ARCHITECTURE.md D57). Requires an Idempotency-Key header, same convention as real " +
     "orders. Rejected the same way a real order is for market/symbol halts, a paused feed, a " +
     "closed market, or a stale/unavailable price (never a different, looser price path for the " +
-    "sandbox) - plus a competition-specific max-trades limit (settings_kv, default 10).",
+    "sandbox) - plus a competition-specific max-trades limit (settings_kv, default 10).\n\n" +
+    "Deprecated (arena-contests): this 'sandbox' model has no direct replacement endpoint - a " +
+    "trade_tab contest (GET /arena/competitions) is ranked on the learner's own REAL orders, " +
+    "placed normally via POST /trade/orders, never a separate sandboxed trade call.",
   tags: ["Arena"],
+  deprecated: true,
   security: [{ bearerAuth: [] }],
   request: {
     headers: z.object({
@@ -109,8 +113,12 @@ registry.registerPath({
     "Same semantics as GET /trade/orders?idempotencyKey= - cursor-paginated newest first, " +
     "scoped to the caller's own entry in the currently active competition. `idempotencyKey` " +
     "lets the app resolve an \"outcome unknown\" trade attempt by looking up the exact key it " +
-    "sent; a guessed key can never surface another learner's trade.",
+    "sent; a guessed key can never surface another learner's trade.\n\n" +
+    "Deprecated (arena-contests): a trade_tab contest has no equivalent trade-listing endpoint - " +
+    "use GET /trade/orders for the learner's real order history, and GET " +
+    "/arena/competitions/{id}/me for this contest's own derived stats.",
   tags: ["Arena"],
+  deprecated: true,
   security: [{ bearerAuth: [] }],
   request: { query: ListCompetitionTradesQuerySchema },
   responses: {
