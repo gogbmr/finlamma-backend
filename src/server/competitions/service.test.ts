@@ -150,6 +150,16 @@ vi.mock("@/server/market/provider", () => ({
   getMarketDataProviderKind: () => mockGetMarketDataProviderKind(),
 }));
 
+// Defaults to resolving null (service unset/unreachable) in every test that
+// doesn't explicitly set it - every existing Twelve-Data-path test above
+// this comment keeps working unchanged, since null here just means "fall
+// through to Twelve Data", exactly like before this chain existed.
+const mockGetMarketServiceClosingPrice = vi.fn().mockResolvedValue(null);
+vi.mock("@/server/market/market-service-client", () => ({
+  getMarketServiceClosingPrice: (symbol: unknown, exchange: unknown, tradingDayIstDate: unknown) =>
+    mockGetMarketServiceClosingPrice(symbol, exchange, tradingDayIstDate),
+}));
+
 const mockIsRealProductionDeployment = vi.fn();
 vi.mock("@/lib/email", () => ({
   isRealProductionDeployment: () => mockIsRealProductionDeployment(),
@@ -292,6 +302,7 @@ beforeEach(() => {
   mockListMarketHolidays.mockResolvedValue([]);
   mockGetMarketDataProviderKind.mockReturnValue("twelvedata");
   mockIsRealProductionDeployment.mockReturnValue(false);
+  mockGetMarketServiceClosingPrice.mockResolvedValue(null);
 });
 
 // A daily candle whose timestamp falls on the given IST calendar date -
@@ -1624,9 +1635,63 @@ describe("settleDueContests", () => {
         actorType: "system",
         action: "contests.settled",
         targetId: "contest_1",
-        metadata: { settlementClosingPricePaise: 15_000, settlementBarDate: "2026-10-19" },
+        metadata: { settlementClosingPricePaise: 15_000, settlementBarDate: "2026-10-19", priceSource: "twelvedata_daily_candle" },
       }),
     );
+  });
+
+  it("market service OK: uses its price directly, never calls the Twelve Data daily-candle path, and records priceSource=market_service", async () => {
+    mockListPublishedContestsPastWindowEnd.mockResolvedValue([READY_CONTEST]);
+    mockGetMarketServiceClosingPrice.mockResolvedValue({ closePaise: 15_200, tradingDate: "2026-10-19" });
+    mockListEntriesForCompetition.mockResolvedValue([]);
+
+    const result = await settleDueContests(SETTLE_NOW);
+
+    expect(result).toEqual({ settled: 1, skipped: 0 });
+    expect(mockGetMarketServiceClosingPrice).toHaveBeenCalledWith("RELI", "NSE", "2026-10-19");
+    expect(mockGetDailyCandles).not.toHaveBeenCalled();
+    expect(mockMarkContestSettledWithClosingPrice).toHaveBeenCalledWith(expect.anything(), "contest_1", 15_200, SETTLE_NOW);
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "contests.settled",
+        metadata: { settlementClosingPricePaise: 15_200, settlementBarDate: "2026-10-19", priceSource: "market_service" },
+      }),
+    );
+  });
+
+  it("market service unavailable (unset or timed out - both surface as null from market-service-client.ts) falls through to the Twelve Data daily-candle path, recording priceSource=twelvedata_daily_candle", async () => {
+    mockListPublishedContestsPastWindowEnd.mockResolvedValue([READY_CONTEST]);
+    mockGetMarketServiceClosingPrice.mockResolvedValue(null); // the default anyway - explicit here for clarity
+    mockGetDailyCandles.mockResolvedValue([dailyCandle("2026-10-19", 15_000)]);
+    mockListEntriesForCompetition.mockResolvedValue([]);
+
+    const result = await settleDueContests(SETTLE_NOW);
+
+    expect(result).toEqual({ settled: 1, skipped: 0 });
+    expect(mockGetDailyCandles).toHaveBeenCalledWith("RELI", "NSE", 10);
+    expect(mockMarkContestSettledWithClosingPrice).toHaveBeenCalledWith(expect.anything(), "contest_1", 15_000, SETTLE_NOW);
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "contests.settled",
+        metadata: { settlementClosingPricePaise: 15_000, settlementBarDate: "2026-10-19", priceSource: "twelvedata_daily_candle" },
+      }),
+    );
+  });
+
+  it("both the market service and the Twelve Data candle fetch fail: never settles, logs price_fetch_failed", async () => {
+    mockListPublishedContestsPastWindowEnd.mockResolvedValue([READY_CONTEST]);
+    mockGetMarketServiceClosingPrice.mockResolvedValue(null);
+    mockGetDailyCandles.mockRejectedValue(new Error("vendor down"));
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = await settleDueContests(SETTLE_NOW);
+
+    expect(result).toEqual({ settled: 0, skipped: 1 });
+    expect(mockDbTransaction).not.toHaveBeenCalled();
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "contests.settlement_skipped", metadata: expect.objectContaining({ reason: "price_fetch_failed" }) }),
+    );
+    warnSpy.mockRestore();
   });
 
   it("amendment (b): a Friday windowEnd settles on Saturday using Friday's own daily bar", async () => {

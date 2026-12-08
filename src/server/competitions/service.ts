@@ -14,6 +14,7 @@ import { VM_TO_LEDGER_PAISE } from "@/server/economy/schemas";
 import { getVmIssuanceMultiplier } from "@/server/economy/service";
 import { insertUserBadgeIfAbsent } from "@/server/badges/repo";
 import { getCachedQuote } from "@/server/market/cache";
+import { getMarketServiceClosingPrice } from "@/server/market/market-service-client";
 import { getMarketDataProvider, getMarketDataProviderKind } from "@/server/market/provider";
 import type { Candle } from "@/server/market/types";
 import { getInstrumentById, listMarketHolidays } from "@/server/trading/repo";
@@ -1773,41 +1774,65 @@ async function settleOneContest(
 
   const effectiveDay = lastTradingDayIstDate(istDateString(competition.windowEnd), holidayDates);
 
-  let candles: Candle[];
-  try {
-    candles = await getMarketDataProvider().getDailyCandles(
-      instrument.symbol,
-      instrument.exchange,
-      SETTLEMENT_DAILY_CANDLE_LOOKBACK,
-    );
-  } catch (err) {
-    await logContestSettlementSkipped(competition.id, "price_fetch_failed", {
-      symbol: instrument.symbol,
-      exchange: instrument.exchange,
-      error: err instanceof Error ? err.message : String(err),
-    });
-    return false;
+  // ClosingPriceProvider chain (arena-contests Phase 3, owner-approved):
+  // (1) our own future market service, tried first - returns null on ANY
+  // failure (unset, timeout, non-200, bad schema; see
+  // market-service-client.ts), never throws, so it can only ever help, not
+  // introduce a new way to skip settlement; (2) the existing Twelve Data
+  // daily-candle path below, UNCHANGED from the Phase 2 fix - same two
+  // logged skip reasons, same detail shape; (3) neither: already handled by
+  // those same two logContestSettlementSkipped calls (console.warn, a
+  // permanent activity_logs row, the admin "Unsettled" badge + reason, and
+  // manual force-settle) - there is no separate "none" branch to add.
+  let closePaise: number;
+  let priceSource: "market_service" | "twelvedata_daily_candle";
+
+  const fromService = await getMarketServiceClosingPrice(instrument.symbol, instrument.exchange, effectiveDay);
+  if (fromService) {
+    closePaise = fromService.closePaise;
+    priceSource = "market_service";
+  } else {
+    let candles: Candle[];
+    try {
+      candles = await getMarketDataProvider().getDailyCandles(
+        instrument.symbol,
+        instrument.exchange,
+        SETTLEMENT_DAILY_CANDLE_LOOKBACK,
+      );
+    } catch (err) {
+      await logContestSettlementSkipped(competition.id, "price_fetch_failed", {
+        symbol: instrument.symbol,
+        exchange: instrument.exchange,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    }
+
+    const bar = findDailyCloseForTradingDay(candles, effectiveDay);
+    if (!bar) {
+      await logContestSettlementSkipped(competition.id, "missing_closing_bar", {
+        symbol: instrument.symbol,
+        exchange: instrument.exchange,
+        effectiveDay,
+      });
+      return false;
+    }
+    closePaise = bar.closePaise;
+    priceSource = "twelvedata_daily_candle";
   }
 
-  const bar = findDailyCloseForTradingDay(candles, effectiveDay);
-  if (!bar) {
-    await logContestSettlementSkipped(competition.id, "missing_closing_bar", {
-      symbol: instrument.symbol,
-      exchange: instrument.exchange,
-      effectiveDay,
-    });
-    return false;
-  }
-
-  const ranked = await computeContestRanking(competition, bar.closePaise);
-  const didSettle = await applyContestSettlement(competition, ranked, bar.closePaise, now);
+  const ranked = await computeContestRanking(competition, closePaise);
+  const didSettle = await applyContestSettlement(competition, ranked, closePaise, now);
   if (didSettle) {
     await logActivity({
       actorType: "system",
       action: "contests.settled",
       targetType: "competitions",
       targetId: competition.id,
-      metadata: { settlementClosingPricePaise: bar.closePaise, settlementBarDate: effectiveDay },
+      // priceSource records which leg of the chain actually supplied the
+      // price - existing readers of settlementClosingPricePaise/
+      // settlementBarDate are unaffected, this is an additive metadata key.
+      metadata: { settlementClosingPricePaise: closePaise, settlementBarDate: effectiveDay, priceSource },
     });
   }
   return didSettle;

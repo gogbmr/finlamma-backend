@@ -155,6 +155,18 @@ const envSchema = z.object({
   // "twelvedata" to fail loudly on a missing key instead of silently
   // falling back to mock data).
   MARKET_DATA_PROVIDER: z.enum(["mock", "twelvedata"]).optional(),
+  // arena-contests Phase 3 (owner-approved) - our own future market service
+  // (built later alongside the relay, see docs/MARKET_SERVICE_CONTRACT.md),
+  // checked FIRST in contest settlement's closing-price chain, ahead of the
+  // Twelve Data daily-candle fallback below. Both OPTIONAL and unset today -
+  // src/server/market/market-service-client.ts returns null immediately
+  // when MARKET_SERVICE_URL is absent, so settlement falls through to the
+  // existing Twelve Data path with zero behavior change until the owner
+  // deploys the service and sets this themselves. NEVER set in Vercel until
+  // then (owner's explicit instruction) - backend-only, never read by the
+  // mobile app.
+  MARKET_SERVICE_URL: z.string().url().optional(),
+  MARKET_SERVICE_SECRET: z.string().optional(),
   // Phase 4 Checkpoint 4 (docs/ARCHITECTURE.md D40) - authenticates the
   // market relay's calls to GET /api/v1/relay/config via an X-Relay-Secret
   // header, compared in constant time (src/lib/relay-auth.ts). A value the
