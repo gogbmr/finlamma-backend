@@ -57,4 +57,16 @@ export interface MarketDataProvider {
     exchange: string,
     timeframe: MarketTimeframe,
   ): Promise<Candle[]>;
+  // Settlement-only (arena-contests Phase 2 fix): the last `count` DAILY
+  // bars, oldest-first, each with a real calendar date - used exclusively
+  // by contest settlement to find a specific past trading day's close.
+  // Deliberately its own method, not a reuse of getCandles("1M") (which
+  // happens to also be daily bars today) - a future change to that chart
+  // timeframe's shape (interval/outputsize) must never silently change
+  // what settlement reads. Callers go through the provider directly
+  // (getMarketDataProvider(), never getCachedCandles) - this must never be
+  // the Redis-cached, display-only path (owner decision 1 still holds for
+  // ORDER EXECUTION; a one-time settlement close is the one exception the
+  // owner explicitly carved out).
+  getDailyCandles(symbol: string, exchange: string, count: number): Promise<Candle[]>;
 }

@@ -14,8 +14,10 @@ registry.registerPath({
     "requested (never a cached snapshot - a competition is a single ongoing event, not a " +
     "recurring weekly cycle like Arena leagues). `entered: false` if the caller hasn't entered " +
     "yet; `data: null` if there's no active competition at all right now. ROI% is computed " +
-    "against the FULL starting capital, never just the deployed cost basis.",
+    "against the FULL starting capital, never just the deployed cost basis.\n\n" +
+    "Deprecated (arena-contests): use GET /arena/competitions/{id}/me instead.",
   tags: ["Arena"],
+  deprecated: true,
   security: [{ bearerAuth: [] }],
   responses: {
     200: {

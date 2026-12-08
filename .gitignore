@@ -49,3 +49,8 @@ next-env.d.ts
 !.env.example
 .claude/settings.local.json
 
+# arena-contests Phase 3 - records exactly which rows seed-arena-contests.ts
+# created (competition/entry/order ids) so cleanup-arena-contests.ts can
+# reverse them cleanly. Local-machine state, never shared data - never commit.
+scripts/oneoff/.arena-contests-seed-manifest.json
+

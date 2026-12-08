@@ -4,6 +4,7 @@ import { amfiNavIngestJob } from "./amfi-nav-ingest";
 import { arenaLeagueSettlementJob } from "./arena-league-settlement";
 import { arenaWorldXpRollupJob } from "./arena-world-xp-rollup";
 import { competitionSettlementJob } from "./competition-settlement";
+import { contestSettlementJob } from "./contest-settlement";
 import { legalReapprovalEmailsJob } from "./legal-reapproval-emails";
 import { limitOrderEodCancelJob } from "./limit-order-eod-cancel";
 import { limitOrderMatchingJob } from "./limit-order-matching";
@@ -31,6 +32,7 @@ export const functions = [
   arenaWorldXpRollupJob,
   arenaLeagueSettlementJob,
   competitionSettlementJob,
+  contestSettlementJob,
   newsNotificationBroadcastJob,
   streakRiskNotificationsJob,
   sessionGoalNotificationsJob,

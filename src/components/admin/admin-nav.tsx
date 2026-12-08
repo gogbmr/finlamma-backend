@@ -20,6 +20,7 @@ import {
   Settings,
   ShieldCheck,
   Siren,
+  Swords,
   Trophy,
   TrendingUp,
   Users,
@@ -87,7 +88,12 @@ function navGroups(v: AdminNavVisibility): { label: string; items: NavItem[] }[]
       items: [
         { href: "/admin/badges", label: "Badges", icon: Award, visible: v.badges },
         { href: "/admin/rewards", label: "Rewards", icon: Gift, visible: v.rewards },
-        { href: "/admin/competitions", label: "Competitions", icon: Trophy, visible: v.competitions },
+        // Contests (trade_tab, the current model) is listed before the
+        // legacy sandbox Competitions page - owner's explicit ask, so a new
+        // admin-run contest can't accidentally get created in the wrong
+        // place.
+        { href: "/admin/contests", label: "Contests", icon: Swords, visible: v.contests },
+        { href: "/admin/competitions", label: "Legacy sandbox competitions", icon: Trophy, visible: v.competitions },
       ],
     },
     {

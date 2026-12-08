@@ -124,4 +124,29 @@ export class MockMarketDataProvider implements MarketDataProvider {
     }
     return candles;
   }
+
+  // Settlement-only - see MarketDataProvider.getDailyCandles' own comment
+  // (types.ts). Same deterministic, non-randomized construction as
+  // getCandles above, always daily spacing regardless of count.
+  async getDailyCandles(symbol: string, _exchange: string, count: number): Promise<Candle[]> {
+    const price = basePricePaise(symbol);
+    const stepMs = 24 * 60 * 60_000;
+    const now = Date.now();
+
+    const candles: Candle[] = [];
+    for (let i = count - 1; i >= 0; i--) {
+      const wave = Math.sin(i / 3) * 0.01;
+      const close = Math.round(price * (1 + wave));
+      const open = Math.round(price * (1 + Math.sin((i + 1) / 3) * 0.01));
+      candles.push({
+        timestamp: new Date(now - i * stepMs),
+        openPaise: open,
+        highPaise: Math.max(open, close) + Math.round(price * 0.002),
+        lowPaise: Math.min(open, close) - Math.round(price * 0.002),
+        closePaise: close,
+        volume: 500_000 + i * 1000,
+      });
+    }
+    return candles;
+  }
 }
