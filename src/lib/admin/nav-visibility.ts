@@ -91,8 +91,11 @@ export const ADMIN_LANDING_PRIORITY: {
   { key: "legal", href: "/admin/legal" },
   { key: "badges", href: "/admin/badges" },
   { key: "rewards", href: "/admin/rewards" },
-  { key: "competitions", href: "/admin/competitions" },
+  // Contests (trade_tab, the current model) takes priority over the legacy
+  // sandbox Competitions page for landing too - same reasoning as
+  // admin-nav.tsx's ordering.
   { key: "contests", href: "/admin/contests" },
+  { key: "competitions", href: "/admin/competitions" },
   { key: "instruments", href: "/admin/instruments" },
   { key: "opsConsole", href: "/admin/ops" },
   { key: "coachNotes", href: "/admin/coach-notes" },

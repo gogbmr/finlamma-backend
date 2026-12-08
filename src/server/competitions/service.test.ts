@@ -143,6 +143,18 @@ vi.mock("@/server/market/cache", () => ({
   getCachedQuote: (symbol: unknown, exchange: unknown) => mockGetCachedQuote(symbol, exchange),
 }));
 
+const mockGetDailyCandles = vi.fn();
+const mockGetMarketDataProviderKind = vi.fn();
+vi.mock("@/server/market/provider", () => ({
+  getMarketDataProvider: () => ({ getDailyCandles: (symbol: unknown, exchange: unknown, count: unknown) => mockGetDailyCandles(symbol, exchange, count) }),
+  getMarketDataProviderKind: () => mockGetMarketDataProviderKind(),
+}));
+
+const mockIsRealProductionDeployment = vi.fn();
+vi.mock("@/lib/email", () => ({
+  isRealProductionDeployment: () => mockIsRealProductionDeployment(),
+}));
+
 const mockGetSettingNumber = vi.fn();
 const mockSetSettingJson = vi.fn();
 vi.mock("@/lib/settings", () => ({
@@ -278,7 +290,16 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockGetSettingNumber.mockImplementation((_key: string, fallback: number) => Promise.resolve(fallback));
   mockListMarketHolidays.mockResolvedValue([]);
+  mockGetMarketDataProviderKind.mockReturnValue("twelvedata");
+  mockIsRealProductionDeployment.mockReturnValue(false);
 });
+
+// A daily candle whose timestamp falls on the given IST calendar date -
+// matches findDailyCloseForTradingDay's own istDateString(c.timestamp)
+// comparison (service.ts).
+function dailyCandle(istDate: string, closePaise: number) {
+  return { timestamp: new Date(`${istDate}T00:00:00.000Z`), openPaise: closePaise, highPaise: closePaise, lowPaise: closePaise, closePaise, volume: 100_000 };
+}
 
 describe("rankEntriesByRoi - pure ranking", () => {
   it("ranks by ending value descending and computes ROI against the FULL starting capital", () => {
@@ -1509,7 +1530,7 @@ describe("settleDueContests", () => {
     expect(mockListMarketHolidays).not.toHaveBeenCalled();
   });
 
-  it("skips a contest that hasn't cleared its own effective last trading day's close yet", async () => {
+  it("skips a contest that hasn't cleared its own effective last trading day's close yet (weekday end)", async () => {
     const notReady = contestRow({ id: "contest_2", windowEnd: new Date("2026-10-19T09:00:00.000Z") }); // 14:30 IST, same day
     mockListPublishedContestsPastWindowEnd.mockResolvedValue([notReady]);
 
@@ -1518,27 +1539,70 @@ describe("settleDueContests", () => {
     expect(mockGetInstrumentById).not.toHaveBeenCalled();
   });
 
-  it("skips and logs a warning when the relay has no price", async () => {
+  it("never auto-settles against the Mock provider in a real production deployment", async () => {
     mockListPublishedContestsPastWindowEnd.mockResolvedValue([READY_CONTEST]);
-    mockGetRelayPrice.mockResolvedValue(null);
+    mockGetMarketDataProviderKind.mockReturnValue("mock");
+    mockIsRealProductionDeployment.mockReturnValue(true);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = await settleDueContests(SETTLE_NOW);
+
+    expect(result).toEqual({ settled: 0, skipped: 1 });
+    expect(mockGetInstrumentById).not.toHaveBeenCalled(); // the cheapest guard runs first, no network calls at all
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorType: "system",
+        action: "contests.settlement_skipped",
+        targetId: "contest_1",
+        metadata: expect.objectContaining({ reason: "mock_provider_in_production" }),
+      }),
+    );
+    warnSpy.mockRestore();
+  });
+
+  it("skips and logs when the daily-candle fetch throws", async () => {
+    mockListPublishedContestsPastWindowEnd.mockResolvedValue([READY_CONTEST]);
+    mockGetDailyCandles.mockRejectedValue(new Error("vendor down"));
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     const result = await settleDueContests(SETTLE_NOW);
 
     expect(result).toEqual({ settled: 0, skipped: 1 });
     expect(mockDbTransaction).not.toHaveBeenCalled();
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "contests.settlement_skipped", metadata: expect.objectContaining({ reason: "price_fetch_failed" }) }),
+    );
     warnSpy.mockRestore();
   });
 
-  it("settles a ready contest: ranks, writes the snapshot, and pays VM/XP/badge for the ranked entry", async () => {
+  it("skips and logs when no daily bar matches the effective trading day (missing bar)", async () => {
     mockListPublishedContestsPastWindowEnd.mockResolvedValue([READY_CONTEST]);
-    mockGetRelayPrice.mockResolvedValue({ pricePaise: 15_000, ts: SETTLE_NOW.getTime() });
+    mockGetDailyCandles.mockResolvedValue([dailyCandle("2026-10-16", 14_000)]); // no 2026-10-19 bar
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = await settleDueContests(SETTLE_NOW);
+
+    expect(result).toEqual({ settled: 0, skipped: 1 });
+    expect(mockDbTransaction).not.toHaveBeenCalled();
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "contests.settlement_skipped",
+        metadata: expect.objectContaining({ reason: "missing_closing_bar", effectiveDay: "2026-10-19" }),
+      }),
+    );
+    warnSpy.mockRestore();
+  });
+
+  it("settles a ready contest on a weekday end: ranks, writes the snapshot, and pays VM/XP/badge for the ranked entry", async () => {
+    mockListPublishedContestsPastWindowEnd.mockResolvedValue([READY_CONTEST]);
+    mockGetDailyCandles.mockResolvedValue([dailyCandle("2026-10-17", 14_500), dailyCandle("2026-10-19", 15_000)]);
     mockListEntriesForCompetition.mockResolvedValue([contestEntryRow()]);
     mockListQualifyingOrdersForEntry.mockResolvedValue(qualifyingOrders());
 
     const result = await settleDueContests(SETTLE_NOW);
 
     expect(result).toEqual({ settled: 1, skipped: 0 });
+    expect(mockGetDailyCandles).toHaveBeenCalledWith("RELI", "NSE", 10);
     expect(mockMarkContestSettledWithClosingPrice).toHaveBeenCalledWith(expect.anything(), "contest_1", 15_000, SETTLE_NOW);
     expect(mockInsertContestLeaderboardSnapshotIfNew).toHaveBeenCalledWith(
       "contest_1",
@@ -1555,6 +1619,45 @@ describe("settleDueContests", () => {
       expect.objectContaining({ userId: USER.id, amount: 500, sourceType: "competition_prize" }),
     );
     expect(mockInsertUserBadgeIfAbsent).toHaveBeenCalledWith(USER.id, "badge_champion", expect.anything());
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorType: "system",
+        action: "contests.settled",
+        targetId: "contest_1",
+        metadata: { settlementClosingPricePaise: 15_000, settlementBarDate: "2026-10-19" },
+      }),
+    );
+  });
+
+  it("amendment (b): a Friday windowEnd settles on Saturday using Friday's own daily bar", async () => {
+    const fridayEnd = contestRow({ id: "contest_fri", windowEnd: new Date("2026-10-23T10:00:00.000Z") }); // Friday
+    const saturdayNow = new Date("2026-10-24T05:00:00.000Z"); // Saturday, shortly after windowEnd
+    mockListPublishedContestsPastWindowEnd.mockResolvedValue([fridayEnd]);
+    mockLockCompetitionForSettlement.mockResolvedValue(fridayEnd);
+    mockMarkContestSettledWithClosingPrice.mockResolvedValue({ ...fridayEnd, settledAt: saturdayNow });
+    mockGetDailyCandles.mockResolvedValue([dailyCandle("2026-10-22", 14_800), dailyCandle("2026-10-23", 15_500)]);
+    mockListEntriesForCompetition.mockResolvedValue([]);
+
+    const result = await settleDueContests(saturdayNow);
+
+    expect(result).toEqual({ settled: 1, skipped: 0 });
+    expect(mockMarkContestSettledWithClosingPrice).toHaveBeenCalledWith(expect.anything(), "contest_fri", 15_500, saturdayNow);
+  });
+
+  it("amendment (b): a windowEnd on a market holiday anchors to the last trading day before it", async () => {
+    const holidayEnd = contestRow({ id: "contest_hol", windowEnd: new Date("2026-10-20T01:00:00.000Z") }); // Tuesday, a holiday
+    const now = new Date("2026-10-20T10:30:00.000Z"); // same day, after Monday's close already passed
+    mockListPublishedContestsPastWindowEnd.mockResolvedValue([holidayEnd]);
+    mockListMarketHolidays.mockResolvedValue([{ date: "2026-10-20" }]);
+    mockLockCompetitionForSettlement.mockResolvedValue(holidayEnd);
+    mockMarkContestSettledWithClosingPrice.mockResolvedValue({ ...holidayEnd, settledAt: now });
+    mockGetDailyCandles.mockResolvedValue([dailyCandle("2026-10-16", 14_200), dailyCandle("2026-10-19", 14_900)]);
+    mockListEntriesForCompetition.mockResolvedValue([]);
+
+    const result = await settleDueContests(now);
+
+    expect(result).toEqual({ settled: 1, skipped: 0 });
+    expect(mockMarkContestSettledWithClosingPrice).toHaveBeenCalledWith(expect.anything(), "contest_hol", 14_900, now);
   });
 
   it("one contest's settlement failure never blocks another, and is counted as skipped", async () => {
@@ -1562,7 +1665,7 @@ describe("settleDueContests", () => {
     mockListPublishedContestsPastWindowEnd.mockResolvedValue([broken, READY_CONTEST]);
     mockGetInstrumentById.mockImplementationOnce(() => Promise.reject(new Error("boom")));
     mockGetInstrumentById.mockResolvedValueOnce({ id: "inst_1", symbol: "RELI", exchange: "NSE" });
-    mockGetRelayPrice.mockResolvedValue({ pricePaise: 15_000, ts: SETTLE_NOW.getTime() });
+    mockGetDailyCandles.mockResolvedValue([dailyCandle("2026-10-19", 15_000)]);
     mockListEntriesForCompetition.mockResolvedValue([]);
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 

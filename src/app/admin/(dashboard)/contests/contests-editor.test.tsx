@@ -39,6 +39,7 @@ type TestContest = {
   status: "draft" | "published";
   settledAt: string | null;
   settlementClosingPricePaise: number | null;
+  unsettledReason: "mock_provider_in_production" | "price_fetch_failed" | "missing_closing_bar" | "pending" | null;
 };
 
 const CONTEST: TestContest = {
@@ -59,6 +60,7 @@ const CONTEST: TestContest = {
   status: "draft",
   settledAt: null,
   settlementClosingPricePaise: null,
+  unsettledReason: null,
 };
 
 function renderEditor(overrides: { contest?: TestContest } = {}) {
@@ -169,5 +171,14 @@ describe("ContestsEditor - force-settle gating", () => {
     await user.click(within(dialog).getByRole("button", { name: "Force-settle" }));
 
     expect(mockForceSettleContestAction).toHaveBeenCalledWith("contest-1", { settlementClosingPricePaise: 15_000 });
+  });
+
+  it("shows the logged skip reason next to the force-settle control", () => {
+    const past = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    renderEditor({
+      contest: { ...CONTEST, status: "published", windowEnd: past, unsettledReason: "missing_closing_bar" },
+    });
+
+    expect(screen.getByText(/No daily bar was found for this contest's effective last trading day/)).toBeInTheDocument();
   });
 });

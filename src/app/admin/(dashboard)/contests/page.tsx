@@ -7,7 +7,7 @@ import { DB_CONCURRENCY_LIMIT, runWithConcurrencyLimit } from "@/lib/concurrency
 import { roleHasPermission } from "@/server/staff/repo";
 import { listAllBadges } from "@/server/badges/repo";
 import { listAllInstruments } from "@/server/trading/repo";
-import { listCompetitionsForAdminService } from "@/server/competitions/service";
+import { getUnsettledContestReasons, listCompetitionsForAdminService } from "@/server/competitions/service";
 import { getVmIssuanceMultiplier } from "@/server/economy/service";
 import { ContestsEditor } from "./contests-editor";
 
@@ -26,6 +26,7 @@ type ContestRow = {
   status: "draft" | "published";
   settledAt: string | null;
   settlementClosingPricePaise: number | null;
+  unsettledReason: "mock_provider_in_production" | "price_fetch_failed" | "missing_closing_bar" | "pending" | null;
 };
 
 const CONTEST_SORT_COMPARATORS: Record<string, (a: ContestRow, b: ContestRow) => number> = {
@@ -82,24 +83,29 @@ export default async function ContestsPage({
     DB_CONCURRENCY_LIMIT,
   );
 
-  const mappedContests: ContestRow[] = allCompetitions
-    .filter((c) => c.model === "trade_tab")
-    .map((c) => ({
-      id: c.id,
-      name: c.name,
-      instrumentId: c.instrumentId,
-      windowStart: c.windowStart.toISOString(),
-      windowEnd: c.windowEnd.toISOString(),
-      criterion: c.criterion ?? "total_realized_profit",
-      entryWindowPct: c.entryWindowPct ?? 100,
-      minQualifyingTrades: c.minQualifyingTrades ?? 1,
-      minInvestedVm: c.minInvestedVm ?? 0,
-      prizes: c.prizes,
-      rules: c.rules,
-      status: c.status,
-      settledAt: c.settledAt ? c.settledAt.toISOString() : null,
-      settlementClosingPricePaise: c.settlementClosingPricePaise,
-    }));
+  const contestsOnly = allCompetitions.filter((c) => c.model === "trade_tab");
+  const unsettledIds = contestsOnly
+    .filter((c) => c.status === "published" && c.settledAt === null && c.windowEnd < new Date())
+    .map((c) => c.id);
+  const unsettledReasons = await getUnsettledContestReasons(unsettledIds);
+
+  const mappedContests: ContestRow[] = contestsOnly.map((c) => ({
+    id: c.id,
+    name: c.name,
+    instrumentId: c.instrumentId,
+    windowStart: c.windowStart.toISOString(),
+    windowEnd: c.windowEnd.toISOString(),
+    criterion: c.criterion ?? "total_realized_profit",
+    entryWindowPct: c.entryWindowPct ?? 100,
+    minQualifyingTrades: c.minQualifyingTrades ?? 1,
+    minInvestedVm: c.minInvestedVm ?? 0,
+    prizes: c.prizes,
+    rules: c.rules,
+    status: c.status,
+    settledAt: c.settledAt ? c.settledAt.toISOString() : null,
+    settlementClosingPricePaise: c.settlementClosingPricePaise,
+    unsettledReason: unsettledReasons.get(c.id) ?? null,
+  }));
 
   const params = searchParams ? await searchParams : {};
   const pageState = readPageParams(params, {

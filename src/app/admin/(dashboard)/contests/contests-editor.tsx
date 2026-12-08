@@ -42,6 +42,14 @@ type ContestRow = {
   status: "draft" | "published";
   settledAt: string | null;
   settlementClosingPricePaise: number | null;
+  unsettledReason: "mock_provider_in_production" | "price_fetch_failed" | "missing_closing_bar" | "pending" | null;
+};
+
+const UNSETTLED_REASON_COPY: Record<Exclude<ContestRow["unsettledReason"], null>, string> = {
+  mock_provider_in_production: "The Mock market data provider is active in production - auto-settlement refuses to run against fabricated prices.",
+  price_fetch_failed: "The last daily-candle fetch from the market data provider failed.",
+  missing_closing_bar: "No daily bar was found for this contest's effective last trading day.",
+  pending: "No settlement attempt has run yet.",
 };
 
 type InstrumentOption = { id: string; symbol: string; name: string };
@@ -500,10 +508,16 @@ function ContestForm({
         <div className="space-y-2 rounded-md border border-destructive/40 bg-destructive/5 p-3">
           <Label>Force-settle with manual closing price</Label>
           <p className="text-xs text-muted-foreground">
-            Use only when the relay has no usable price for this instrument, or settlement needs to happen
-            sooner than the automated nightly sweep would run. Enter the exact price to settle against, then
-            confirm below - this pays out prizes immediately and cannot be undone.
+            Use when the automated nightly sweep can&apos;t find a usable daily closing price for this
+            instrument, or settlement needs to happen sooner than the sweep would run. Enter the exact
+            price to settle against, then confirm below - this pays out prizes immediately and cannot be
+            undone.
           </p>
+          {contest?.unsettledReason && (
+            <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-700">
+              Why it&apos;s still unsettled: {UNSETTLED_REASON_COPY[contest.unsettledReason]}
+            </p>
+          )}
           <div className="flex items-end gap-3">
             <div className="space-y-1">
               <Label>Closing price (₹)</Label>
@@ -674,6 +688,7 @@ export function ContestsEditor({
             criterion: c.criterion,
             status: c.status,
             settledAt: c.settledAt,
+            unsettledReason: c.unsettledReason,
           }))}
           total={total}
           page={page}

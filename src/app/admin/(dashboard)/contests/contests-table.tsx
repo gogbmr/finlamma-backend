@@ -42,6 +42,8 @@ const CRITERION_LABEL: Record<"roi_pct" | "win_rate_pct" | "total_realized_profi
   total_realized_profit: "Realized P&L",
 };
 
+type UnsettledReason = "mock_provider_in_production" | "price_fetch_failed" | "missing_closing_bar" | "pending" | null;
+
 export type ContestTableRow = {
   id: string;
   name: LocalizedText;
@@ -50,6 +52,20 @@ export type ContestTableRow = {
   criterion: "roi_pct" | "win_rate_pct" | "total_realized_profit";
   status: "draft" | "published";
   settledAt: string | null;
+  unsettledReason: UnsettledReason;
+};
+
+// arena-contests Phase 2 fix: the daily sweep's own, honest reason for not
+// having auto-settled yet - read from the most recent logged
+// "contests.settlement_skipped" activity_logs row (see
+// getLatestContestSettlementSkipReason, repo.ts), not guessed at render
+// time. "pending" means no attempt has been logged yet (today's sweep
+// hasn't run, or the contest isn't settlement-ready yet).
+const UNSETTLED_REASON_LABEL: Record<Exclude<UnsettledReason, null>, string> = {
+  mock_provider_in_production: "the Mock market data provider is active in production - auto-settlement refuses to run against fabricated prices",
+  price_fetch_failed: "the last daily-candle fetch from the market data provider failed",
+  missing_closing_bar: "no daily bar was found for this contest's effective last trading day",
+  pending: "no settlement attempt has run yet",
 };
 
 export function ContestsTable({
@@ -130,10 +146,14 @@ export function ContestsTable({
               new Date(row.original.windowEnd) < new Date() && (
                 <span
                   className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600"
-                  title={`Window ended ${new Date(row.original.windowEnd).toLocaleDateString("en-IN")} - not yet settled`}
+                  title={
+                    `Window ended ${new Date(row.original.windowEnd).toLocaleDateString("en-IN")} - not yet settled` +
+                    (row.original.unsettledReason ? ` - ${UNSETTLED_REASON_LABEL[row.original.unsettledReason]}` : "")
+                  }
                 >
                   <AlertTriangle className="size-3" />
                   Unsettled since {new Date(row.original.windowEnd).toLocaleDateString("en-IN")}
+                  {row.original.unsettledReason && row.original.unsettledReason !== "pending" && " - needs force-settle"}
                 </span>
               )
             )}

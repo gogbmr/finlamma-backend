@@ -2,6 +2,7 @@ import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql }
 import { db } from "@/db/client";
 import { encodeCursor } from "@/lib/http";
 import {
+  activityLogs,
   competitionEntries,
   competitionPrizes,
   competitions,
@@ -598,4 +599,30 @@ export async function markContestSettledWithClosingPrice(
     .where(and(eq(competitions.id, competitionId), isNull(competitions.settledAt)))
     .returning();
   return row ?? null;
+}
+
+// arena-contests Phase 2 fix: the admin Contests page's "why is this still
+// unsettled" badge - reads the most recent "contests.settlement_skipped"
+// activity_logs row for this contest (written by
+// service.ts's logContestSettlementSkipped), rather than re-deriving a
+// guessed reason at render time. No new column/table - activity_logs
+// already has everything this needs.
+export async function getLatestContestSettlementSkipReason(
+  competitionId: string,
+): Promise<{ reason: string; createdAt: Date } | null> {
+  const [row] = await db
+    .select({ metadata: activityLogs.metadata, createdAt: activityLogs.createdAt })
+    .from(activityLogs)
+    .where(
+      and(
+        eq(activityLogs.targetType, "competitions"),
+        eq(activityLogs.targetId, competitionId),
+        eq(activityLogs.action, "contests.settlement_skipped"),
+      ),
+    )
+    .orderBy(desc(activityLogs.createdAt))
+    .limit(1);
+  if (!row) return null;
+  const reason = typeof row.metadata?.reason === "string" ? row.metadata.reason : "unknown";
+  return { reason, createdAt: row.createdAt };
 }

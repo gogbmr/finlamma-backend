@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  activityLogs,
   instruments,
   marketControls,
   orders,
@@ -50,6 +51,7 @@ const {
   getContestLeaderboardSnapshot,
   listPublishedContestsPastWindowEnd,
   markContestSettledWithClosingPrice,
+  getLatestContestSettlementSkipReason,
 } = await import("./repo");
 const { db } = (await import("@/db/client")) as unknown as { db: TestDb };
 
@@ -870,6 +872,42 @@ describe("listPublishedContestsPastWindowEnd", () => {
     const due = await listPublishedContestsPastWindowEnd(NOW);
 
     expect(due.map((c) => c.id)).not.toContain(contest.id);
+  });
+});
+
+// arena-contests Phase 2 fix: the admin Contests page's "why unsettled" badge.
+describe("getLatestContestSettlementSkipReason", () => {
+  async function logSkip(competitionId: string, reason: string, createdAt: Date) {
+    await db.insert(activityLogs).values({
+      actorType: "system",
+      action: "contests.settlement_skipped",
+      targetType: "competitions",
+      targetId: competitionId,
+      metadata: { reason },
+      createdAt,
+    });
+  }
+
+  it("returns null when no skip has ever been logged for this contest", async () => {
+    expect(await getLatestContestSettlementSkipReason(randomUUID())).toBeNull();
+  });
+
+  it("returns the most recently logged reason, not an earlier one", async () => {
+    const competitionId = randomUUID();
+    await logSkip(competitionId, "price_fetch_failed", new Date("2026-10-19T10:00:00.000Z"));
+    await logSkip(competitionId, "missing_closing_bar", new Date("2026-10-20T10:00:00.000Z"));
+
+    const result = await getLatestContestSettlementSkipReason(competitionId);
+
+    expect(result?.reason).toBe("missing_closing_bar");
+  });
+
+  it("never returns another contest's logged reason", async () => {
+    const competitionId = randomUUID();
+    const otherId = randomUUID();
+    await logSkip(otherId, "mock_provider_in_production", new Date());
+
+    expect(await getLatestContestSettlementSkipReason(competitionId)).toBeNull();
   });
 });
 

@@ -7,12 +7,15 @@ import { DB_CONCURRENCY_LIMIT, runWithConcurrencyLimit } from "@/lib/concurrency
 import { checkRateLimit, getOrSetJsonCache, TRADE_ORDER_RATE_LIMIT } from "@/lib/redis";
 import { getSettingNumber, setSettingJson } from "@/lib/settings";
 import { istDateStartUtc, istDateString } from "@/lib/ist-date";
+import { isRealProductionDeployment } from "@/lib/email";
 import { getHandlesForUserIds } from "@/server/peer-handles/service";
 import { insertVmoneyLedgerEntryIfNew, insertXpEventIfNew } from "@/server/economy/repo";
 import { VM_TO_LEDGER_PAISE } from "@/server/economy/schemas";
 import { getVmIssuanceMultiplier } from "@/server/economy/service";
 import { insertUserBadgeIfAbsent } from "@/server/badges/repo";
 import { getCachedQuote } from "@/server/market/cache";
+import { getMarketDataProvider, getMarketDataProviderKind } from "@/server/market/provider";
+import type { Candle } from "@/server/market/types";
 import { getInstrumentById, listMarketHolidays } from "@/server/trading/repo";
 import { getRelayPrice } from "@/server/trading/relay-price";
 import { isTradingUnlocked } from "@/server/worlds/service";
@@ -28,6 +31,7 @@ import {
   getPublishedContestById,
   insertCompetitionPrizeIfNew,
   insertContestEntryIfNew,
+  getLatestContestSettlementSkipReason,
   insertContestLeaderboardSnapshotIfNew,
   insertDraftCompetition,
   insertEntryIfNew,
@@ -1702,14 +1706,52 @@ async function applyContestSettlement(
   });
 }
 
-// Auto path - same price-before-transaction, timeout-guarded pattern as the
-// sandbox model's settleOneCompetition (withSettlementPriceTimeout, above),
-// reusing getRelayPrice (money-grade, never getCachedQuote - owner decision
-// 1). Ranking is computed OUTSIDE the transaction too: safe because nothing
-// that feeds it can still change by this point (joining closes at/before
-// windowEnd, and any order's filledAt must be < windowEnd to qualify - see
-// listQualifyingOrdersForEntry) - only settledAt itself can race, which the
-// lock inside applyContestSettlement already guards.
+// Owner decision (arena-contests Phase 2 fix): the relay was never built,
+// and even once it is, its keys expire after 120s (D40) - a contest's
+// settlement price can never come from it (unlike a live order's execution
+// price, which still must, trading-rules skill). The earlier "no Twelve
+// Data in money paths" decision (owner decision 1) covered ORDER EXECUTION
+// only; a one-time closing price at settlement is the owner's explicit,
+// narrow exception - via a direct provider call that bypasses the display
+// cache entirely (never getCachedQuote/getCachedCandles, src/server/
+// market/cache.ts).
+const SETTLEMENT_DAILY_CANDLE_LOOKBACK = 10;
+
+// Pure. Twelve Data's 1day bars come back with a plain calendar date
+// (no intraday time), so istDateString(c.timestamp) reads back the exact
+// trading day the bar represents - the same technique isContestSettlementReady
+// already uses to compare `now` against a trading day.
+function findDailyCloseForTradingDay(candles: Candle[], tradingDayIstDate: string): Candle | null {
+  return candles.find((c) => istDateString(c.timestamp) === tradingDayIstDate) ?? null;
+}
+
+type ContestSettlementSkipReason = "mock_provider_in_production" | "price_fetch_failed" | "missing_closing_bar";
+
+// A permanent, queryable record of WHY an auto-settlement attempt didn't
+// happen - console.warn alone (the sandbox model's own pattern) isn't
+// enough here, since the admin Contests page needs to show staff the actual
+// reason, not just "unsettled since <date>" (owner's explicit ask). Read
+// back by getLatestContestSettlementSkipReason (repo.ts) for that badge.
+async function logContestSettlementSkipped(
+  competitionId: string,
+  reason: ContestSettlementSkipReason,
+  detail: Record<string, unknown>,
+): Promise<void> {
+  console.warn(`[contests.settlement_skipped] competitionId=${competitionId} reason=${reason} ${JSON.stringify(detail)}`);
+  await logActivity({
+    actorType: "system",
+    action: "contests.settlement_skipped",
+    targetType: "competitions",
+    targetId: competitionId,
+    metadata: { reason, ...detail },
+  });
+}
+
+// Auto path. Ranking is computed OUTSIDE the transaction: safe because
+// nothing that feeds it can still change by this point (joining closes
+// at/before windowEnd, and any order's filledAt must be < windowEnd to
+// qualify - see listQualifyingOrdersForEntry) - only settledAt itself can
+// race, which the lock inside applyContestSettlement already guards.
 async function settleOneContest(
   competition: CompetitionRow,
   now: Date,
@@ -1717,24 +1759,58 @@ async function settleOneContest(
 ): Promise<boolean> {
   if (!isContestSettlementReady(competition, holidayDates, now)) return false;
 
-  const instrument = await getInstrumentById(competition.instrumentId);
-  if (!instrument) return false; // shouldn't happen - the FK guarantees it exists
-
-  let price: Awaited<ReturnType<typeof getRelayPrice>>;
-  try {
-    price = await withSettlementPriceTimeout(getRelayPrice(instrument.symbol, instrument.exchange));
-  } catch {
-    price = null;
-  }
-  if (!price) {
-    console.warn(
-      `[contests.settlement_no_price] competitionId=${competition.id} symbol=${instrument.symbol}:${instrument.exchange}`,
-    );
+  // A real production deployment must never settle real money/XP against
+  // the Mock provider's fabricated prices - this is the one guard that
+  // doesn't need a network call to evaluate, so it runs before the
+  // instrument lookup/candle fetch.
+  if (getMarketDataProviderKind() === "mock" && isRealProductionDeployment()) {
+    await logContestSettlementSkipped(competition.id, "mock_provider_in_production", {});
     return false;
   }
 
-  const ranked = await computeContestRanking(competition, price.pricePaise);
-  return applyContestSettlement(competition, ranked, price.pricePaise, now);
+  const instrument = await getInstrumentById(competition.instrumentId);
+  if (!instrument) return false; // shouldn't happen - the FK guarantees it exists
+
+  const effectiveDay = lastTradingDayIstDate(istDateString(competition.windowEnd), holidayDates);
+
+  let candles: Candle[];
+  try {
+    candles = await getMarketDataProvider().getDailyCandles(
+      instrument.symbol,
+      instrument.exchange,
+      SETTLEMENT_DAILY_CANDLE_LOOKBACK,
+    );
+  } catch (err) {
+    await logContestSettlementSkipped(competition.id, "price_fetch_failed", {
+      symbol: instrument.symbol,
+      exchange: instrument.exchange,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return false;
+  }
+
+  const bar = findDailyCloseForTradingDay(candles, effectiveDay);
+  if (!bar) {
+    await logContestSettlementSkipped(competition.id, "missing_closing_bar", {
+      symbol: instrument.symbol,
+      exchange: instrument.exchange,
+      effectiveDay,
+    });
+    return false;
+  }
+
+  const ranked = await computeContestRanking(competition, bar.closePaise);
+  const didSettle = await applyContestSettlement(competition, ranked, bar.closePaise, now);
+  if (didSettle) {
+    await logActivity({
+      actorType: "system",
+      action: "contests.settled",
+      targetType: "competitions",
+      targetId: competition.id,
+      metadata: { settlementClosingPricePaise: bar.closePaise, settlementBarDate: effectiveDay },
+    });
+  }
+  return didSettle;
 }
 
 // The daily sweep's entry point (Inngest, same cadence as
@@ -1802,4 +1878,25 @@ export async function forceSettleContest(
 
   const updated = await getCompetitionById(contestId);
   return updated!;
+}
+
+// arena-contests Phase 2 fix: the admin Contests page's "unsettled" badge
+// reason - read-only, no live network/price check (same non-committal-at-
+// render-time posture as the sandbox model's getUnsettledCompetitionReasons
+// above). "pending" means no settlement attempt has been logged yet (e.g.
+// today's sweep hasn't run, or the contest isn't settlement-ready yet) -
+// distinct from an actual logged failure reason.
+export type ContestUnsettledReason =
+  | "mock_provider_in_production"
+  | "price_fetch_failed"
+  | "missing_closing_bar"
+  | "pending";
+
+export async function getUnsettledContestReasons(contestIds: string[]): Promise<Map<string, ContestUnsettledReason>> {
+  const result = new Map<string, ContestUnsettledReason>();
+  for (const id of contestIds) {
+    const latest = await getLatestContestSettlementSkipReason(id);
+    result.set(id, (latest?.reason as ContestUnsettledReason | undefined) ?? "pending");
+  }
+  return result;
 }

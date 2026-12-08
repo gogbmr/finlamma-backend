@@ -55,3 +55,21 @@ describe("MockMarketDataProvider.getCandles", () => {
     }
   });
 });
+
+// arena-contests Phase 2 fix - settlement-only, bypasses the display cache.
+describe("MockMarketDataProvider.getDailyCandles", () => {
+  it("returns exactly the requested count of daily bars, oldest first", async () => {
+    const candles = await new MockMarketDataProvider().getDailyCandles("RELIANCE", "NSE", 10);
+
+    expect(candles).toHaveLength(10);
+    expect(candles[0]!.timestamp.getTime()).toBeLessThan(candles.at(-1)!.timestamp.getTime());
+  });
+
+  it("is deterministic across calls for the same symbol", async () => {
+    const provider = new MockMarketDataProvider();
+    const a = await provider.getDailyCandles("TCS", "NSE", 10);
+    const b = await provider.getDailyCandles("TCS", "NSE", 10);
+
+    expect(a.map((c) => c.closePaise)).toEqual(b.map((c) => c.closePaise));
+  });
+});
