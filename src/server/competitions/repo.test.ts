@@ -48,6 +48,8 @@ const {
   listQualifyingOrdersForEntry,
   insertContestLeaderboardSnapshotIfNew,
   getContestLeaderboardSnapshot,
+  listPublishedContestsPastWindowEnd,
+  markContestSettledWithClosingPrice,
 } = await import("./repo");
 const { db } = (await import("@/db/client")) as unknown as { db: TestDb };
 
@@ -797,6 +799,77 @@ describe("insertContestLeaderboardSnapshotIfNew / getContestLeaderboardSnapshot"
     const instrument = await makeInstrument();
     const contest = await makeContestCompetition(instrument.id);
     expect(await getContestLeaderboardSnapshot(contest.id)).toBeNull();
+  });
+});
+
+// arena-contests Phase 2 - the settlement sweep's "find work" query.
+describe("listPublishedContestsPastWindowEnd", () => {
+  const NOW = new Date("2026-11-01T00:00:00.000Z");
+
+  it("includes a published, unsettled trade_tab contest whose window has ended", async () => {
+    const instrument = await makeInstrument();
+    const contest = await makeContestCompetition(instrument.id, { windowEnd: new Date("2026-10-31T00:00:00.000Z") });
+
+    const due = await listPublishedContestsPastWindowEnd(NOW);
+
+    expect(due.map((c) => c.id)).toContain(contest.id);
+  });
+
+  it("excludes a contest whose window hasn't ended yet", async () => {
+    const instrument = await makeInstrument();
+    const contest = await makeContestCompetition(instrument.id, { windowEnd: new Date("2026-12-01T00:00:00.000Z") });
+
+    const due = await listPublishedContestsPastWindowEnd(NOW);
+
+    expect(due.map((c) => c.id)).not.toContain(contest.id);
+  });
+
+  it("excludes a draft trade_tab row even past its window end", async () => {
+    const instrument = await makeInstrument();
+    const draft = await insertDraftCompetition({
+      name: { en: "Draft", hi: "Draft", hx: "Draft" },
+      instrumentId: instrument.id,
+      virtualCapitalPaise: 0,
+      windowStart: new Date("2026-10-01T00:00:00.000Z"),
+      windowEnd: new Date("2026-10-31T00:00:00.000Z"),
+      prizes: [{ rankFrom: 1, rankTo: 1, vmAmount: 100, badgeId: null }],
+      rules: { en: "r", hi: "r", hx: "r" },
+      model: "trade_tab",
+      criterion: "total_realized_profit",
+      entryWindowPct: 50,
+      minQualifyingTrades: 1,
+      minInvestedVm: 1,
+    });
+
+    const due = await listPublishedContestsPastWindowEnd(NOW);
+
+    expect(due.map((c) => c.id)).not.toContain(draft.id);
+  });
+
+  it("excludes a published sandbox row past its window end - that model's own sweep owns it", async () => {
+    const instrument = await makeInstrument();
+    const sandbox = await makeDraftCompetition(instrument.id, { windowEnd: new Date("2026-10-31T00:00:00.000Z") });
+    const staff = await makeStaffMember();
+    const publishedSandbox = await publishCompetitionRow(sandbox.id, staff.id);
+
+    const due = await listPublishedContestsPastWindowEnd(NOW);
+
+    expect(due.map((c) => c.id)).not.toContain(publishedSandbox!.id);
+  });
+
+  it("excludes a contest that's already settled", async () => {
+    const instrument = await makeInstrument();
+    const contest = await makeContestCompetition(instrument.id, { windowEnd: new Date("2026-10-31T00:00:00.000Z") });
+    // DbOrTx is derived from the real (postgres-js) db singleton - structurally
+    // identical at runtime to PGlite's tx, same test-only reconciliation cast
+    // used above (lockCompetitionForSettlement/markCompetitionSettled).
+    await db.transaction(async (tx) => {
+      await markContestSettledWithClosingPrice(tx as never, contest.id, 10_000, NOW);
+    });
+
+    const due = await listPublishedContestsPastWindowEnd(NOW);
+
+    expect(due.map((c) => c.id)).not.toContain(contest.id);
   });
 });
 

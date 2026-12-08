@@ -6,13 +6,14 @@ import { decodeCursor, logInternalError, type requestMeta } from "@/lib/http";
 import { DB_CONCURRENCY_LIMIT, runWithConcurrencyLimit } from "@/lib/concurrency-limit";
 import { checkRateLimit, getOrSetJsonCache, TRADE_ORDER_RATE_LIMIT } from "@/lib/redis";
 import { getSettingNumber, setSettingJson } from "@/lib/settings";
+import { istDateStartUtc, istDateString } from "@/lib/ist-date";
 import { getHandlesForUserIds } from "@/server/peer-handles/service";
-import { insertVmoneyLedgerEntryIfNew } from "@/server/economy/repo";
+import { insertVmoneyLedgerEntryIfNew, insertXpEventIfNew } from "@/server/economy/repo";
 import { VM_TO_LEDGER_PAISE } from "@/server/economy/schemas";
 import { getVmIssuanceMultiplier } from "@/server/economy/service";
 import { insertUserBadgeIfAbsent } from "@/server/badges/repo";
 import { getCachedQuote } from "@/server/market/cache";
-import { getInstrumentById } from "@/server/trading/repo";
+import { getInstrumentById, listMarketHolidays } from "@/server/trading/repo";
 import { getRelayPrice } from "@/server/trading/relay-price";
 import { isTradingUnlocked } from "@/server/worlds/service";
 import {
@@ -27,6 +28,7 @@ import {
   getPublishedContestById,
   insertCompetitionPrizeIfNew,
   insertContestEntryIfNew,
+  insertContestLeaderboardSnapshotIfNew,
   insertDraftCompetition,
   insertEntryIfNew,
   listCompetitionsForAdmin,
@@ -34,10 +36,12 @@ import {
   listEntriesForCompetition,
   listPublishedCompetitionsPastWindowEnd,
   listPublishedContests,
+  listPublishedContestsPastWindowEnd,
   listQualifyingOrdersForEntry,
   listTradesForEntries,
   lockCompetitionForSettlement,
   markCompetitionSettled,
+  markContestSettledWithClosingPrice,
   placeCompetitionTradeTx,
   publishCompetitionRow,
   updateCompetitionNameAndRules,
@@ -48,6 +52,7 @@ import {
   type CompetitionRow,
   type CompetitionTradeListCursor,
   type CompetitionTradeRow,
+  type ContestLeaderboardSnapshotRanking,
   type QualifyingOrderRow,
 } from "./repo";
 
@@ -802,13 +807,25 @@ export async function createCompetitionDraft(actor: { id: string }, input: Compe
 // fixed; name and rules text (pure display copy, never money) stay
 // editable forever. A still-draft row, or a published one whose window
 // hasn't started yet, can still have every field edited (same as today).
+//
+// arena-contests Phase 2: criterion/entryWindowPct/minQualifyingTrades/
+// minInvestedVm are the contest-model equivalent of "structural" - changing
+// a contest's ranking rule or qualification bar after entrants have already
+// joined and started trading against it would be exactly as unfair as
+// moving the prize bands. A 'sandbox' row never sets these (both sides read
+// as null via `?? null`), so this never flags a false change for that
+// model.
 function structuralFieldsChanged(current: CompetitionRow, input: CompetitionDraftInput): boolean {
   return (
     current.instrumentId !== input.instrumentId ||
     current.virtualCapitalPaise !== input.virtualCapitalPaise ||
     current.windowStart.getTime() !== input.windowStart.getTime() ||
     current.windowEnd.getTime() !== input.windowEnd.getTime() ||
-    JSON.stringify(current.prizes) !== JSON.stringify(input.prizes)
+    JSON.stringify(current.prizes) !== JSON.stringify(input.prizes) ||
+    (current.criterion ?? null) !== (input.criterion ?? null) ||
+    (current.entryWindowPct ?? null) !== (input.entryWindowPct ?? null) ||
+    (current.minQualifyingTrades ?? null) !== (input.minQualifyingTrades ?? null) ||
+    (current.minInvestedVm ?? null) !== (input.minInvestedVm ?? null)
   );
 }
 
@@ -1505,4 +1522,284 @@ export async function joinContest(
     userAgent: meta.userAgent,
   });
   return entry;
+}
+
+// ============================================================================
+// --- Contests ('trade_tab' model) - arena-contests Phase 2: settlement ---
+//
+// Writes a contest's permanent leaderboard snapshot and pays VM/XP/badge
+// prizes exactly once (D26/D55 idempotency, same as every other settlement
+// in this codebase) - shared by an automated daily sweep (settleDueContests)
+// and a manual staff action (forceSettleContest), so the two paths can never
+// compute a different answer for the same contest.
+
+// Pure. IST date string -> the latest date on or before it that's a real
+// trading day (Mon-Fri, not a market_holidays row) - amendment (b): if a
+// contest's windowEnd falls on a weekend/holiday, settlement is anchored to
+// THAT prior day's close instead of (nonexistent) same-day data.
+//
+// Known, accepted limitation: no historical daily-close table exists
+// anywhere in this codebase, and Twelve Data's own candle endpoint has no
+// date-range parameter besides being display-only by owner decision 1 - so
+// "that day's close" is operationally the relay's live price, captured once
+// the sweep actually runs on/after that day's market close (see
+// isContestSettlementReady below). If the sweep is ever delayed past the
+// intended day, the captured price drifts from the true historical close -
+// the exact same limitation the sandbox model's settleOneCompetition already
+// accepts (see its own comment, above).
+function lastTradingDayIstDate(dateIst: string, holidayDates: ReadonlySet<string>): string {
+  let d = new Date(`${dateIst}T00:00:00Z`);
+  for (;;) {
+    const dayOfWeek = d.getUTCDay();
+    const dateStr = d.toISOString().slice(0, 10);
+    if (dayOfWeek !== 0 && dayOfWeek !== 6 && !holidayDates.has(dateStr)) return dateStr;
+    d = new Date(d.getTime() - 24 * 60 * 60 * 1000);
+  }
+}
+
+// Same 15:30 IST close src/server/market/hours.ts's MARKET_CLOSE_MINUTES
+// uses - not imported from there (that constant is private to the module)
+// to avoid exporting a market-hours internal just for this one read-only use.
+const MARKET_CLOSE_MINUTES_FROM_MIDNIGHT = 15 * 60 + 30;
+
+// Pure. The UTC instant of 15:30 IST on the given IST calendar date.
+function marketCloseUtcForIstDate(dateIst: string): Date {
+  return new Date(
+    istDateStartUtc(new Date(`${dateIst}T00:00:00Z`)).getTime() + MARKET_CLOSE_MINUTES_FROM_MIDNIGHT * 60_000,
+  );
+}
+
+// Pure (given now/holidayDates). A contest already past its windowEnd (the
+// caller's own filter, listPublishedContestsPastWindowEnd) is only actually
+// ready once the effective last trading day's market close has passed -
+// guards the edge case where windowEnd itself falls during trading hours on
+// a real trading day, which would otherwise capture an intraday price as
+// the "closing" one.
+export function isContestSettlementReady(
+  competition: Pick<CompetitionRow, "windowEnd">,
+  holidayDates: ReadonlySet<string>,
+  now: Date,
+): boolean {
+  if (now < competition.windowEnd) return false;
+  const effectiveDay = lastTradingDayIstDate(istDateString(competition.windowEnd), holidayDates);
+  return now >= marketCloseUtcForIstDate(effectiveDay);
+}
+
+export type ContestPrizeAward = {
+  userId: string;
+  rank: number;
+  vmAwarded: number;
+  xpAwarded: number;
+  badgeId: string | null;
+  roiPctBasisPoints: number | null;
+  criterionValueScaled: number | null;
+};
+
+// Pure. criterionValue is guaranteed non-null for every entry
+// computeContestRanking ever returns (it filters out a null-criterion entry
+// before ranking - see that function's own comment above), so every award
+// built here always has a real number to store.
+export function buildContestPrizeAwards(
+  ranked: RankedContestEntry[],
+  prizes: CompetitionRow["prizes"],
+  criterion: ContestCriterion,
+  vmMultiplier: number,
+): ContestPrizeAward[] {
+  const awards: ContestPrizeAward[] = [];
+  for (const r of ranked) {
+    const band = prizes.find((p) => r.rank >= p.rankFrom && r.rank <= p.rankTo);
+    if (!band) continue; // ranked, but outside every prize band - nothing to pay
+    awards.push({
+      userId: r.userId,
+      rank: r.rank,
+      vmAwarded: Math.round(band.vmAmount * vmMultiplier),
+      xpAwarded: band.xpAmount ?? 0, // never multiplied - the VM issuance multiplier is VM-only
+      badgeId: band.badgeId,
+      roiPctBasisPoints: criterion === "roi_pct" ? r.criterionValue : null,
+      criterionValueScaled: criterion === "roi_pct" ? null : r.criterionValue,
+    });
+  }
+  return awards;
+}
+
+// The shared settlement core - writes the permanent snapshot, pays every
+// ranked+prized entry (VM, XP, badge), and marks the contest settled with
+// the price actually used, all inside one transaction with the same
+// lock-then-check-settledAt idempotency guard every settlement in this
+// codebase uses (never a bare optimistic UPDATE - see
+// lockCompetitionForSettlement's own comment, repo.ts). Returns false if a
+// concurrent/prior run already settled this contest - the caller treats
+// that as "nothing to do", never an error.
+async function applyContestSettlement(
+  competition: CompetitionRow,
+  ranked: RankedContestEntry[],
+  markPricePaise: number,
+  now: Date,
+): Promise<boolean> {
+  const criterion = competition.criterion as ContestCriterion;
+  const multiplier = await getVmIssuanceMultiplier();
+  const awards = buildContestPrizeAwards(ranked, competition.prizes, criterion, multiplier);
+
+  return db.transaction(async (tx) => {
+    const locked = await lockCompetitionForSettlement(tx, competition.id);
+    if (!locked || locked.settledAt) return false;
+
+    const claimed = await markContestSettledWithClosingPrice(tx, competition.id, markPricePaise, now);
+    if (!claimed) return false; // lost a race between the lock above and here
+
+    const rankings: ContestLeaderboardSnapshotRanking[] = ranked.map((r) => ({
+      userId: r.userId,
+      rank: r.rank,
+      criterionValueScaled: r.criterionValue,
+      tradesCount: r.metrics.tradesCount,
+      avgBuyPricePaise: r.metrics.avgBuyPricePaise,
+      bestTradePct: r.metrics.bestTradePct,
+      winRatePct: r.metrics.winRatePct,
+      avgHoldHours: r.metrics.avgHoldHours,
+    }));
+    await insertContestLeaderboardSnapshotIfNew(competition.id, rankings, tx);
+
+    for (const award of awards) {
+      const prize = await insertCompetitionPrizeIfNew(tx, {
+        competitionId: competition.id,
+        userId: award.userId,
+        rank: award.rank,
+        endingValuePaise: null,
+        roiPctBasisPoints: award.roiPctBasisPoints,
+        vmAwarded: award.vmAwarded,
+        badgeId: award.badgeId,
+        xpAwarded: award.xpAwarded,
+        criterionValueScaled: award.criterionValueScaled,
+      });
+      if (!prize) continue; // already paid (inner idempotency gate)
+
+      if (award.vmAwarded > 0) {
+        await insertVmoneyLedgerEntryIfNew(tx, {
+          userId: award.userId,
+          amountPaise: award.vmAwarded * VM_TO_LEDGER_PAISE,
+          sourceType: "competition_prize",
+          sourceId: prize.id,
+          ruleId: null,
+          multiplierApplied: multiplier,
+          reason: `Contest rank #${award.rank} prize`,
+        });
+      }
+      if (award.xpAwarded > 0) {
+        await insertXpEventIfNew(tx, {
+          userId: award.userId,
+          sourceType: "competition_prize",
+          sourceId: prize.id,
+          ruleId: null,
+          reason: `Contest rank #${award.rank} prize`,
+          amount: award.xpAwarded,
+        });
+      }
+      if (award.badgeId) {
+        await insertUserBadgeIfAbsent(award.userId, award.badgeId, tx);
+      }
+    }
+    return true;
+  });
+}
+
+// Auto path - same price-before-transaction, timeout-guarded pattern as the
+// sandbox model's settleOneCompetition (withSettlementPriceTimeout, above),
+// reusing getRelayPrice (money-grade, never getCachedQuote - owner decision
+// 1). Ranking is computed OUTSIDE the transaction too: safe because nothing
+// that feeds it can still change by this point (joining closes at/before
+// windowEnd, and any order's filledAt must be < windowEnd to qualify - see
+// listQualifyingOrdersForEntry) - only settledAt itself can race, which the
+// lock inside applyContestSettlement already guards.
+async function settleOneContest(
+  competition: CompetitionRow,
+  now: Date,
+  holidayDates: ReadonlySet<string>,
+): Promise<boolean> {
+  if (!isContestSettlementReady(competition, holidayDates, now)) return false;
+
+  const instrument = await getInstrumentById(competition.instrumentId);
+  if (!instrument) return false; // shouldn't happen - the FK guarantees it exists
+
+  let price: Awaited<ReturnType<typeof getRelayPrice>>;
+  try {
+    price = await withSettlementPriceTimeout(getRelayPrice(instrument.symbol, instrument.exchange));
+  } catch {
+    price = null;
+  }
+  if (!price) {
+    console.warn(
+      `[contests.settlement_no_price] competitionId=${competition.id} symbol=${instrument.symbol}:${instrument.exchange}`,
+    );
+    return false;
+  }
+
+  const ranked = await computeContestRanking(competition, price.pricePaise);
+  return applyContestSettlement(competition, ranked, price.pricePaise, now);
+}
+
+// The daily sweep's entry point (Inngest, same cadence as
+// settleDueCompetitions) - lists every due, unsettled trade_tab contest and
+// settles whichever have actually cleared their own effective last trading
+// day's close; the rest are skipped and retried on the next run.
+export async function settleDueContests(now: Date = new Date()): Promise<{ settled: number; skipped: number }> {
+  const due = await listPublishedContestsPastWindowEnd(now);
+  if (due.length === 0) return { settled: 0, skipped: 0 };
+
+  const holidayRows = await listMarketHolidays();
+  const holidayDates = new Set(holidayRows.map((h) => h.date));
+
+  let settled = 0;
+  let skipped = 0;
+  for (const competition of due) {
+    try {
+      const didSettle = await settleOneContest(competition, now, holidayDates);
+      if (didSettle) settled++;
+      else skipped++;
+    } catch (err) {
+      logInternalError(
+        "contests.settlement_failed",
+        new Error(`competitionId=${competition.id}: ${err instanceof Error ? err.message : String(err)}`),
+      );
+      skipped++;
+    }
+  }
+  return { settled, skipped };
+}
+
+// Manual force-settle (admin, competition.edit) - staff supplies the closing
+// price directly (e.g. the relay never had one, or staff needs to settle
+// ahead of the sweep). Reuses the exact same ranking/payout path as the
+// automated sweep (applyContestSettlement) - the only difference is where
+// the price comes from, and that this path logs the staff actor + the price
+// used (owner decision, Phase 1 plan item 5).
+export async function forceSettleContest(
+  actor: { id: string },
+  contestId: string,
+  settlementClosingPricePaise: number,
+  meta: RequestMeta,
+  now: Date = new Date(),
+): Promise<CompetitionRow> {
+  const competition = await getCompetitionById(contestId);
+  if (!competition) throw new AppError("NOT_FOUND", "Contest not found");
+  if (competition.model !== "trade_tab") throw new AppError("VALIDATION_FAILED", "Not a trade_tab contest");
+  if (competition.status !== "published") throw new AppError("VALIDATION_FAILED", "Contest is not published yet");
+  if (competition.settledAt) throw new AppError("VALIDATION_FAILED", "Contest is already settled");
+
+  const ranked = await computeContestRanking(competition, settlementClosingPricePaise);
+  const didSettle = await applyContestSettlement(competition, ranked, settlementClosingPricePaise, now);
+  if (!didSettle) throw new AppError("VALIDATION_FAILED", "Contest was already settled by a concurrent request");
+
+  await logActivity({
+    actorType: "staff",
+    actorId: actor.id,
+    action: "contests.force_settled",
+    targetType: "competitions",
+    targetId: contestId,
+    metadata: { settlementClosingPricePaise },
+    ip: meta.ip,
+    userAgent: meta.userAgent,
+  });
+
+  const updated = await getCompetitionById(contestId);
+  return updated!;
 }

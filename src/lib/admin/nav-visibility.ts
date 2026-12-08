@@ -19,6 +19,7 @@ export type AdminNavVisibility = {
   opsConsole: boolean;
   newsDesk: boolean;
   competitions: boolean;
+  contests: boolean;
   analytics: boolean;
 };
 
@@ -49,6 +50,9 @@ export async function computeAdminNavVisibility(
     badges: grantedKeys.has("badge.view"),
     rewards: grantedKeys.has("reward.view"),
     competitions: grantedKeys.has("competition.view"),
+    // arena-contests Phase 2: contests are still rows in the `competitions`
+    // table (just a different `model` value) - same permission, no new key.
+    contests: grantedKeys.has("competition.view"),
     coachNotes: grantedKeys.has("coach_note.view"),
     instruments: grantedKeys.has("instrument.view"),
     opsConsole: grantedKeys.has("ops.view"),
@@ -88,6 +92,7 @@ export const ADMIN_LANDING_PRIORITY: {
   { key: "badges", href: "/admin/badges" },
   { key: "rewards", href: "/admin/rewards" },
   { key: "competitions", href: "/admin/competitions" },
+  { key: "contests", href: "/admin/contests" },
   { key: "instruments", href: "/admin/instruments" },
   { key: "opsConsole", href: "/admin/ops" },
   { key: "coachNotes", href: "/admin/coach-notes" },

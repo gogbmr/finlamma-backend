@@ -306,17 +306,23 @@ export async function markCompetitionSettled(tx: DbOrTx, competitionId: string, 
 }
 
 // The INNER idempotency gate, per entrant - same D26/D55 shape as every
-// other settlement in this codebase.
+// other settlement in this codebase. endingValuePaise/roiPctBasisPoints are
+// optional (arena-contests Phase 2 widened both to nullable) - the
+// 'sandbox' model always supplies them; a 'trade_tab' row supplies
+// roiPctBasisPoints only when criterion === 'roi_pct', xpAwarded/
+// criterionValueScaled only for 'trade_tab' rows, never for 'sandbox'.
 export async function insertCompetitionPrizeIfNew(
   txDb: DbOrTx,
   input: {
     competitionId: string;
     userId: string;
     rank: number;
-    endingValuePaise: number;
-    roiPctBasisPoints: number;
+    endingValuePaise?: number | null;
+    roiPctBasisPoints?: number | null;
     vmAwarded: number;
     badgeId: string | null;
+    xpAwarded?: number | null;
+    criterionValueScaled?: number | null;
   },
 ) {
   const [row] = await txDb
@@ -424,6 +430,26 @@ export async function publishCompetitionRow(id: string, staffId: string): Promis
 // since "ended" is a window/settlement fact, not a separate status value -
 // same "status is draft/published only" convention the sandbox model
 // already uses).
+// arena-contests Phase 2: the settlement sweep's "find work" query - same
+// shape as listPublishedCompetitionsPastWindowEnd above, scoped to
+// model='trade_tab'. The service layer applies one more readiness check on
+// top (the effective last trading day's market close must have passed -
+// see service.ts's isContestSettlementReady) before actually settling a row
+// this returns.
+export async function listPublishedContestsPastWindowEnd(now: Date = new Date()): Promise<CompetitionRow[]> {
+  return db
+    .select()
+    .from(competitions)
+    .where(
+      and(
+        eq(competitions.model, "trade_tab"),
+        eq(competitions.status, "published"),
+        lt(competitions.windowEnd, now),
+        isNull(competitions.settledAt),
+      ),
+    );
+}
+
 export async function listPublishedContests(): Promise<CompetitionRow[]> {
   return db
     .select()

@@ -193,8 +193,21 @@ export const competitionPrizes = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     rank: integer("rank").notNull(),
-    endingValuePaise: bigint("ending_value_paise", { mode: "number" }).notNull(),
-    roiPctBasisPoints: integer("roi_pct_basis_points").notNull(),
+    // arena-contests Phase 2: nullable as of this migration, widened from
+    // NOT NULL - a 'trade_tab' prize has no single sandbox-shaped "ending
+    // balance" to report (no isolated cash/qty position exists for that
+    // model at all), so this stays null for every contest prize row.
+    // 'sandbox' rows are unaffected and keep populating it exactly as
+    // before.
+    endingValuePaise: bigint("ending_value_paise", { mode: "number" }),
+    // arena-contests Phase 2: nullable as of this migration, widened from
+    // NOT NULL - for a 'trade_tab' prize, populated ONLY when that
+    // contest's own criterion is 'roi_pct' (reusing this field rather than
+    // duplicating the number into criterionValueScaled too); null for the
+    // other two criteria, where criterionValueScaled below holds the value
+    // instead. 'sandbox' rows are unaffected and keep populating it exactly
+    // as before.
+    roiPctBasisPoints: integer("roi_pct_basis_points"),
     vmAwarded: integer("vm_awarded").notNull(),
     badgeId: uuid("badge_id").references(() => badges.id, { onDelete: "restrict" }),
     // arena-contests: the XP side of a 'trade_tab' prize band - null for

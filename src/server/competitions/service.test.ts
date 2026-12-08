@@ -27,6 +27,9 @@ const mockCountEntriesForCompetition = vi.fn();
 const mockInsertContestEntryIfNew = vi.fn();
 const mockListQualifyingOrdersForEntry = vi.fn();
 const mockGetContestLeaderboardSnapshot = vi.fn();
+const mockInsertContestLeaderboardSnapshotIfNew = vi.fn();
+const mockMarkContestSettledWithClosingPrice = vi.fn();
+const mockListPublishedContestsPastWindowEnd = vi.fn();
 vi.mock("./repo", () => ({
   getCurrentCompetition: (now: unknown) => mockGetCurrentCompetition(now),
   getCompetitionById: (id: unknown) => mockGetCompetitionById(id),
@@ -72,6 +75,11 @@ vi.mock("./repo", () => ({
     windowEnd: unknown,
   ) => mockListQualifyingOrdersForEntry(userId, instrumentId, joinedAt, windowStart, windowEnd),
   getContestLeaderboardSnapshot: (competitionId: unknown) => mockGetContestLeaderboardSnapshot(competitionId),
+  insertContestLeaderboardSnapshotIfNew: (competitionId: unknown, rankings: unknown, tx: unknown) =>
+    mockInsertContestLeaderboardSnapshotIfNew(competitionId, rankings, tx),
+  markContestSettledWithClosingPrice: (tx: unknown, competitionId: unknown, price: unknown, now: unknown) =>
+    mockMarkContestSettledWithClosingPrice(tx, competitionId, price, now),
+  listPublishedContestsPastWindowEnd: (now: unknown) => mockListPublishedContestsPastWindowEnd(now),
 }));
 
 const mockDbTransaction = vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({}));
@@ -90,8 +98,10 @@ vi.mock("@/server/economy/service", () => ({
 }));
 
 const mockInsertVmoneyLedgerEntryIfNew = vi.fn();
+const mockInsertXpEventIfNew = vi.fn();
 vi.mock("@/server/economy/repo", () => ({
   insertVmoneyLedgerEntryIfNew: (tx: unknown, input: unknown) => mockInsertVmoneyLedgerEntryIfNew(tx, input),
+  insertXpEventIfNew: (tx: unknown, input: unknown) => mockInsertXpEventIfNew(tx, input),
 }));
 
 const mockInsertUserBadgeIfAbsent = vi.fn();
@@ -101,8 +111,10 @@ vi.mock("@/server/badges/repo", () => ({
 }));
 
 const mockGetInstrumentById = vi.fn();
+const mockListMarketHolidays = vi.fn();
 vi.mock("@/server/trading/repo", () => ({
   getInstrumentById: (id: unknown) => mockGetInstrumentById(id),
+  listMarketHolidays: () => mockListMarketHolidays(),
 }));
 
 const mockGetRelayPrice = vi.fn();
@@ -167,6 +179,10 @@ const {
   getContestLeaderboard,
   getMyContestStatus,
   joinContest,
+  isContestSettlementReady,
+  buildContestPrizeAwards,
+  settleDueContests,
+  forceSettleContest,
 } = await import("./service");
 
 const USER = { id: "user_1" };
@@ -261,6 +277,7 @@ function qualifyingOrders(
 beforeEach(() => {
   vi.clearAllMocks();
   mockGetSettingNumber.mockImplementation((_key: string, fallback: number) => Promise.resolve(fallback));
+  mockListMarketHolidays.mockResolvedValue([]);
 });
 
 describe("rankEntriesByRoi - pure ranking", () => {
@@ -1390,5 +1407,237 @@ describe("joinContest", () => {
 
     const result = await joinContest(USER, "contest_1", META, NOW);
     expect(result).toBe(racedEntry);
+  });
+});
+
+// --- Contests ('trade_tab' model) - arena-contests Phase 2: settlement ---
+
+describe("isContestSettlementReady - pure", () => {
+  it("is not ready before windowEnd", () => {
+    const windowEnd = new Date("2026-10-19T00:00:00.000Z"); // Monday
+    expect(isContestSettlementReady({ windowEnd }, new Set(), new Date("2026-10-18T00:00:00.000Z"))).toBe(false);
+  });
+
+  it("is not ready until the windowEnd day's own market close, when windowEnd falls on a real trading day", () => {
+    // 2026-10-19 is a Monday (a real trading day) - 15:30 IST close = 10:00 UTC.
+    const windowEnd = new Date("2026-10-19T04:00:00.000Z"); // 09:30 IST
+    const now = new Date("2026-10-19T09:00:00.000Z"); // 14:30 IST - still before close
+    expect(isContestSettlementReady({ windowEnd }, new Set(), now)).toBe(false);
+  });
+
+  it("is ready once the windowEnd day's own market close has passed, on a real trading day", () => {
+    const windowEnd = new Date("2026-10-19T04:00:00.000Z");
+    const now = new Date("2026-10-19T10:30:00.000Z"); // 16:00 IST - after close
+    expect(isContestSettlementReady({ windowEnd }, new Set(), now)).toBe(true);
+  });
+
+  it("amendment (b): a windowEnd on a weekend anchors to the prior trading day's close, ready right after windowEnd", () => {
+    // 2026-10-24 is a Saturday - the prior trading day (Friday 2026-10-23) already closed
+    // before any instant on Saturday, so settlement is ready immediately once windowEnd passes.
+    const windowEnd = new Date("2026-10-24T01:00:00.000Z");
+    const now = new Date("2026-10-24T02:00:00.000Z");
+    expect(isContestSettlementReady({ windowEnd }, new Set(), now)).toBe(true);
+  });
+
+  it("amendment (b): a windowEnd on a market holiday anchors to the last trading day before it", () => {
+    const windowEnd = new Date("2026-10-20T01:00:00.000Z"); // Tuesday, but a holiday
+    const now = new Date("2026-10-20T02:00:00.000Z");
+    expect(isContestSettlementReady({ windowEnd }, new Set(["2026-10-20"]), now)).toBe(true);
+  });
+});
+
+describe("buildContestPrizeAwards - pure", () => {
+  const prizes = [
+    { rankFrom: 1, rankTo: 1, vmAmount: 1000, xpAmount: 200, badgeId: "badge_1" },
+    { rankFrom: 2, rankTo: 3, vmAmount: 500, xpAmount: 50, badgeId: null },
+  ];
+
+  function rankedEntry(overrides: Partial<Record<string, unknown>> = {}) {
+    return {
+      userId: "u1",
+      rank: 1,
+      criterionValue: 1234,
+      metrics: computeContestEntryMetrics([]),
+      ...overrides,
+    } as { userId: string; rank: number; criterionValue: number; metrics: ReturnType<typeof computeContestEntryMetrics> };
+  }
+
+  it("applies the VM multiplier but never multiplies XP", () => {
+    const [award] = buildContestPrizeAwards([rankedEntry()], prizes, "total_realized_profit", 1.5);
+    expect(award).toMatchObject({ vmAwarded: 1500, xpAwarded: 200 });
+  });
+
+  it("stores the criterion value in roiPctBasisPoints only for roi_pct, else in criterionValueScaled", () => {
+    const [roiAward] = buildContestPrizeAwards([rankedEntry({ criterionValue: 500 })], prizes, "roi_pct", 1);
+    expect(roiAward).toMatchObject({ roiPctBasisPoints: 500, criterionValueScaled: null });
+
+    const [profitAward] = buildContestPrizeAwards([rankedEntry({ criterionValue: 500 })], prizes, "total_realized_profit", 1);
+    expect(profitAward).toMatchObject({ roiPctBasisPoints: null, criterionValueScaled: 500 });
+  });
+
+  it("skips a ranked entry outside every prize band", () => {
+    const awards = buildContestPrizeAwards([rankedEntry({ rank: 99 })], prizes, "total_realized_profit", 1);
+    expect(awards).toEqual([]);
+  });
+
+  it("defaults xpAwarded to 0 for a band with no xpAmount set", () => {
+    const noXpPrizes = [{ rankFrom: 1, rankTo: 1, vmAmount: 100, badgeId: null }];
+    const [award] = buildContestPrizeAwards([rankedEntry()], noXpPrizes, "total_realized_profit", 1);
+    expect(award!.xpAwarded).toBe(0);
+  });
+});
+
+describe("settleDueContests", () => {
+  const READY_CONTEST = contestRow({
+    id: "contest_1",
+    windowEnd: new Date("2026-10-19T04:00:00.000Z"), // Monday - ready once past its own close
+  });
+  const SETTLE_NOW = new Date("2026-10-19T10:30:00.000Z"); // 16:00 IST, after close
+
+  beforeEach(() => {
+    mockGetVmIssuanceMultiplier.mockResolvedValue(1);
+    mockGetInstrumentById.mockResolvedValue({ id: "inst_1", symbol: "RELI", exchange: "NSE", name: "Reliance" });
+    mockLockCompetitionForSettlement.mockResolvedValue(READY_CONTEST);
+    mockMarkContestSettledWithClosingPrice.mockResolvedValue({ ...READY_CONTEST, settledAt: SETTLE_NOW });
+    mockInsertCompetitionPrizeIfNew.mockResolvedValue({ id: "prize_1" });
+  });
+
+  it("returns settled:0, skipped:0 and never touches holidays when nothing is due", async () => {
+    mockListPublishedContestsPastWindowEnd.mockResolvedValue([]);
+    const result = await settleDueContests(SETTLE_NOW);
+    expect(result).toEqual({ settled: 0, skipped: 0 });
+    expect(mockListMarketHolidays).not.toHaveBeenCalled();
+  });
+
+  it("skips a contest that hasn't cleared its own effective last trading day's close yet", async () => {
+    const notReady = contestRow({ id: "contest_2", windowEnd: new Date("2026-10-19T09:00:00.000Z") }); // 14:30 IST, same day
+    mockListPublishedContestsPastWindowEnd.mockResolvedValue([notReady]);
+
+    const result = await settleDueContests(new Date("2026-10-19T09:30:00.000Z")); // still 15:00 IST
+    expect(result).toEqual({ settled: 0, skipped: 1 });
+    expect(mockGetInstrumentById).not.toHaveBeenCalled();
+  });
+
+  it("skips and logs a warning when the relay has no price", async () => {
+    mockListPublishedContestsPastWindowEnd.mockResolvedValue([READY_CONTEST]);
+    mockGetRelayPrice.mockResolvedValue(null);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = await settleDueContests(SETTLE_NOW);
+
+    expect(result).toEqual({ settled: 0, skipped: 1 });
+    expect(mockDbTransaction).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it("settles a ready contest: ranks, writes the snapshot, and pays VM/XP/badge for the ranked entry", async () => {
+    mockListPublishedContestsPastWindowEnd.mockResolvedValue([READY_CONTEST]);
+    mockGetRelayPrice.mockResolvedValue({ pricePaise: 15_000, ts: SETTLE_NOW.getTime() });
+    mockListEntriesForCompetition.mockResolvedValue([contestEntryRow()]);
+    mockListQualifyingOrdersForEntry.mockResolvedValue(qualifyingOrders());
+
+    const result = await settleDueContests(SETTLE_NOW);
+
+    expect(result).toEqual({ settled: 1, skipped: 0 });
+    expect(mockMarkContestSettledWithClosingPrice).toHaveBeenCalledWith(expect.anything(), "contest_1", 15_000, SETTLE_NOW);
+    expect(mockInsertContestLeaderboardSnapshotIfNew).toHaveBeenCalledWith(
+      "contest_1",
+      [expect.objectContaining({ userId: USER.id, rank: 1, criterionValueScaled: 20_000 })],
+      expect.anything(),
+    );
+    // READY_CONTEST's rank-1 band (contestRow's default prizes): 5000 VM, 500 XP, badge_champion.
+    expect(mockInsertVmoneyLedgerEntryIfNew).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ userId: USER.id, amountPaise: 5000 * 100, sourceType: "competition_prize" }),
+    );
+    expect(mockInsertXpEventIfNew).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ userId: USER.id, amount: 500, sourceType: "competition_prize" }),
+    );
+    expect(mockInsertUserBadgeIfAbsent).toHaveBeenCalledWith(USER.id, "badge_champion", expect.anything());
+  });
+
+  it("one contest's settlement failure never blocks another, and is counted as skipped", async () => {
+    const broken = contestRow({ id: "contest_broken", windowEnd: new Date("2026-10-19T04:00:00.000Z") });
+    mockListPublishedContestsPastWindowEnd.mockResolvedValue([broken, READY_CONTEST]);
+    mockGetInstrumentById.mockImplementationOnce(() => Promise.reject(new Error("boom")));
+    mockGetInstrumentById.mockResolvedValueOnce({ id: "inst_1", symbol: "RELI", exchange: "NSE" });
+    mockGetRelayPrice.mockResolvedValue({ pricePaise: 15_000, ts: SETTLE_NOW.getTime() });
+    mockListEntriesForCompetition.mockResolvedValue([]);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const result = await settleDueContests(SETTLE_NOW);
+
+    expect(result).toEqual({ settled: 1, skipped: 1 });
+    errorSpy.mockRestore();
+  });
+});
+
+describe("forceSettleContest", () => {
+  beforeEach(() => {
+    mockGetVmIssuanceMultiplier.mockResolvedValue(1);
+    mockLockCompetitionForSettlement.mockImplementation((_tx: unknown, id: unknown) => mockGetCompetitionById(id));
+    mockMarkContestSettledWithClosingPrice.mockImplementation((_tx: unknown, id: unknown, price: unknown, now: unknown) =>
+      Promise.resolve({ ...contestRow({ id }), settledAt: now, settlementClosingPricePaise: price }),
+    );
+    mockInsertCompetitionPrizeIfNew.mockResolvedValue({ id: "prize_1" });
+    mockListEntriesForCompetition.mockResolvedValue([]);
+  });
+
+  it("throws NOT_FOUND when there's no such contest at all", async () => {
+    mockGetCompetitionById.mockResolvedValue(null);
+    await expect(forceSettleContest(USER, "missing", 15_000, META, NOW)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("rejects a sandbox-model row - this action is contests-only", async () => {
+    mockGetCompetitionById.mockResolvedValue(contestRow({ model: "sandbox" }));
+    await expect(forceSettleContest(USER, "contest_1", 15_000, META, NOW)).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+  });
+
+  it("rejects a still-draft contest", async () => {
+    mockGetCompetitionById.mockResolvedValue(contestRow({ status: "draft" }));
+    await expect(forceSettleContest(USER, "contest_1", 15_000, META, NOW)).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+  });
+
+  it("rejects a contest that's already settled", async () => {
+    mockGetCompetitionById.mockResolvedValue(contestRow({ settledAt: NOW }));
+    await expect(forceSettleContest(USER, "contest_1", 15_000, META, NOW)).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+  });
+
+  it("throws VALIDATION_FAILED when a concurrent settlement wins the race", async () => {
+    mockGetCompetitionById.mockResolvedValueOnce(contestRow()); // the initial lookup
+    // lockCompetitionForSettlement's own re-read (via mockGetCompetitionById,
+    // per this test's beforeEach wiring) finds it ALREADY settled.
+    mockGetCompetitionById.mockResolvedValueOnce(contestRow({ settledAt: NOW }));
+
+    await expect(forceSettleContest(USER, "contest_1", 15_000, META, NOW)).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+  });
+
+  it("settles with the staff-supplied price and logs the staff actor + price used", async () => {
+    mockGetCompetitionById.mockResolvedValueOnce(contestRow()); // initial lookup
+    mockGetCompetitionById.mockResolvedValueOnce(contestRow()); // lockCompetitionForSettlement's re-read - not yet settled
+    mockListEntriesForCompetition.mockResolvedValue([contestEntryRow()]);
+    mockListQualifyingOrdersForEntry.mockResolvedValue(qualifyingOrders());
+    const finalRow = contestRow({ settledAt: NOW, settlementClosingPricePaise: 15_000 });
+    mockGetCompetitionById.mockResolvedValueOnce(finalRow); // the function's own final re-fetch to return
+
+    const result = await forceSettleContest(USER, "contest_1", 15_000, META, NOW);
+
+    expect(result).toBe(finalRow);
+    expect(mockMarkContestSettledWithClosingPrice).toHaveBeenCalledWith(expect.anything(), "contest_1", 15_000, NOW);
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorType: "staff",
+        actorId: USER.id,
+        action: "contests.force_settled",
+        targetId: "contest_1",
+        metadata: { settlementClosingPricePaise: 15_000 },
+      }),
+    );
+    // Rank 1's band (5000 VM, 500 XP, badge_champion) - same payout shape as the automated path.
+    expect(mockInsertVmoneyLedgerEntryIfNew).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ userId: USER.id, amountPaise: 5000 * 100 }),
+    );
   });
 });

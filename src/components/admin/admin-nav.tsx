@@ -20,6 +20,7 @@ import {
   Settings,
   ShieldCheck,
   Siren,
+  Swords,
   Trophy,
   TrendingUp,
   Users,
@@ -88,6 +89,7 @@ function navGroups(v: AdminNavVisibility): { label: string; items: NavItem[] }[]
         { href: "/admin/badges", label: "Badges", icon: Award, visible: v.badges },
         { href: "/admin/rewards", label: "Rewards", icon: Gift, visible: v.rewards },
         { href: "/admin/competitions", label: "Competitions", icon: Trophy, visible: v.competitions },
+        { href: "/admin/contests", label: "Contests", icon: Swords, visible: v.contests },
       ],
     },
     {
