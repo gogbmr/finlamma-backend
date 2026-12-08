@@ -1,6 +1,6 @@
 # Finlamma API — Endpoint Reference
 
-> Generated from `openapi/openapi.json` (version 2.14.0) on 2026-12-07.
+> Generated from `openapi/openapi.json` (version 2.15.0) on 2026-12-08.
 > Do not edit by hand. Regenerate with the contract script.
 
 REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints.
@@ -129,6 +129,11 @@ REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endp
 - `POST /api/v1/arena/competitions/current/trades` — Place a trade inside the current Monthly Competition (AR-14)
 - `GET /api/v1/arena/competitions/current/me` — Get my status in the current Monthly Competition (AR-15)
 - `GET /api/v1/arena/competitions/current/leaderboard` — Get the current Monthly Competition's ranked board (AR-16)
+- `GET /api/v1/arena/competitions` — List Trade-tab contests (arena-contests)
+- `GET /api/v1/arena/competitions/{id}` — Get one Trade-tab contest's detail (arena-contests)
+- `GET /api/v1/arena/competitions/{id}/leaderboard` — Get one Trade-tab contest's ranked board (arena-contests)
+- `GET /api/v1/arena/competitions/{id}/me` — Get my status in one Trade-tab contest (arena-contests)
+- `POST /api/v1/arena/competitions/{id}/join` — Join a Trade-tab contest (arena-contests)
 - `GET /api/v1/arena/khelo` — Get "what should I do next" suggestions (arena-update Phase 1 item 7)
 
 **Doubt Zone**
@@ -6512,7 +6517,11 @@ Opened by tapping any other learner's name/avatar in Arena. A strict allowlist: 
 
 The competition hero card: name, instrument (symbol/exchange/display name - pass `symbol` to GET /trade/instruments/{symbol} for a live quote), virtual capital (a non-convertible sandbox balance - docs/ARCHITECTURE.md D57, never V Money), window, days left, prize bands, prizePoolVm (the bands' total, virtual V Money only), rules text, and the enforced limits (`maxTrades`, `minQualifyingTrades`, `entryClosesAt`) - the same settings_kv values trade placement, settlement and the entry-window check actually use, not a second hardcoded copy. `serverNow` lets the app render a drift-free countdown against `windowEnd`/`entryClosesAt`. Null when no competition is currently published and within its window - the app should show an empty state, not an error. Live LTP/% change isn't included here - use GET /trade/instruments/{symbol} for that.
 
+Deprecated (arena-contests): this is the legacy, single-sandbox-balance competition model. New work should use GET /arena/competitions instead, which ranks on the learner's own real Trade-tab orders and supports multiple simultaneous admin-run contests.
+
 **Auth:** bearerAuth
+
+⚠️ **Deprecated**
 
 **Responses**
 
@@ -6542,6 +6551,7 @@ The competition hero card: name, instrument (symbol/exchange/display name - pass
         "rankFrom": 0,
         "rankTo": 0,
         "vmAmount": 0,
+        "xpAmount": 0,
         "badgeId": "00000000-0000-0000-0000-000000000000"
       }
     ],
@@ -6591,7 +6601,11 @@ The competition hero card: name, instrument (symbol/exchange/display name - pass
 
 Creates the caller's entry, seeded with the competition's virtual capital (never V Money - docs/ARCHITECTURE.md D57). Calling this again after already entering just returns the existing entry, not an error. Requires trading to already be unlocked, and only accepts entries within the first part of the competition's window (docs/ARCHITECTURE.md D59, settings_kv-tunable) - closes a late-entry-lucky-trade gap.
 
+Deprecated (arena-contests): use POST /arena/competitions/{id}/join instead.
+
 **Auth:** bearerAuth
+
+⚠️ **Deprecated**
 
 **Responses**
 
@@ -6662,7 +6676,11 @@ Creates the caller's entry, seeded with the competition's virtual capital (never
 
 Same semantics as GET /trade/orders?idempotencyKey= - cursor-paginated newest first, scoped to the caller's own entry in the currently active competition. `idempotencyKey` lets the app resolve an "outcome unknown" trade attempt by looking up the exact key it sent; a guessed key can never surface another learner's trade.
 
+Deprecated (arena-contests): a trade_tab contest has no equivalent trade-listing endpoint - use GET /trade/orders for the learner's real order history, and GET /arena/competitions/{id}/me for this contest's own derived stats.
+
 **Auth:** bearerAuth
+
+⚠️ **Deprecated**
 
 **Parameters**
 
@@ -6745,7 +6763,11 @@ Same semantics as GET /trade/orders?idempotencyKey= - cursor-paginated newest fi
 
 MARKET-only, whole shares, against the competition's single fixed instrument and the caller's own isolated entry - never the real order book, `holdings` or `vmoney_ledger` (docs/ARCHITECTURE.md D57). Requires an Idempotency-Key header, same convention as real orders. Rejected the same way a real order is for market/symbol halts, a paused feed, a closed market, or a stale/unavailable price (never a different, looser price path for the sandbox) - plus a competition-specific max-trades limit (settings_kv, default 10).
 
+Deprecated (arena-contests): this 'sandbox' model has no direct replacement endpoint - a trade_tab contest (GET /arena/competitions) is ranked on the learner's own REAL orders, placed normally via POST /trade/orders, never a separate sandboxed trade call.
+
 **Auth:** bearerAuth
+
+⚠️ **Deprecated**
 
 **Parameters**
 
@@ -6860,7 +6882,11 @@ MARKET-only, whole shares, against the competition's single fixed instrument and
 
 The "You" rank card - live rank/ROI% among every entrant, computed the instant it's requested (never a cached snapshot - a competition is a single ongoing event, not a recurring weekly cycle like Arena leagues). `entered: false` if the caller hasn't entered yet; `data: null` if there's no active competition at all right now. ROI% is computed against the FULL starting capital, never just the deployed cost basis.
 
+Deprecated (arena-contests): use GET /arena/competitions/{id}/me instead.
+
 **Auth:** bearerAuth
+
+⚠️ **Deprecated**
 
 **Responses**
 
@@ -6905,7 +6931,11 @@ The "You" rank card - live rank/ROI% among every entrant, computed the instant i
 
 Every entrant ranked live by ROI% (top 50, plus the caller's own row if they'd otherwise fall outside that window - same shape as GET /arena/leaderboard). The handle only (D73). Each row also carries tradesCount/avgBuyPricePaise/bestTradePct/winRatePct/avgHoldHours, derived from a FIFO replay of that entry's own trades (a separate, display-only cost basis from the weighted-average one ROI/settlement actually use) - null wherever there's nothing to compute yet. Null when there's no active competition right now.
 
+Deprecated (arena-contests): use GET /arena/competitions/{id}/leaderboard instead.
+
 **Auth:** bearerAuth
+
+⚠️ **Deprecated**
 
 **Responses**
 
@@ -6955,6 +6985,418 @@ Every entrant ranked live by ROI% (top 50, plus the caller's own row if they'd o
   "error": {
     "code": "FORBIDDEN",
     "message": "Complete onboarding before using this feature"
+  }
+}
+```
+
+
+---
+
+### `GET /api/v1/arena/competitions`
+
+**List Trade-tab contests (arena-contests)**
+
+Admin-run contests ranked on the learner's own real Trade-tab orders (CLAUDE.md rule 3's canonical orders/holdings), not an isolated sandbox balance - the separate, legacy 'sandbox' model behind GET /arena/competitions/current* never appears here. Viewable by anyone, joined or not. Pass `status` to filter to just active/upcoming/ended contests, or omit it to get every published one. Each item includes the caller's own rank/criterionValue only once they've actually joined - see POST .../join.
+
+**Auth:** bearerAuth
+
+**Parameters**
+
+| Name | In | Type | Required | Description |
+|---|---|---|---|---|
+| `status` | query | string (active, upcoming, ended) | no | Filter to contests currently in this state. Omit for all. |
+
+**Responses**
+
+- **200** — Every published trade_tab contest matching the filter
+
+```json
+{
+  "data": [
+    {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "name": {
+        "en": "string",
+        "hi": "string",
+        "hx": "string"
+      },
+      "instrument": {
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "name": "Reliance Industries Ltd"
+      },
+      "status": "active",
+      "windowStart": "2026-01-01T00:00:00.000Z",
+      "windowEnd": "2026-01-01T00:00:00.000Z",
+      "endsAt": "2026-01-01T00:00:00.000Z",
+      "serverNow": "2026-01-01T00:00:00.000Z",
+      "criterion": "roi_pct",
+      "entriesCount": 128,
+      "rewards": {
+        "bandCount": 3,
+        "topBandVmAmount": 5000,
+        "topBandXpAmount": 500
+      },
+      "joined": true,
+      "myRank": 0,
+      "myCriterionValue": 0
+    }
+  ]
+}
+```
+
+- **400** — Invalid status query parameter
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_FAILED",
+    "message": "status must be one of active, upcoming, ended"
+  }
+}
+```
+
+- **401** — Not signed in
+
+```json
+{
+  "error": {
+    "code": "UNAUTHENTICATED",
+    "message": "Sign-in required"
+  }
+}
+```
+
+- **403** — Onboarding, parental consent or legal acceptance is incomplete
+
+```json
+{
+  "error": {
+    "code": "FORBIDDEN",
+    "message": "Complete onboarding before using this feature"
+  }
+}
+```
+
+
+---
+
+### `GET /api/v1/arena/competitions/{id}`
+
+**Get one Trade-tab contest's detail (arena-contests)**
+
+Everything the list endpoint has, plus prizes, rules, the entry-window deadline and qualification settings (minQualifyingTrades/minInvestedVm - an entry needs both before it's ranked). settlementClosingPricePaise is set only once this contest has been settled. 404s for any id that isn't a published trade_tab contest.
+
+**Auth:** bearerAuth
+
+**Parameters**
+
+| Name | In | Type | Required | Description |
+|---|---|---|---|---|
+| `id` | path | string | yes | The contest's id |
+
+**Responses**
+
+- **200** — The contest's detail
+
+```json
+{
+  "data": {
+    "id": "00000000-0000-0000-0000-000000000000",
+    "name": {
+      "en": "string",
+      "hi": "string",
+      "hx": "string"
+    },
+    "instrument": {
+      "symbol": "RELIANCE",
+      "exchange": "NSE",
+      "name": "Reliance Industries Ltd"
+    },
+    "status": "active",
+    "windowStart": "2026-01-01T00:00:00.000Z",
+    "windowEnd": "2026-01-01T00:00:00.000Z",
+    "endsAt": "2026-01-01T00:00:00.000Z",
+    "serverNow": "2026-01-01T00:00:00.000Z",
+    "criterion": "roi_pct",
+    "entriesCount": 128,
+    "rewards": {
+      "bandCount": 3,
+      "topBandVmAmount": 5000,
+      "topBandXpAmount": 500
+    },
+    "joined": true,
+    "myRank": 0,
+    "myCriterionValue": 0,
+    "prizes": [
+      {
+        "rankFrom": 0,
+        "rankTo": 0,
+        "vmAmount": 0,
+        "xpAmount": 0,
+        "badgeId": "00000000-0000-0000-0000-000000000000"
+      }
+    ],
+    "rules": {
+      "en": "string",
+      "hi": "string",
+      "hx": "string"
+    },
+    "minQualifyingTrades": 5,
+    "minInvestedVm": 1000,
+    "entryWindowPct": 0,
+    "entryClosesAt": "2026-01-01T00:00:00.000Z",
+    "settlementClosingPricePaise": 0
+  }
+}
+```
+
+- **401** — Not signed in
+
+```json
+{
+  "error": {
+    "code": "UNAUTHENTICATED",
+    "message": "Sign-in required"
+  }
+}
+```
+
+- **403** — Onboarding, parental consent or legal acceptance is incomplete
+
+```json
+{
+  "error": {
+    "code": "FORBIDDEN",
+    "message": "Complete onboarding before using this feature"
+  }
+}
+```
+
+- **404** — No published trade_tab contest with this id
+
+```json
+{
+  "error": {
+    "code": "NOT_FOUND",
+    "message": "No such contest"
+  }
+}
+```
+
+
+---
+
+### `GET /api/v1/arena/competitions/{id}/leaderboard`
+
+**Get one Trade-tab contest's ranked board (arena-contests)**
+
+Every qualifying entrant ranked by this contest's own criterion (top 50, plus the caller's own row if they'd otherwise fall outside that window - same shape as GET /arena/leaderboard). The handle only (D73). While the contest is active (or ended but not yet settled), the ranking is computed live from each entrant's own qualifying orders and cached for ~60s; once settled, it reads a permanent snapshot instead, so a settled contest's board never changes again. 404s for any id that isn't a published trade_tab contest.
+
+**Auth:** bearerAuth
+
+**Parameters**
+
+| Name | In | Type | Required | Description |
+|---|---|---|---|---|
+| `id` | path | string | yes | The contest's id |
+
+**Responses**
+
+- **200** — The contest's leaderboard
+
+```json
+{
+  "data": {
+    "rows": [
+      {
+        "userId": "00000000-0000-0000-0000-000000000000",
+        "rank": 0,
+        "criterionValue": 0,
+        "tradesCount": 6,
+        "avgBuyPricePaise": 142050,
+        "bestTradePct": 4.35,
+        "winRatePct": 66.67,
+        "avgHoldHours": 18.5,
+        "handle": {
+          "en": "Smart Saver",
+          "hi": "समझदार बचतकर्ता",
+          "hx": "Smart Saver"
+        },
+        "isSelf": true
+      }
+    ],
+    "poolSize": 128
+  }
+}
+```
+
+- **401** — Not signed in
+
+```json
+{
+  "error": {
+    "code": "UNAUTHENTICATED",
+    "message": "Sign-in required"
+  }
+}
+```
+
+- **403** — Onboarding, parental consent or legal acceptance is incomplete
+
+```json
+{
+  "error": {
+    "code": "FORBIDDEN",
+    "message": "Complete onboarding before using this feature"
+  }
+}
+```
+
+- **404** — No published trade_tab contest with this id
+
+```json
+{
+  "error": {
+    "code": "NOT_FOUND",
+    "message": "No such contest"
+  }
+}
+```
+
+
+---
+
+### `GET /api/v1/arena/competitions/{id}/me`
+
+**Get my status in one Trade-tab contest (arena-contests)**
+
+`joined: false` if the caller hasn't joined this contest. Otherwise, `qualifies` is false until the caller's own qualifying trades AND invested VM both clear this contest's minimums - `tradesCount` is still reported even before qualifying, so the app can show e.g. "3 of 5 trades needed" instead of a bare zero. 404s for any id that isn't a published trade_tab contest.
+
+**Auth:** bearerAuth
+
+**Parameters**
+
+| Name | In | Type | Required | Description |
+|---|---|---|---|---|
+| `id` | path | string | yes | The contest's id |
+
+**Responses**
+
+- **200** — The caller's status in this contest
+
+```json
+{
+  "data": {
+    "joined": false
+  }
+}
+```
+
+- **401** — Not signed in
+
+```json
+{
+  "error": {
+    "code": "UNAUTHENTICATED",
+    "message": "Sign-in required"
+  }
+}
+```
+
+- **403** — Onboarding, parental consent or legal acceptance is incomplete
+
+```json
+{
+  "error": {
+    "code": "FORBIDDEN",
+    "message": "Complete onboarding before using this feature"
+  }
+}
+```
+
+- **404** — No published trade_tab contest with this id
+
+```json
+{
+  "error": {
+    "code": "NOT_FOUND",
+    "message": "No such contest"
+  }
+}
+```
+
+
+---
+
+### `POST /api/v1/arena/competitions/{id}/join`
+
+**Join a Trade-tab contest (arena-contests)**
+
+Free to join - no cash or V Money moves, just a joinedAt stamp. Only orders placed at or after joinedAt, and filled within the contest's own window, ever count toward this entry's ranking (an existing position opened before joining never qualifies). Calling this again after already joining just returns the existing entry, not an error - competition_entries' own unique index is the real idempotency guarantee. Only accepts joins within the contest's configured entry window (entryWindowPct, see the detail endpoint).
+
+**Auth:** bearerAuth
+
+**Parameters**
+
+| Name | In | Type | Required | Description |
+|---|---|---|---|---|
+| `id` | path | string | yes | The contest's id |
+
+**Responses**
+
+- **200** — The caller's contest entry (new or existing)
+
+```json
+{
+  "data": {
+    "id": "00000000-0000-0000-0000-000000000000",
+    "competitionId": "00000000-0000-0000-0000-000000000000",
+    "joinedAt": "2026-01-01T00:00:00.000Z"
+  }
+}
+```
+
+- **401** — Not signed in
+
+```json
+{
+  "error": {
+    "code": "UNAUTHENTICATED",
+    "message": "Sign-in required"
+  }
+}
+```
+
+- **403** — Onboarding, parental consent or legal acceptance is incomplete
+
+```json
+{
+  "error": {
+    "code": "FORBIDDEN",
+    "message": "Complete onboarding before using this feature"
+  }
+}
+```
+
+- **404** — No published trade_tab contest with this id
+
+```json
+{
+  "error": {
+    "code": "NOT_FOUND",
+    "message": "No such contest right now"
+  }
+}
+```
+
+- **409** — The entry window for this contest has closed
+
+```json
+{
+  "error": {
+    "code": "COMPETITION_ENTRY_CLOSED",
+    "message": "Entry for this contest has closed"
   }
 }
 ```

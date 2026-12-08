@@ -545,11 +545,15 @@ export function CompetitionsEditor({
     <div className="space-y-3">
       <div className={cn(GLASS_PANEL, "space-y-4 p-4")}>
         <div className="space-y-1">
-          <h2 className="text-sm font-semibold text-foreground">Monthly Competition</h2>
+          <h2 className="text-sm font-semibold text-foreground">Legacy sandbox Monthly Competition</h2>
           <p className="text-xs text-muted-foreground">
             Virtual capital never touches V Money (docs/ARCHITECTURE.md D57) - only the prize at
             settlement does. Entries are only accepted in the first part of the window and need a
             minimum number of trades to qualify for a prize (D59, see settings below).
+          </p>
+          <p className="rounded-md border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs font-medium text-sky-700">
+            For a new admin-run contest, use the Contests page instead - it ranks on learners&apos;
+            own real Trade-tab orders rather than this isolated sandbox balance.
           </p>
         </div>
 

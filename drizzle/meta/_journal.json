@@ -463,6 +463,20 @@
       "when": 1796187381851,
       "tag": "0065_crazy_thundra",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1796640790531,
+      "tag": "0066_melodic_lenny_balinger",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1796659388748,
+      "tag": "0067_sharp_hedge_knight",
+      "breakpoints": true
     }
   ]
 }

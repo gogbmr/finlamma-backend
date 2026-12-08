@@ -65,6 +65,13 @@ export const orders = pgTable(
     uniqueIndex("orders_user_idempotency_idx").on(t.userId, t.idempotencyKey),
     index("orders_user_id_idx").on(t.userId),
     index("orders_status_idx").on(t.status),
+    // arena-contests Phase 1: supports "this learner's filled orders on this
+    // one contest stock, in filledAt order, since they joined" - the FIFO-
+    // replay query a 'trade_tab' contest's ranking/leaderboard runs for
+    // every entrant. No index touched (userId, instrumentId, filledAt)
+    // together before this - without it, that query would need a full scan
+    // of the user's entire order history per contest per entrant.
+    index("orders_user_instrument_filled_idx").on(t.userId, t.instrumentId, t.filledAt),
   ],
 ).enableRLS();
 

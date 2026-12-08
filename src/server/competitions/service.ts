@@ -4,33 +4,49 @@ import { AppError } from "@/lib/errors";
 import { logActivity } from "@/lib/activity-log";
 import { decodeCursor, logInternalError, type requestMeta } from "@/lib/http";
 import { DB_CONCURRENCY_LIMIT, runWithConcurrencyLimit } from "@/lib/concurrency-limit";
-import { checkRateLimit, TRADE_ORDER_RATE_LIMIT } from "@/lib/redis";
+import { checkRateLimit, getOrSetJsonCache, TRADE_ORDER_RATE_LIMIT } from "@/lib/redis";
 import { getSettingNumber, setSettingJson } from "@/lib/settings";
+import { istDateStartUtc, istDateString } from "@/lib/ist-date";
+import { isRealProductionDeployment } from "@/lib/email";
 import { getHandlesForUserIds } from "@/server/peer-handles/service";
-import { insertVmoneyLedgerEntryIfNew } from "@/server/economy/repo";
+import { insertVmoneyLedgerEntryIfNew, insertXpEventIfNew } from "@/server/economy/repo";
 import { VM_TO_LEDGER_PAISE } from "@/server/economy/schemas";
 import { getVmIssuanceMultiplier } from "@/server/economy/service";
 import { insertUserBadgeIfAbsent } from "@/server/badges/repo";
-import { getInstrumentById } from "@/server/trading/repo";
+import { getCachedQuote } from "@/server/market/cache";
+import { getMarketServiceClosingPrice } from "@/server/market/market-service-client";
+import { getMarketDataProvider, getMarketDataProviderKind } from "@/server/market/provider";
+import type { Candle } from "@/server/market/types";
+import { getInstrumentById, listMarketHolidays } from "@/server/trading/repo";
 import { getRelayPrice } from "@/server/trading/relay-price";
 import { isTradingUnlocked } from "@/server/worlds/service";
 import {
+  countEntriesForCompetition,
   countTradesForEntries,
   countTradesForEntry,
   getCompetitionById,
+  getContestLeaderboardSnapshot,
   getCurrentCompetition,
   getEntry,
   getPrizeForUser,
+  getPublishedContestById,
   insertCompetitionPrizeIfNew,
+  insertContestEntryIfNew,
+  getLatestContestSettlementSkipReason,
+  insertContestLeaderboardSnapshotIfNew,
   insertDraftCompetition,
   insertEntryIfNew,
   listCompetitionsForAdmin,
   listCompetitionTradesForEntryPage,
   listEntriesForCompetition,
   listPublishedCompetitionsPastWindowEnd,
+  listPublishedContests,
+  listPublishedContestsPastWindowEnd,
+  listQualifyingOrdersForEntry,
   listTradesForEntries,
   lockCompetitionForSettlement,
   markCompetitionSettled,
+  markContestSettledWithClosingPrice,
   placeCompetitionTradeTx,
   publishCompetitionRow,
   updateCompetitionNameAndRules,
@@ -41,6 +57,8 @@ import {
   type CompetitionRow,
   type CompetitionTradeListCursor,
   type CompetitionTradeRow,
+  type ContestLeaderboardSnapshotRanking,
+  type QualifyingOrderRow,
 } from "./repo";
 
 type RequestMeta = ReturnType<typeof requestMeta>;
@@ -794,13 +812,25 @@ export async function createCompetitionDraft(actor: { id: string }, input: Compe
 // fixed; name and rules text (pure display copy, never money) stay
 // editable forever. A still-draft row, or a published one whose window
 // hasn't started yet, can still have every field edited (same as today).
+//
+// arena-contests Phase 2: criterion/entryWindowPct/minQualifyingTrades/
+// minInvestedVm are the contest-model equivalent of "structural" - changing
+// a contest's ranking rule or qualification bar after entrants have already
+// joined and started trading against it would be exactly as unfair as
+// moving the prize bands. A 'sandbox' row never sets these (both sides read
+// as null via `?? null`), so this never flags a false change for that
+// model.
 function structuralFieldsChanged(current: CompetitionRow, input: CompetitionDraftInput): boolean {
   return (
     current.instrumentId !== input.instrumentId ||
     current.virtualCapitalPaise !== input.virtualCapitalPaise ||
     current.windowStart.getTime() !== input.windowStart.getTime() ||
     current.windowEnd.getTime() !== input.windowEnd.getTime() ||
-    JSON.stringify(current.prizes) !== JSON.stringify(input.prizes)
+    JSON.stringify(current.prizes) !== JSON.stringify(input.prizes) ||
+    (current.criterion ?? null) !== (input.criterion ?? null) ||
+    (current.entryWindowPct ?? null) !== (input.entryWindowPct ?? null) ||
+    (current.minQualifyingTrades ?? null) !== (input.minQualifyingTrades ?? null) ||
+    (current.minInvestedVm ?? null) !== (input.minInvestedVm ?? null)
   );
 }
 
@@ -902,6 +932,996 @@ export async function getUnsettledCompetitionReasons(competitionIds: string[]): 
     const tradeCounts = await countTradesForEntries(entries.map((e) => e.id));
     const qualifying = entries.filter((e) => (tradeCounts.get(e.id) ?? 0) >= minQualifyingTrades);
     result.set(id, qualifying.length === 0 ? "no_qualifying_entries" : "likely_no_price");
+  }
+  return result;
+}
+
+// ============================================================================
+// --- Contests ('trade_tab' model) - arena-contests Phase 1 ---
+//
+// Measured on the learner's OWN real Trade-tab orders (src/server/orders) -
+// never an isolated sandbox. No cash/position is ever stored on the entry;
+// joining is free (owner decision). Ranking is a pure FIFO replay of each
+// entry's own qualifying orders (see listQualifyingOrdersForEntry, repo.ts,
+// for the exact "placed after joining, filled inside the window" filter),
+// computed fresh for an active/upcoming contest (cached - see
+// getContestRanking below) and read from a permanent snapshot once a
+// contest has actually settled (Phase 2 builds settlement itself).
+// ============================================================================
+
+export type ContestCriterion = "roi_pct" | "win_rate_pct" | "total_realized_profit";
+// round2 (whole-number-safe 2-decimal rounding) already exists above, from
+// computeTradeStatsForEntry's own FIFO work - reused as-is here.
+
+export type ContestEntryMetrics = {
+  tradesCount: number;
+  avgBuyPricePaise: number | null;
+  bestTradePct: number | null;
+  winRatePct: number | null;
+  avgHoldHours: number | null;
+  // FIFO buy cost of every qualifying BUY (not just the ones a sell later
+  // matched against) - the minInvestedVm gate and the roi_pct denominator.
+  totalBuyCostPaise: number;
+  // Sum of every FIFO-matched sell's realized gain (signed, paise).
+  realizedProfitPaise: number;
+  remainingQty: number;
+  // FIFO cost of whatever's still held at the end of the replay - paired
+  // with a mark price (closing price for an ended contest, a live cached
+  // quote for an active one) to value the unrealized side of roi_pct/
+  // total_realized_profit.
+  remainingLotsCostPaise: number;
+  // The last qualifying order's fill instant - tie-break input only
+  // (rankContestEntries below), not part of any public response shape.
+  lastFilledAt: Date | null;
+};
+
+const NO_ENTRY_METRICS: ContestEntryMetrics = {
+  tradesCount: 0,
+  avgBuyPricePaise: null,
+  bestTradePct: null,
+  winRatePct: null,
+  avgHoldHours: null,
+  totalBuyCostPaise: 0,
+  realizedProfitPaise: 0,
+  remainingQty: 0,
+  remainingLotsCostPaise: 0,
+  lastFilledAt: null,
+};
+
+// Pure, exported for direct testing (same reasoning as computeTradeStatsForEntry
+// above - fed a plain order list, no DB). Deliberately FIFO (owner's explicit
+// instruction), not the weighted-average cost basis `orders`/`holdings`
+// actually use for the learner's real portfolio (D41/D43) - this is a
+// separate, display/ranking-only computation that never writes anywhere and
+// never feeds the real realizedPnlPaise/holdings figures.
+//
+// A sell that can't be fully FIFO-matched against this contest's own open
+// lots (because it's drawing down pre-join holdings) only counts whatever
+// portion DOES match - the unmatched remainder is silently dropped, which is
+// the actual mechanism behind "lots bought before joining never count, so
+// they can't inflate results" (owner decision).
+export function computeContestEntryMetrics(qualifyingOrders: QualifyingOrderRow[]): ContestEntryMetrics {
+  const usable = qualifyingOrders.filter(
+    (o): o is QualifyingOrderRow & { fillPricePaise: number; filledAt: Date } =>
+      o.fillPricePaise !== null && o.filledAt !== null,
+  );
+  if (usable.length === 0) return NO_ENTRY_METRICS;
+
+  const sorted = [...usable].sort((a, b) => a.filledAt.getTime() - b.filledAt.getTime());
+  const openLots: { qty: number; pricePaise: number; filledAt: Date }[] = [];
+  let totalBuyQty = 0;
+  let totalBuyCostPaise = 0;
+  let realizedProfitPaise = 0;
+  let sellCount = 0;
+  let winCount = 0;
+  let bestPct: number | null = null;
+  let holdHoursWeightedSum = 0;
+  let holdQtyMatched = 0;
+
+  for (const o of sorted) {
+    if (o.side === "buy") {
+      openLots.push({ qty: o.qty, pricePaise: o.fillPricePaise, filledAt: o.filledAt });
+      totalBuyQty += o.qty;
+      totalBuyCostPaise += o.qty * o.fillPricePaise;
+      continue;
+    }
+
+    let remaining = o.qty;
+    let matchedCostPaise = 0;
+    let matchedQty = 0;
+    while (remaining > 0 && openLots.length > 0) {
+      const lot = openLots[0]!;
+      const take = Math.min(remaining, lot.qty);
+      matchedCostPaise += take * lot.pricePaise;
+      matchedQty += take;
+      const holdHours = (o.filledAt.getTime() - lot.filledAt.getTime()) / (60 * 60 * 1000);
+      holdHoursWeightedSum += take * holdHours;
+      holdQtyMatched += take;
+      lot.qty -= take;
+      remaining -= take;
+      if (lot.qty === 0) openLots.shift();
+    }
+
+    if (matchedQty > 0 && matchedCostPaise > 0) {
+      sellCount++;
+      const gainPaise = matchedQty * o.fillPricePaise - matchedCostPaise;
+      realizedProfitPaise += gainPaise;
+      const pct = (gainPaise / matchedCostPaise) * 100;
+      if (pct > 0) winCount++;
+      if (bestPct === null || pct > bestPct) bestPct = pct;
+    }
+  }
+
+  const remainingQty = openLots.reduce((sum, l) => sum + l.qty, 0);
+  const remainingLotsCostPaise = openLots.reduce((sum, l) => sum + l.qty * l.pricePaise, 0);
+
+  return {
+    tradesCount: sorted.length,
+    avgBuyPricePaise: totalBuyQty > 0 ? Math.round(totalBuyCostPaise / totalBuyQty) : null,
+    bestTradePct: bestPct !== null ? round2(bestPct) : null,
+    winRatePct: sellCount > 0 ? round2((winCount / sellCount) * 100) : null,
+    avgHoldHours: holdQtyMatched > 0 ? round2(holdHoursWeightedSum / holdQtyMatched) : null,
+    totalBuyCostPaise,
+    realizedProfitPaise,
+    remainingQty,
+    remainingLotsCostPaise,
+    lastFilledAt: sorted[sorted.length - 1]!.filledAt,
+  };
+}
+
+// Owner decision (Phase 3 amendment): an entry qualifies only if it meets
+// BOTH gates - trade count alone isn't enough, closing the "many tiny
+// trades just to clear the count" gap.
+export function contestEntryQualifies(
+  metrics: ContestEntryMetrics,
+  minQualifyingTrades: number,
+  minInvestedVm: number,
+): boolean {
+  if (metrics.tradesCount < minQualifyingTrades) return false;
+  const investedVm = metrics.totalBuyCostPaise / VM_TO_LEDGER_PAISE;
+  return investedVm >= minInvestedVm;
+}
+
+// Pure. Null means "can't be computed for this entry at all" (only ever
+// win_rate_pct with zero FIFO-matched sells) - distinct from not qualifying,
+// which the caller already filtered out via contestEntryQualifies.
+// roi_pct/win_rate_pct are both scaled x100 (bps-style, matching the
+// existing roiPctBasisPoints convention); total_realized_profit stays plain
+// paise, same scale callers already read competition_prizes.endingValuePaise
+// at.
+export function computeContestCriterionValue(
+  metrics: ContestEntryMetrics,
+  markPricePaise: number,
+  criterion: ContestCriterion,
+): number | null {
+  const unrealizedPnlPaise = metrics.remainingQty * markPricePaise - metrics.remainingLotsCostPaise;
+  const totalPnlPaise = metrics.realizedProfitPaise + unrealizedPnlPaise;
+
+  if (criterion === "total_realized_profit") return totalPnlPaise;
+  if (criterion === "roi_pct") {
+    if (metrics.totalBuyCostPaise <= 0) return null;
+    return Math.round((totalPnlPaise / metrics.totalBuyCostPaise) * 10000);
+  }
+  if (metrics.winRatePct === null) return null; // win_rate_pct, never sold
+  return Math.round(metrics.winRatePct * 100);
+}
+
+export type RankedContestEntry = {
+  userId: string;
+  rank: number;
+  criterionValue: number;
+  metrics: ContestEntryMetrics;
+};
+
+type UnrankedContestEntry = {
+  userId: string;
+  metrics: ContestEntryMetrics;
+  criterionValue: number;
+};
+
+// Pure. Tie-break ladder (owner-specified): more qualifying trades wins,
+// then an earlier last-qualifying-fill wins (rewards not padding at the
+// last second), then entryId/userId as a final deterministic fallback - no
+// two entries can ever tie all the way down.
+export function rankContestEntries(entries: UnrankedContestEntry[]): RankedContestEntry[] {
+  const sorted = [...entries].sort((a, b) => {
+    if (b.criterionValue !== a.criterionValue) return b.criterionValue - a.criterionValue;
+    if (b.metrics.tradesCount !== a.metrics.tradesCount) return b.metrics.tradesCount - a.metrics.tradesCount;
+    const aTime = a.metrics.lastFilledAt?.getTime() ?? 0;
+    const bTime = b.metrics.lastFilledAt?.getTime() ?? 0;
+    if (aTime !== bTime) return aTime - bTime;
+    return a.userId.localeCompare(b.userId);
+  });
+  return sorted.map((e, i) => ({ userId: e.userId, rank: i + 1, criterionValue: e.criterionValue, metrics: e.metrics }));
+}
+
+// The one place that turns a contest's current entries + their own orders
+// into a ranked list - shared by the live (cached) path and settlement
+// (Phase 2). `markPricePaise` is the caller's call: a live cached quote for
+// an active contest, the captured settlementClosingPricePaise for settlement.
+// Sequential per entry (never a bare Promise.all of 3+ DB-querying calls,
+// CLAUDE.md rule 15) - fine in practice since this whole function only ever
+// runs once per CONTEST_RANKING_CACHE_TTL_SECONDS window for an active
+// contest (see getContestRanking), or once, ever, at settlement.
+export async function computeContestRanking(
+  competition: Pick<CompetitionRow, "id" | "instrumentId" | "windowStart" | "windowEnd" | "criterion" | "minQualifyingTrades" | "minInvestedVm">,
+  markPricePaise: number,
+): Promise<RankedContestEntry[]> {
+  const criterion = competition.criterion as ContestCriterion | null;
+  if (!criterion) return []; // defensive - every trade_tab contest requires one at create time
+  const minQualifyingTrades = competition.minQualifyingTrades ?? 0;
+  const minInvestedVm = competition.minInvestedVm ?? 0;
+
+  const entries = await listEntriesForCompetition(competition.id);
+  const unranked: UnrankedContestEntry[] = [];
+  for (const entry of entries) {
+    if (!entry.joinedAt) continue; // defensive - every contest join sets this
+    const qualifyingOrders = await listQualifyingOrdersForEntry(
+      entry.userId,
+      competition.instrumentId,
+      entry.joinedAt,
+      competition.windowStart,
+      competition.windowEnd,
+    );
+    const metrics = computeContestEntryMetrics(qualifyingOrders);
+    if (!contestEntryQualifies(metrics, minQualifyingTrades, minInvestedVm)) continue;
+    const criterionValue = computeContestCriterionValue(metrics, markPricePaise, criterion);
+    if (criterionValue === null) continue;
+    unranked.push({ userId: entry.userId, metrics, criterionValue });
+  }
+
+  return rankContestEntries(unranked);
+}
+
+function contestRankingCacheKey(competitionId: string): string {
+  return `contest:ranking:${competitionId}`;
+}
+
+const CONTEST_RANKING_CACHE_TTL_SECONDS = 60;
+
+// Owner decision (amendment d): cache the computed ranking per contest,
+// ~60s TTL, fail open to a direct compute (getOrSetJsonCache's own
+// documented behavior - a cache is a performance optimization here, not a
+// safety control, same reasoning src/server/market/cache.ts's quote cache
+// already follows). Never consulted for an ENDED, settled contest - that
+// path reads the permanent snapshot instead (getContestLeaderboard/
+// getMyContestStatus below), so this cache only ever exists for an
+// active/upcoming contest's live view.
+async function getLiveContestRanking(competition: CompetitionRow): Promise<RankedContestEntry[]> {
+  const instrument = await getInstrumentById(competition.instrumentId);
+  let markPricePaise = 0;
+  if (instrument) {
+    try {
+      const quote = await getCachedQuote(instrument.symbol, instrument.exchange);
+      if (quote) markPricePaise = quote.pricePaise;
+    } catch (err) {
+      // A live mark price is a display/ranking concern only (owner decision
+      // 1 - never wired into order execution) - never let a vendor hiccup
+      // break the leaderboard; it falls back to valuing open lots at 0
+      // unrealized, same "still ranked, just conservatively" posture a
+      // missing quote already has elsewhere in this codebase.
+      logInternalError("contests.live_mark_price_failed", err);
+    }
+  }
+  return getOrSetJsonCache(contestRankingCacheKey(competition.id), CONTEST_RANKING_CACHE_TTL_SECONDS, () =>
+    computeContestRanking(competition, markPricePaise),
+  );
+}
+
+export type ContestDisplayEntry = {
+  userId: string;
+  rank: number;
+  criterionValue: number;
+  tradesCount: number;
+  avgBuyPricePaise: number | null;
+  bestTradePct: number | null;
+  winRatePct: number | null;
+  avgHoldHours: number | null;
+};
+
+function toDisplayEntry(r: RankedContestEntry): ContestDisplayEntry {
+  return {
+    userId: r.userId,
+    rank: r.rank,
+    criterionValue: r.criterionValue,
+    tradesCount: r.metrics.tradesCount,
+    avgBuyPricePaise: r.metrics.avgBuyPricePaise,
+    bestTradePct: r.metrics.bestTradePct,
+    winRatePct: r.metrics.winRatePct,
+    avgHoldHours: r.metrics.avgHoldHours,
+  };
+}
+
+// The one place every public contest view (list/detail/leaderboard/me)
+// resolves a ranking from - an ENDED, settled contest always reads its
+// permanent snapshot (never recomputed, never re-replays orders); anything
+// else (active, upcoming, or ended-but-not-yet-settled) computes live via
+// the 60s cache above.
+async function getContestRankingForDisplay(competition: CompetitionRow): Promise<ContestDisplayEntry[]> {
+  if (competition.settledAt) {
+    const snapshot = await getContestLeaderboardSnapshot(competition.id);
+    if (!snapshot) return []; // settled but snapshot missing - shouldn't happen, defensive
+    return snapshot.rankings.map((r) => ({
+      userId: r.userId,
+      rank: r.rank,
+      criterionValue: r.criterionValueScaled,
+      tradesCount: r.tradesCount,
+      avgBuyPricePaise: r.avgBuyPricePaise,
+      bestTradePct: r.bestTradePct,
+      winRatePct: r.winRatePct,
+      avgHoldHours: r.avgHoldHours,
+    }));
+  }
+  const ranking = await getLiveContestRanking(competition);
+  return ranking.map(toDisplayEntry);
+}
+
+export type ContestStatus = "active" | "upcoming" | "ended";
+
+function contestStatusFor(competition: Pick<CompetitionRow, "windowStart" | "windowEnd">, now: Date): ContestStatus {
+  if (now < competition.windowStart) return "upcoming";
+  if (now < competition.windowEnd) return "active";
+  return "ended";
+}
+
+export type ContestRewardsSummary = {
+  bandCount: number;
+  topBandVmAmount: number;
+  topBandXpAmount: number;
+};
+
+function rewardsSummaryFor(prizes: CompetitionRow["prizes"]): ContestRewardsSummary {
+  const top = prizes.find((p) => p.rankFrom === 1) ?? prizes[0];
+  return {
+    bandCount: prizes.length,
+    topBandVmAmount: top?.vmAmount ?? 0,
+    topBandXpAmount: top?.xpAmount ?? 0,
+  };
+}
+
+export type ContestListItem = {
+  id: string;
+  name: LocalizedText;
+  instrument: CompetitionInstrumentSummary;
+  status: ContestStatus;
+  windowStart: string;
+  windowEnd: string;
+  endsAt: string;
+  serverNow: string;
+  criterion: ContestCriterion;
+  entriesCount: number;
+  rewards: ContestRewardsSummary;
+  joined: boolean;
+  myRank: number | null;
+  myCriterionValue: number | null;
+};
+
+// Shared by getContestsList (one per row) and getContestDetail (the same
+// shape, plus detail-only fields) - "my rank" only ever costs a ranking
+// lookup when the caller has actually joined (never ranks on behalf of a
+// request that doesn't need it).
+async function buildContestListItem(
+  competition: CompetitionRow,
+  user: { id: string },
+  now: Date,
+): Promise<ContestListItem | null> {
+  const [instrument, entriesCount, myEntry] = await runWithConcurrencyLimit(
+    [
+      () => getInstrumentById(competition.instrumentId),
+      () => countEntriesForCompetition(competition.id),
+      () => getEntry(competition.id, user.id),
+    ],
+    DB_CONCURRENCY_LIMIT,
+  );
+  if (!instrument) return null; // shouldn't happen - the FK guarantees it exists
+
+  let myRank: number | null = null;
+  let myCriterionValue: number | null = null;
+  if (myEntry) {
+    const ranking = await getContestRankingForDisplay(competition);
+    const mine = ranking.find((r) => r.userId === user.id);
+    if (mine) {
+      myRank = mine.rank;
+      myCriterionValue = mine.criterionValue;
+    }
+  }
+
+  return {
+    id: competition.id,
+    name: competition.name,
+    instrument: { symbol: instrument.symbol, exchange: instrument.exchange, name: instrument.name },
+    status: contestStatusFor(competition, now),
+    windowStart: competition.windowStart.toISOString(),
+    windowEnd: competition.windowEnd.toISOString(),
+    endsAt: competition.windowEnd.toISOString(),
+    serverNow: now.toISOString(),
+    criterion: competition.criterion as ContestCriterion,
+    entriesCount,
+    rewards: rewardsSummaryFor(competition.prizes),
+    joined: myEntry !== null,
+    myRank,
+    myCriterionValue,
+  };
+}
+
+// GET /arena/competitions (app ask, arena-contests). Viewable by anyone,
+// joined or not (owner decision). `statusFilter` null returns every
+// published 'trade_tab' contest, regardless of status - no separate
+// "soonest-ending" endpoint (the app sorts this list by endsAt itself).
+export async function getContestsList(
+  user: { id: string },
+  statusFilter: ContestStatus | null,
+  now: Date = new Date(),
+): Promise<ContestListItem[]> {
+  const all = await listPublishedContests();
+  const filtered = statusFilter ? all.filter((c) => contestStatusFor(c, now) === statusFilter) : all;
+
+  const items: ContestListItem[] = [];
+  for (const competition of filtered) {
+    const item = await buildContestListItem(competition, user, now);
+    if (item) items.push(item);
+  }
+  return items;
+}
+
+export type ContestDetail = ContestListItem & {
+  prizes: CompetitionRow["prizes"];
+  rules: LocalizedText;
+  minQualifyingTrades: number;
+  minInvestedVm: number;
+  entryWindowPct: number;
+  entryClosesAt: string;
+  settlementClosingPricePaise: number | null;
+};
+
+// GET /arena/competitions/{id}. Same visibility rule as the list - anyone,
+// joined or not.
+export async function getContestDetail(
+  id: string,
+  user: { id: string },
+  now: Date = new Date(),
+): Promise<ContestDetail | null> {
+  const competition = await getPublishedContestById(id);
+  if (!competition) return null;
+  const listItem = await buildContestListItem(competition, user, now);
+  if (!listItem) return null;
+
+  const entryWindowPct = competition.entryWindowPct ?? 100;
+  return {
+    ...listItem,
+    prizes: competition.prizes,
+    rules: competition.rules,
+    minQualifyingTrades: competition.minQualifyingTrades ?? 0,
+    minInvestedVm: competition.minInvestedVm ?? 0,
+    entryWindowPct,
+    entryClosesAt: entryWindowDeadline(competition, entryWindowPct).toISOString(),
+    settlementClosingPricePaise: competition.settlementClosingPricePaise,
+  };
+}
+
+export type ContestLeaderboardRow = ContestDisplayEntry & {
+  handle: LocalizedText | null;
+  isSelf: boolean;
+};
+
+const CONTEST_LEADERBOARD_LIMIT = 50;
+
+// GET /arena/competitions/{id}/leaderboard - public, no join required, same
+// top-N + self-outside-the-window shape every other leaderboard in this
+// codebase already uses.
+export async function getContestLeaderboard(
+  id: string,
+  user: { id: string },
+): Promise<{ rows: ContestLeaderboardRow[]; poolSize: number } | null> {
+  const competition = await getPublishedContestById(id);
+  if (!competition) return null;
+
+  const ranked = await getContestRankingForDisplay(competition);
+  const handles = await getHandlesForUserIds(ranked.map((r) => r.userId));
+
+  const top = ranked.slice(0, CONTEST_LEADERBOARD_LIMIT);
+  const selfInTop = top.some((r) => r.userId === user.id);
+  const mine = ranked.find((r) => r.userId === user.id);
+  const returned = mine && !selfInTop ? [...top, mine] : top;
+
+  const rows: ContestLeaderboardRow[] = returned.map((r) => ({
+    ...r,
+    handle: handles.get(r.userId) ?? null,
+    isSelf: r.userId === user.id,
+  }));
+
+  return { rows, poolSize: ranked.length };
+}
+
+export type MyContestStatus =
+  | { joined: false }
+  | {
+      joined: true;
+      qualifies: boolean;
+      rank: number | null;
+      poolSize: number;
+      criterionValue: number | null;
+      tradesCount: number;
+    };
+
+// GET /arena/competitions/{id}/me.
+export async function getMyContestStatus(id: string, user: { id: string }): Promise<MyContestStatus | null> {
+  const competition = await getPublishedContestById(id);
+  if (!competition) return null;
+
+  const entry = await getEntry(competition.id, user.id);
+  if (!entry) return { joined: false };
+
+  const ranked = await getContestRankingForDisplay(competition);
+  const mine = ranked.find((r) => r.userId === user.id);
+  if (mine) {
+    return {
+      joined: true,
+      qualifies: true,
+      rank: mine.rank,
+      poolSize: ranked.length,
+      criterionValue: mine.criterionValue,
+      tradesCount: mine.tradesCount,
+    };
+  }
+
+  // Joined, but not in the ranked list at all - doesn't meet
+  // minQualifyingTrades/minInvestedVm yet. Still reports their raw trade
+  // count so the app can show "3 of 5 trades needed", not a bare zero.
+  const qualifyingOrders = entry.joinedAt
+    ? await listQualifyingOrdersForEntry(
+        user.id,
+        competition.instrumentId,
+        entry.joinedAt,
+        competition.windowStart,
+        competition.windowEnd,
+      )
+    : [];
+  const metrics = computeContestEntryMetrics(qualifyingOrders);
+  return {
+    joined: true,
+    qualifies: false,
+    rank: null,
+    poolSize: ranked.length,
+    criterionValue: null,
+    tradesCount: metrics.tradesCount,
+  };
+}
+
+// POST /arena/competitions/{id}/join - free (owner decision): no cash/
+// ledger write at all, just a joinedAt stamp. Idempotent-ish the same way
+// enterCurrentCompetition is - a repeat call just returns the existing
+// entry, never an error; competition_entries' own unique index is the real
+// idempotency guarantee, not this check.
+export async function joinContest(
+  user: { id: string },
+  contestId: string,
+  meta: RequestMeta,
+  now: Date = new Date(),
+): Promise<CompetitionEntryRow> {
+  const competition = await getPublishedContestById(contestId);
+  if (!competition) throw new AppError("NOT_FOUND", "No such contest right now");
+
+  const existing = await getEntry(competition.id, user.id);
+  if (existing) return existing;
+
+  const entryWindowPct = competition.entryWindowPct ?? 100;
+  if (now > entryWindowDeadline(competition, entryWindowPct)) {
+    throw new AppError("COMPETITION_ENTRY_CLOSED", "Entry for this contest has closed");
+  }
+
+  const entry = await insertContestEntryIfNew(competition.id, user.id, now);
+  if (!entry) {
+    const raced = await getEntry(competition.id, user.id);
+    if (raced) return raced;
+    throw new AppError("COMPETITION_ENTRY_CLOSED", "Could not join this contest");
+  }
+
+  await logActivity({
+    actorType: "user",
+    actorId: user.id,
+    action: "contests.joined",
+    targetType: "competitions",
+    targetId: competition.id,
+    ip: meta.ip,
+    userAgent: meta.userAgent,
+  });
+  return entry;
+}
+
+// ============================================================================
+// --- Contests ('trade_tab' model) - arena-contests Phase 2: settlement ---
+//
+// Writes a contest's permanent leaderboard snapshot and pays VM/XP/badge
+// prizes exactly once (D26/D55 idempotency, same as every other settlement
+// in this codebase) - shared by an automated daily sweep (settleDueContests)
+// and a manual staff action (forceSettleContest), so the two paths can never
+// compute a different answer for the same contest.
+
+// Pure. IST date string -> the latest date on or before it that's a real
+// trading day (Mon-Fri, not a market_holidays row) - amendment (b): if a
+// contest's windowEnd falls on a weekend/holiday, settlement is anchored to
+// THAT prior day's close instead of (nonexistent) same-day data.
+//
+// Known, accepted limitation: no historical daily-close table exists
+// anywhere in this codebase, and Twelve Data's own candle endpoint has no
+// date-range parameter besides being display-only by owner decision 1 - so
+// "that day's close" is operationally the relay's live price, captured once
+// the sweep actually runs on/after that day's market close (see
+// isContestSettlementReady below). If the sweep is ever delayed past the
+// intended day, the captured price drifts from the true historical close -
+// the exact same limitation the sandbox model's settleOneCompetition already
+// accepts (see its own comment, above).
+function lastTradingDayIstDate(dateIst: string, holidayDates: ReadonlySet<string>): string {
+  let d = new Date(`${dateIst}T00:00:00Z`);
+  for (;;) {
+    const dayOfWeek = d.getUTCDay();
+    const dateStr = d.toISOString().slice(0, 10);
+    if (dayOfWeek !== 0 && dayOfWeek !== 6 && !holidayDates.has(dateStr)) return dateStr;
+    d = new Date(d.getTime() - 24 * 60 * 60 * 1000);
+  }
+}
+
+// Same 15:30 IST close src/server/market/hours.ts's MARKET_CLOSE_MINUTES
+// uses - not imported from there (that constant is private to the module)
+// to avoid exporting a market-hours internal just for this one read-only use.
+const MARKET_CLOSE_MINUTES_FROM_MIDNIGHT = 15 * 60 + 30;
+
+// Pure. The UTC instant of 15:30 IST on the given IST calendar date.
+function marketCloseUtcForIstDate(dateIst: string): Date {
+  return new Date(
+    istDateStartUtc(new Date(`${dateIst}T00:00:00Z`)).getTime() + MARKET_CLOSE_MINUTES_FROM_MIDNIGHT * 60_000,
+  );
+}
+
+// Pure (given now/holidayDates). A contest already past its windowEnd (the
+// caller's own filter, listPublishedContestsPastWindowEnd) is only actually
+// ready once the effective last trading day's market close has passed -
+// guards the edge case where windowEnd itself falls during trading hours on
+// a real trading day, which would otherwise capture an intraday price as
+// the "closing" one.
+export function isContestSettlementReady(
+  competition: Pick<CompetitionRow, "windowEnd">,
+  holidayDates: ReadonlySet<string>,
+  now: Date,
+): boolean {
+  if (now < competition.windowEnd) return false;
+  const effectiveDay = lastTradingDayIstDate(istDateString(competition.windowEnd), holidayDates);
+  return now >= marketCloseUtcForIstDate(effectiveDay);
+}
+
+export type ContestPrizeAward = {
+  userId: string;
+  rank: number;
+  vmAwarded: number;
+  xpAwarded: number;
+  badgeId: string | null;
+  roiPctBasisPoints: number | null;
+  criterionValueScaled: number | null;
+};
+
+// Pure. criterionValue is guaranteed non-null for every entry
+// computeContestRanking ever returns (it filters out a null-criterion entry
+// before ranking - see that function's own comment above), so every award
+// built here always has a real number to store.
+export function buildContestPrizeAwards(
+  ranked: RankedContestEntry[],
+  prizes: CompetitionRow["prizes"],
+  criterion: ContestCriterion,
+  vmMultiplier: number,
+): ContestPrizeAward[] {
+  const awards: ContestPrizeAward[] = [];
+  for (const r of ranked) {
+    const band = prizes.find((p) => r.rank >= p.rankFrom && r.rank <= p.rankTo);
+    if (!band) continue; // ranked, but outside every prize band - nothing to pay
+    awards.push({
+      userId: r.userId,
+      rank: r.rank,
+      vmAwarded: Math.round(band.vmAmount * vmMultiplier),
+      xpAwarded: band.xpAmount ?? 0, // never multiplied - the VM issuance multiplier is VM-only
+      badgeId: band.badgeId,
+      roiPctBasisPoints: criterion === "roi_pct" ? r.criterionValue : null,
+      criterionValueScaled: criterion === "roi_pct" ? null : r.criterionValue,
+    });
+  }
+  return awards;
+}
+
+// The shared settlement core - writes the permanent snapshot, pays every
+// ranked+prized entry (VM, XP, badge), and marks the contest settled with
+// the price actually used, all inside one transaction with the same
+// lock-then-check-settledAt idempotency guard every settlement in this
+// codebase uses (never a bare optimistic UPDATE - see
+// lockCompetitionForSettlement's own comment, repo.ts). Returns false if a
+// concurrent/prior run already settled this contest - the caller treats
+// that as "nothing to do", never an error.
+async function applyContestSettlement(
+  competition: CompetitionRow,
+  ranked: RankedContestEntry[],
+  markPricePaise: number,
+  now: Date,
+): Promise<boolean> {
+  const criterion = competition.criterion as ContestCriterion;
+  const multiplier = await getVmIssuanceMultiplier();
+  const awards = buildContestPrizeAwards(ranked, competition.prizes, criterion, multiplier);
+
+  return db.transaction(async (tx) => {
+    const locked = await lockCompetitionForSettlement(tx, competition.id);
+    if (!locked || locked.settledAt) return false;
+
+    const claimed = await markContestSettledWithClosingPrice(tx, competition.id, markPricePaise, now);
+    if (!claimed) return false; // lost a race between the lock above and here
+
+    const rankings: ContestLeaderboardSnapshotRanking[] = ranked.map((r) => ({
+      userId: r.userId,
+      rank: r.rank,
+      criterionValueScaled: r.criterionValue,
+      tradesCount: r.metrics.tradesCount,
+      avgBuyPricePaise: r.metrics.avgBuyPricePaise,
+      bestTradePct: r.metrics.bestTradePct,
+      winRatePct: r.metrics.winRatePct,
+      avgHoldHours: r.metrics.avgHoldHours,
+    }));
+    await insertContestLeaderboardSnapshotIfNew(competition.id, rankings, tx);
+
+    for (const award of awards) {
+      const prize = await insertCompetitionPrizeIfNew(tx, {
+        competitionId: competition.id,
+        userId: award.userId,
+        rank: award.rank,
+        endingValuePaise: null,
+        roiPctBasisPoints: award.roiPctBasisPoints,
+        vmAwarded: award.vmAwarded,
+        badgeId: award.badgeId,
+        xpAwarded: award.xpAwarded,
+        criterionValueScaled: award.criterionValueScaled,
+      });
+      if (!prize) continue; // already paid (inner idempotency gate)
+
+      if (award.vmAwarded > 0) {
+        await insertVmoneyLedgerEntryIfNew(tx, {
+          userId: award.userId,
+          amountPaise: award.vmAwarded * VM_TO_LEDGER_PAISE,
+          sourceType: "competition_prize",
+          sourceId: prize.id,
+          ruleId: null,
+          multiplierApplied: multiplier,
+          reason: `Contest rank #${award.rank} prize`,
+        });
+      }
+      if (award.xpAwarded > 0) {
+        await insertXpEventIfNew(tx, {
+          userId: award.userId,
+          sourceType: "competition_prize",
+          sourceId: prize.id,
+          ruleId: null,
+          reason: `Contest rank #${award.rank} prize`,
+          amount: award.xpAwarded,
+        });
+      }
+      if (award.badgeId) {
+        await insertUserBadgeIfAbsent(award.userId, award.badgeId, tx);
+      }
+    }
+    return true;
+  });
+}
+
+// Owner decision (arena-contests Phase 2 fix): the relay was never built,
+// and even once it is, its keys expire after 120s (D40) - a contest's
+// settlement price can never come from it (unlike a live order's execution
+// price, which still must, trading-rules skill). The earlier "no Twelve
+// Data in money paths" decision (owner decision 1) covered ORDER EXECUTION
+// only; a one-time closing price at settlement is the owner's explicit,
+// narrow exception - via a direct provider call that bypasses the display
+// cache entirely (never getCachedQuote/getCachedCandles, src/server/
+// market/cache.ts).
+const SETTLEMENT_DAILY_CANDLE_LOOKBACK = 10;
+
+// Pure. Twelve Data's 1day bars come back with a plain calendar date
+// (no intraday time), so istDateString(c.timestamp) reads back the exact
+// trading day the bar represents - the same technique isContestSettlementReady
+// already uses to compare `now` against a trading day.
+function findDailyCloseForTradingDay(candles: Candle[], tradingDayIstDate: string): Candle | null {
+  return candles.find((c) => istDateString(c.timestamp) === tradingDayIstDate) ?? null;
+}
+
+type ContestSettlementSkipReason = "mock_provider_in_production" | "price_fetch_failed" | "missing_closing_bar";
+
+// A permanent, queryable record of WHY an auto-settlement attempt didn't
+// happen - console.warn alone (the sandbox model's own pattern) isn't
+// enough here, since the admin Contests page needs to show staff the actual
+// reason, not just "unsettled since <date>" (owner's explicit ask). Read
+// back by getLatestContestSettlementSkipReason (repo.ts) for that badge.
+async function logContestSettlementSkipped(
+  competitionId: string,
+  reason: ContestSettlementSkipReason,
+  detail: Record<string, unknown>,
+): Promise<void> {
+  console.warn(`[contests.settlement_skipped] competitionId=${competitionId} reason=${reason} ${JSON.stringify(detail)}`);
+  await logActivity({
+    actorType: "system",
+    action: "contests.settlement_skipped",
+    targetType: "competitions",
+    targetId: competitionId,
+    metadata: { reason, ...detail },
+  });
+}
+
+// Auto path. Ranking is computed OUTSIDE the transaction: safe because
+// nothing that feeds it can still change by this point (joining closes
+// at/before windowEnd, and any order's filledAt must be < windowEnd to
+// qualify - see listQualifyingOrdersForEntry) - only settledAt itself can
+// race, which the lock inside applyContestSettlement already guards.
+async function settleOneContest(
+  competition: CompetitionRow,
+  now: Date,
+  holidayDates: ReadonlySet<string>,
+): Promise<boolean> {
+  if (!isContestSettlementReady(competition, holidayDates, now)) return false;
+
+  // A real production deployment must never settle real money/XP against
+  // the Mock provider's fabricated prices - this is the one guard that
+  // doesn't need a network call to evaluate, so it runs before the
+  // instrument lookup/candle fetch.
+  if (getMarketDataProviderKind() === "mock" && isRealProductionDeployment()) {
+    await logContestSettlementSkipped(competition.id, "mock_provider_in_production", {});
+    return false;
+  }
+
+  const instrument = await getInstrumentById(competition.instrumentId);
+  if (!instrument) return false; // shouldn't happen - the FK guarantees it exists
+
+  const effectiveDay = lastTradingDayIstDate(istDateString(competition.windowEnd), holidayDates);
+
+  // ClosingPriceProvider chain (arena-contests Phase 3, owner-approved):
+  // (1) our own future market service, tried first - returns null on ANY
+  // failure (unset, timeout, non-200, bad schema; see
+  // market-service-client.ts), never throws, so it can only ever help, not
+  // introduce a new way to skip settlement; (2) the existing Twelve Data
+  // daily-candle path below, UNCHANGED from the Phase 2 fix - same two
+  // logged skip reasons, same detail shape; (3) neither: already handled by
+  // those same two logContestSettlementSkipped calls (console.warn, a
+  // permanent activity_logs row, the admin "Unsettled" badge + reason, and
+  // manual force-settle) - there is no separate "none" branch to add.
+  let closePaise: number;
+  let priceSource: "market_service" | "twelvedata_daily_candle";
+
+  const fromService = await getMarketServiceClosingPrice(instrument.symbol, instrument.exchange, effectiveDay);
+  if (fromService) {
+    closePaise = fromService.closePaise;
+    priceSource = "market_service";
+  } else {
+    let candles: Candle[];
+    try {
+      candles = await getMarketDataProvider().getDailyCandles(
+        instrument.symbol,
+        instrument.exchange,
+        SETTLEMENT_DAILY_CANDLE_LOOKBACK,
+      );
+    } catch (err) {
+      await logContestSettlementSkipped(competition.id, "price_fetch_failed", {
+        symbol: instrument.symbol,
+        exchange: instrument.exchange,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    }
+
+    const bar = findDailyCloseForTradingDay(candles, effectiveDay);
+    if (!bar) {
+      await logContestSettlementSkipped(competition.id, "missing_closing_bar", {
+        symbol: instrument.symbol,
+        exchange: instrument.exchange,
+        effectiveDay,
+      });
+      return false;
+    }
+    closePaise = bar.closePaise;
+    priceSource = "twelvedata_daily_candle";
+  }
+
+  const ranked = await computeContestRanking(competition, closePaise);
+  const didSettle = await applyContestSettlement(competition, ranked, closePaise, now);
+  if (didSettle) {
+    await logActivity({
+      actorType: "system",
+      action: "contests.settled",
+      targetType: "competitions",
+      targetId: competition.id,
+      // priceSource records which leg of the chain actually supplied the
+      // price - existing readers of settlementClosingPricePaise/
+      // settlementBarDate are unaffected, this is an additive metadata key.
+      metadata: { settlementClosingPricePaise: closePaise, settlementBarDate: effectiveDay, priceSource },
+    });
+  }
+  return didSettle;
+}
+
+// The daily sweep's entry point (Inngest, same cadence as
+// settleDueCompetitions) - lists every due, unsettled trade_tab contest and
+// settles whichever have actually cleared their own effective last trading
+// day's close; the rest are skipped and retried on the next run.
+export async function settleDueContests(now: Date = new Date()): Promise<{ settled: number; skipped: number }> {
+  const due = await listPublishedContestsPastWindowEnd(now);
+  if (due.length === 0) return { settled: 0, skipped: 0 };
+
+  const holidayRows = await listMarketHolidays();
+  const holidayDates = new Set(holidayRows.map((h) => h.date));
+
+  let settled = 0;
+  let skipped = 0;
+  for (const competition of due) {
+    try {
+      const didSettle = await settleOneContest(competition, now, holidayDates);
+      if (didSettle) settled++;
+      else skipped++;
+    } catch (err) {
+      logInternalError(
+        "contests.settlement_failed",
+        new Error(`competitionId=${competition.id}: ${err instanceof Error ? err.message : String(err)}`),
+      );
+      skipped++;
+    }
+  }
+  return { settled, skipped };
+}
+
+// Manual force-settle (admin, competition.edit) - staff supplies the closing
+// price directly (e.g. the relay never had one, or staff needs to settle
+// ahead of the sweep). Reuses the exact same ranking/payout path as the
+// automated sweep (applyContestSettlement) - the only difference is where
+// the price comes from, and that this path logs the staff actor + the price
+// used (owner decision, Phase 1 plan item 5).
+export async function forceSettleContest(
+  actor: { id: string },
+  contestId: string,
+  settlementClosingPricePaise: number,
+  meta: RequestMeta,
+  now: Date = new Date(),
+): Promise<CompetitionRow> {
+  const competition = await getCompetitionById(contestId);
+  if (!competition) throw new AppError("NOT_FOUND", "Contest not found");
+  if (competition.model !== "trade_tab") throw new AppError("VALIDATION_FAILED", "Not a trade_tab contest");
+  if (competition.status !== "published") throw new AppError("VALIDATION_FAILED", "Contest is not published yet");
+  if (competition.settledAt) throw new AppError("VALIDATION_FAILED", "Contest is already settled");
+
+  const ranked = await computeContestRanking(competition, settlementClosingPricePaise);
+  const didSettle = await applyContestSettlement(competition, ranked, settlementClosingPricePaise, now);
+  if (!didSettle) throw new AppError("VALIDATION_FAILED", "Contest was already settled by a concurrent request");
+
+  await logActivity({
+    actorType: "staff",
+    actorId: actor.id,
+    action: "contests.force_settled",
+    targetType: "competitions",
+    targetId: contestId,
+    metadata: { settlementClosingPricePaise },
+    ip: meta.ip,
+    userAgent: meta.userAgent,
+  });
+
+  const updated = await getCompetitionById(contestId);
+  return updated!;
+}
+
+// arena-contests Phase 2 fix: the admin Contests page's "unsettled" badge
+// reason - read-only, no live network/price check (same non-committal-at-
+// render-time posture as the sandbox model's getUnsettledCompetitionReasons
+// above). "pending" means no settlement attempt has been logged yet (e.g.
+// today's sweep hasn't run, or the contest isn't settlement-ready yet) -
+// distinct from an actual logged failure reason.
+export type ContestUnsettledReason =
+  | "mock_provider_in_production"
+  | "price_fetch_failed"
+  | "missing_closing_bar"
+  | "pending";
+
+export async function getUnsettledContestReasons(contestIds: string[]): Promise<Map<string, ContestUnsettledReason>> {
+  const result = new Map<string, ContestUnsettledReason>();
+  for (const id of contestIds) {
+    const latest = await getLatestContestSettlementSkipReason(id);
+    result.set(id, (latest?.reason as ContestUnsettledReason | undefined) ?? "pending");
   }
   return result;
 }

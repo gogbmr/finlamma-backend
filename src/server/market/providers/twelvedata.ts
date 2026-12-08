@@ -105,12 +105,24 @@ export class TwelveDataProvider implements MarketDataProvider {
   }
 
   async getCandles(symbol: string, exchange: string, timeframe: MarketTimeframe): Promise<Candle[]> {
+    const { interval, outputsize } = TIMEFRAME_TO_TWELVEDATA_PARAMS[timeframe];
+    return this.fetchTimeSeries(symbol, exchange, interval, outputsize);
+  }
+
+  // Settlement-only - see MarketDataProvider.getDailyCandles' own comment
+  // (types.ts). Always interval=1day, never one of getCandles' timeframe
+  // mappings (even though "1M" happens to also be 1day today) - the two
+  // must be able to change independently.
+  async getDailyCandles(symbol: string, exchange: string, count: number): Promise<Candle[]> {
+    return this.fetchTimeSeries(symbol, exchange, "1day", count);
+  }
+
+  private async fetchTimeSeries(symbol: string, exchange: string, interval: string, outputsize: number): Promise<Candle[]> {
     const apiKey = getApiKey();
     if (!apiKey) {
       throw new AppError("SERVICE_UNAVAILABLE", "Market data is not configured");
     }
 
-    const { interval, outputsize } = TIMEFRAME_TO_TWELVEDATA_PARAMS[timeframe];
     const url =
       `${BASE_URL}/time_series?symbol=${encodeURIComponent(symbol)}&exchange=${encodeURIComponent(exchange)}` +
       `&interval=${interval}&outputsize=${outputsize}&apikey=${apiKey}`;

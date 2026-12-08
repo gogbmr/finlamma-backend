@@ -121,8 +121,8 @@ export default async function CompetitionsPage({
       <div className="space-y-3">
         <div className={glassPanel("px-5 py-4")}>
           <PageHeader
-            breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Competitions" }]}
-            title="Monthly Competition"
+            breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Legacy sandbox competitions" }]}
+            title="Legacy sandbox competitions"
           />
         </div>
 

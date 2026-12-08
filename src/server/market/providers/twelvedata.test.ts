@@ -103,3 +103,50 @@ describe("TwelveDataProvider.getCandles", () => {
     expect(candles).toEqual([]);
   });
 });
+
+// arena-contests Phase 2 fix: settlement-only, bypasses the display cache -
+// always interval=1day, with the caller's own count as outputsize, never
+// one of getCandles' timeframe mappings (even though "1M" happens to also
+// be 1day today - the two must change independently, see types.ts's comment).
+describe("TwelveDataProvider.getDailyCandles", () => {
+  it("requests interval=1day with the given count as outputsize", async () => {
+    mockFetchOnce({ status: "ok", values: [] });
+
+    await new TwelveDataProvider().getDailyCandles("RELIANCE", "NSE", 10);
+
+    const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0] as string;
+    expect(url).toContain("interval=1day");
+    expect(url).toContain("outputsize=10");
+  });
+
+  it("normalizes vendor candles to oldest-first with exact paise, same as getCandles", async () => {
+    mockFetchOnce({
+      status: "ok",
+      values: [
+        { datetime: "2026-10-19", open: "2840.00", high: "2850.00", low: "2830.00", close: "2845.00", volume: "100" },
+        { datetime: "2026-10-17", open: "2830.00", high: "2840.00", low: "2820.00", close: "2835.00", volume: "90" },
+      ],
+    });
+
+    const candles = await new TwelveDataProvider().getDailyCandles("RELIANCE", "NSE", 10);
+
+    expect(candles.map((c) => c.timestamp.toISOString().slice(0, 10))).toEqual(["2026-10-17", "2026-10-19"]);
+    expect(candles[1]).toMatchObject({ closePaise: 284500 });
+  });
+
+  it("returns an empty array (not a throw) when the vendor reports an error status", async () => {
+    mockFetchOnce({ status: "error", code: 400, message: "symbol not found" });
+
+    const candles = await new TwelveDataProvider().getDailyCandles("NOPE", "NSE", 10);
+
+    expect(candles).toEqual([]);
+  });
+
+  it("wraps a network failure as SERVICE_UNAVAILABLE, never a raw throw", async () => {
+    (global.fetch as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("network down"));
+
+    await expect(new TwelveDataProvider().getDailyCandles("RELIANCE", "NSE", 10)).rejects.toMatchObject({
+      code: "SERVICE_UNAVAILABLE",
+    });
+  });
+});

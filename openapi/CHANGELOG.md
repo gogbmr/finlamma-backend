@@ -2,6 +2,43 @@
 
 Plain-English record of what changed in `openapi/openapi.json`, published via `/publish-contract`.
 
+## 2026-12-08 — v2.15.0
+
+Minor bump: additive only - 5 new endpoints, nothing removed, nothing changed type/required-ness
+on an existing field. An old app build keeps working unchanged (the 5 legacy endpoints it already
+calls are now marked deprecated but still fully functional). Branch `arena-contests`.
+
+**New: trade_tab contests** - a learner can now join an admin-run contest that's ranked on their
+own REAL Trade-tab orders (never a separate sandboxed balance), with multiple contests able to run
+at once.
+- `GET /api/v1/arena/competitions` - list published contests (active/upcoming/ended), each with the
+  caller's own join status and rank if already entered.
+- `GET /api/v1/arena/competitions/{id}` - full detail: prizes, rules, qualifying-trade/invested-VM
+  minimums, entry-window deadline, settlement closing price once settled.
+- `POST /api/v1/arena/competitions/{id}/join` - join (idempotent - re-joining just returns the
+  existing entry, never an error).
+- `GET /api/v1/arena/competitions/{id}/leaderboard` - live ranking (top 50 + the caller's own row
+  if outside that window), each row's tradesCount/avgBuyPricePaise/bestTradePct/winRatePct/
+  avgHoldHours from a FIFO replay of that entry's own qualifying orders.
+- `GET /api/v1/arena/competitions/{id}/me` - the caller's own rank/criterion value/qualifying
+  status in this specific contest.
+
+**Deprecated: the legacy single-sandbox-balance competition model** - still fully functional, each
+endpoint's description now says exactly what replaces it:
+- `GET /api/v1/arena/competitions/current` -> `GET /api/v1/arena/competitions`
+- `POST /api/v1/arena/competitions/current/enter` -> `POST /api/v1/arena/competitions/{id}/join`
+- `GET /api/v1/arena/competitions/current/me` -> `GET /api/v1/arena/competitions/{id}/me`
+- `GET /api/v1/arena/competitions/current/leaderboard` ->
+  `GET /api/v1/arena/competitions/{id}/leaderboard`
+- `POST /api/v1/arena/competitions/current/trades` - no direct replacement; a trade_tab contest
+  ranks on orders placed normally via `POST /trade/orders`, never a separate sandboxed trade call.
+
+**Not an API change, documented for context**: contest settlement's closing price now tries our
+own future market service first (`docs/MARKET_SERVICE_CONTRACT.md`), before falling back to the
+existing Twelve Data daily-candle path - both env vars are optional and unset today, so this has
+zero effect until that service is actually built and deployed. Nothing in this contract depends on
+it; no request/response shape changed.
+
 ## 2026-12-07 — v2.14.0
 
 Minor bump: additive only, nothing removed or changed type/required-ness on an existing field - an

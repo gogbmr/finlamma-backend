@@ -49,6 +49,13 @@ whenever a staff member is about to turn `enabledForEveryone` on - remove the wa
     whether this needs an image-moderation step before `usePublisherPhotos` can ever default to
     or stay on in production**, not just an assumption that publisher photos are safe because the
     story text was checked.
+- **Relay/market service: decide delivery model** (arena-contests Phase 3, 2026-12-08). The future
+  market service (`docs/MARKET_SERVICE_CONTRACT.md`, `src/server/market/market-service-client.ts`)
+  is specified and hooked into contest settlement's closing-price chain, but delivery for the
+  *Trade round*'s live pricing need (`GET /v1/quote`) is still open: a relay-style always-on feed
+  (the existing `finlamma-market-relay` plan, D5/D6/D40) vs. a delayed-fill batch model. **Decide
+  this in the Trade round**, not before - nothing in the current contract or hookup assumes either
+  answer.
 
 ## 2026-11-19 — Lessons admin page: view/edit/delete icons, dropdown filters, delete capability added
 
