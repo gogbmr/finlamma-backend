@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Finlamma API",
-    "version": "2.14.0",
+    "version": "2.15.0",
     "description": "REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints."
   },
   "components": {
@@ -17770,10 +17770,11 @@
     "/api/v1/arena/competitions/current": {
       "get": {
         "summary": "Get the current Monthly Competition (AR-14)",
-        "description": "The competition hero card: name, instrument (symbol/exchange/display name - pass `symbol` to GET /trade/instruments/{symbol} for a live quote), virtual capital (a non-convertible sandbox balance - docs/ARCHITECTURE.md D57, never V Money), window, days left, prize bands, prizePoolVm (the bands' total, virtual V Money only), rules text, and the enforced limits (`maxTrades`, `minQualifyingTrades`, `entryClosesAt`) - the same settings_kv values trade placement, settlement and the entry-window check actually use, not a second hardcoded copy. `serverNow` lets the app render a drift-free countdown against `windowEnd`/`entryClosesAt`. Null when no competition is currently published and within its window - the app should show an empty state, not an error. Live LTP/% change isn't included here - use GET /trade/instruments/{symbol} for that.",
+        "description": "The competition hero card: name, instrument (symbol/exchange/display name - pass `symbol` to GET /trade/instruments/{symbol} for a live quote), virtual capital (a non-convertible sandbox balance - docs/ARCHITECTURE.md D57, never V Money), window, days left, prize bands, prizePoolVm (the bands' total, virtual V Money only), rules text, and the enforced limits (`maxTrades`, `minQualifyingTrades`, `entryClosesAt`) - the same settings_kv values trade placement, settlement and the entry-window check actually use, not a second hardcoded copy. `serverNow` lets the app render a drift-free countdown against `windowEnd`/`entryClosesAt`. Null when no competition is currently published and within its window - the app should show an empty state, not an error. Live LTP/% change isn't included here - use GET /trade/instruments/{symbol} for that.\n\nDeprecated (arena-contests): this is the legacy, single-sandbox-balance competition model. New work should use GET /arena/competitions instead, which ranks on the learner's own real Trade-tab orders and supports multiple simultaneous admin-run contests.",
         "tags": [
           "Arena"
         ],
+        "deprecated": true,
         "security": [
           {
             "bearerAuth": []
@@ -17880,6 +17881,11 @@
                                 "type": "integer",
                                 "minimum": 0,
                                 "maximum": 10000
+                              },
+                              "xpAmount": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 2000
                               },
                               "badgeId": {
                                 "type": [
@@ -18018,10 +18024,11 @@
     "/api/v1/arena/competitions/current/enter": {
       "post": {
         "summary": "Enter the current Monthly Competition (AR-14)",
-        "description": "Creates the caller's entry, seeded with the competition's virtual capital (never V Money - docs/ARCHITECTURE.md D57). Calling this again after already entering just returns the existing entry, not an error. Requires trading to already be unlocked, and only accepts entries within the first part of the competition's window (docs/ARCHITECTURE.md D59, settings_kv-tunable) - closes a late-entry-lucky-trade gap.",
+        "description": "Creates the caller's entry, seeded with the competition's virtual capital (never V Money - docs/ARCHITECTURE.md D57). Calling this again after already entering just returns the existing entry, not an error. Requires trading to already be unlocked, and only accepts entries within the first part of the competition's window (docs/ARCHITECTURE.md D59, settings_kv-tunable) - closes a late-entry-lucky-trade gap.\n\nDeprecated (arena-contests): use POST /arena/competitions/{id}/join instead.",
         "tags": [
           "Arena"
         ],
+        "deprecated": true,
         "security": [
           {
             "bearerAuth": []
@@ -18145,10 +18152,11 @@
     "/api/v1/arena/competitions/current/trades": {
       "post": {
         "summary": "Place a trade inside the current Monthly Competition (AR-14)",
-        "description": "MARKET-only, whole shares, against the competition's single fixed instrument and the caller's own isolated entry - never the real order book, `holdings` or `vmoney_ledger` (docs/ARCHITECTURE.md D57). Requires an Idempotency-Key header, same convention as real orders. Rejected the same way a real order is for market/symbol halts, a paused feed, a closed market, or a stale/unavailable price (never a different, looser price path for the sandbox) - plus a competition-specific max-trades limit (settings_kv, default 10).",
+        "description": "MARKET-only, whole shares, against the competition's single fixed instrument and the caller's own isolated entry - never the real order book, `holdings` or `vmoney_ledger` (docs/ARCHITECTURE.md D57). Requires an Idempotency-Key header, same convention as real orders. Rejected the same way a real order is for market/symbol halts, a paused feed, a closed market, or a stale/unavailable price (never a different, looser price path for the sandbox) - plus a competition-specific max-trades limit (settings_kv, default 10).\n\nDeprecated (arena-contests): this 'sandbox' model has no direct replacement endpoint - a trade_tab contest (GET /arena/competitions) is ranked on the learner's own REAL orders, placed normally via POST /trade/orders, never a separate sandboxed trade call.",
         "tags": [
           "Arena"
         ],
+        "deprecated": true,
         "security": [
           {
             "bearerAuth": []
@@ -18361,10 +18369,11 @@
       },
       "get": {
         "summary": "My own trades in the current Monthly Competition (app ask A11)",
-        "description": "Same semantics as GET /trade/orders?idempotencyKey= - cursor-paginated newest first, scoped to the caller's own entry in the currently active competition. `idempotencyKey` lets the app resolve an \"outcome unknown\" trade attempt by looking up the exact key it sent; a guessed key can never surface another learner's trade.",
+        "description": "Same semantics as GET /trade/orders?idempotencyKey= - cursor-paginated newest first, scoped to the caller's own entry in the currently active competition. `idempotencyKey` lets the app resolve an \"outcome unknown\" trade attempt by looking up the exact key it sent; a guessed key can never surface another learner's trade.\n\nDeprecated (arena-contests): a trade_tab contest has no equivalent trade-listing endpoint - use GET /trade/orders for the learner's real order history, and GET /arena/competitions/{id}/me for this contest's own derived stats.",
         "tags": [
           "Arena"
         ],
+        "deprecated": true,
         "security": [
           {
             "bearerAuth": []
@@ -18538,10 +18547,11 @@
     "/api/v1/arena/competitions/current/me": {
       "get": {
         "summary": "Get my status in the current Monthly Competition (AR-15)",
-        "description": "The \"You\" rank card - live rank/ROI% among every entrant, computed the instant it's requested (never a cached snapshot - a competition is a single ongoing event, not a recurring weekly cycle like Arena leagues). `entered: false` if the caller hasn't entered yet; `data: null` if there's no active competition at all right now. ROI% is computed against the FULL starting capital, never just the deployed cost basis.",
+        "description": "The \"You\" rank card - live rank/ROI% among every entrant, computed the instant it's requested (never a cached snapshot - a competition is a single ongoing event, not a recurring weekly cycle like Arena leagues). `entered: false` if the caller hasn't entered yet; `data: null` if there's no active competition at all right now. ROI% is computed against the FULL starting capital, never just the deployed cost basis.\n\nDeprecated (arena-contests): use GET /arena/competitions/{id}/me instead.",
         "tags": [
           "Arena"
         ],
+        "deprecated": true,
         "security": [
           {
             "bearerAuth": []
@@ -18670,10 +18680,11 @@
     "/api/v1/arena/competitions/current/leaderboard": {
       "get": {
         "summary": "Get the current Monthly Competition's ranked board (AR-16)",
-        "description": "Every entrant ranked live by ROI% (top 50, plus the caller's own row if they'd otherwise fall outside that window - same shape as GET /arena/leaderboard). The handle only (D73). Each row also carries tradesCount/avgBuyPricePaise/bestTradePct/winRatePct/avgHoldHours, derived from a FIFO replay of that entry's own trades (a separate, display-only cost basis from the weighted-average one ROI/settlement actually use) - null wherever there's nothing to compute yet. Null when there's no active competition right now.",
+        "description": "Every entrant ranked live by ROI% (top 50, plus the caller's own row if they'd otherwise fall outside that window - same shape as GET /arena/leaderboard). The handle only (D73). Each row also carries tradesCount/avgBuyPricePaise/bestTradePct/winRatePct/avgHoldHours, derived from a FIFO replay of that entry's own trades (a separate, display-only cost basis from the weighted-average one ROI/settlement actually use) - null wherever there's nothing to compute yet. Null when there's no active competition right now.\n\nDeprecated (arena-contests): use GET /arena/competitions/{id}/leaderboard instead.",
         "tags": [
           "Arena"
         ],
+        "deprecated": true,
         "security": [
           {
             "bearerAuth": []
@@ -18838,6 +18849,1093 @@
                   "error": {
                     "code": "FORBIDDEN",
                     "message": "Complete onboarding before using this feature"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/arena/competitions": {
+      "get": {
+        "summary": "List Trade-tab contests (arena-contests)",
+        "description": "Admin-run contests ranked on the learner's own real Trade-tab orders (CLAUDE.md rule 3's canonical orders/holdings), not an isolated sandbox balance - the separate, legacy 'sandbox' model behind GET /arena/competitions/current* never appears here. Viewable by anyone, joined or not. Pass `status` to filter to just active/upcoming/ended contests, or omit it to get every published one. Each item includes the caller's own rank/criterionValue only once they've actually joined - see POST .../join.",
+        "tags": [
+          "Arena"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "active",
+                "upcoming",
+                "ended"
+              ],
+              "description": "Filter to contests currently in this state. Omit for all."
+            },
+            "required": false,
+            "description": "Filter to contests currently in this state. Omit for all.",
+            "name": "status",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every published trade_tab contest matching the filter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "name": {
+                            "type": "object",
+                            "properties": {
+                              "en": {
+                                "type": "string"
+                              },
+                              "hi": {
+                                "type": "string"
+                              },
+                              "hx": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "en",
+                              "hi",
+                              "hx"
+                            ]
+                          },
+                          "instrument": {
+                            "type": "object",
+                            "properties": {
+                              "symbol": {
+                                "type": "string",
+                                "example": "RELIANCE",
+                                "description": "Pass this to GET /trade/instruments/{symbol} to fetch a live quote for this competition's instrument."
+                              },
+                              "exchange": {
+                                "type": "string",
+                                "example": "NSE"
+                              },
+                              "name": {
+                                "type": "string",
+                                "example": "Reliance Industries Ltd",
+                                "description": "Display name."
+                              }
+                            },
+                            "required": [
+                              "symbol",
+                              "exchange",
+                              "name"
+                            ]
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "active",
+                              "upcoming",
+                              "ended"
+                            ]
+                          },
+                          "windowStart": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "windowEnd": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "endsAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "Same instant as windowEnd - included so the app's countdown code never has to branch on status."
+                          },
+                          "serverNow": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "The server's clock at response time - diff against endsAt for a drift-free countdown instead of trusting the device clock."
+                          },
+                          "criterion": {
+                            "type": "string",
+                            "enum": [
+                              "roi_pct",
+                              "win_rate_pct",
+                              "total_realized_profit"
+                            ],
+                            "description": "roi_pct: total P&L / total qualifying buy cost, in basis points (buy-cost-weighted - gameable by a learner who risks very little on a lucky trade; flagged to admins as a caveat, never enforced server-side). win_rate_pct: share of FIFO-matched sells that were profitable, x100. total_realized_profit: realized P&L only, in paise (ignores any still-open position at window end)."
+                          },
+                          "entriesCount": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "example": 128
+                          },
+                          "rewards": {
+                            "type": "object",
+                            "properties": {
+                              "bandCount": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "example": 3,
+                                "description": "Number of prize bands configured."
+                              },
+                              "topBandVmAmount": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "example": 5000
+                              },
+                              "topBandXpAmount": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "example": 500
+                              }
+                            },
+                            "required": [
+                              "bandCount",
+                              "topBandVmAmount",
+                              "topBandXpAmount"
+                            ]
+                          },
+                          "joined": {
+                            "type": "boolean"
+                          },
+                          "myRank": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "exclusiveMinimum": 0,
+                            "description": "Null until joined AND this entry clears minQualifyingTrades/minInvestedVm (see the detail endpoint)."
+                          },
+                          "myCriterionValue": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "description": "Scaled per this contest's own criterion - see ContestCriterionSchema."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "instrument",
+                          "status",
+                          "windowStart",
+                          "windowEnd",
+                          "endsAt",
+                          "serverNow",
+                          "criterion",
+                          "entriesCount",
+                          "rewards",
+                          "joined",
+                          "myRank",
+                          "myCriterionValue"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid status query parameter",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "status must be one of active, upcoming, ended"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "Sign-in required"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Onboarding, parental consent or legal acceptance is incomplete",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Complete onboarding before using this feature"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/arena/competitions/{id}": {
+      "get": {
+        "summary": "Get one Trade-tab contest's detail (arena-contests)",
+        "description": "Everything the list endpoint has, plus prizes, rules, the entry-window deadline and qualification settings (minQualifyingTrades/minInvestedVm - an entry needs both before it's ranked). settlementClosingPricePaise is set only once this contest has been settled. 404s for any id that isn't a published trade_tab contest.",
+        "tags": [
+          "Arena"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "The contest's id"
+            },
+            "required": true,
+            "description": "The contest's id",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The contest's detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "name": {
+                          "type": "object",
+                          "properties": {
+                            "en": {
+                              "type": "string"
+                            },
+                            "hi": {
+                              "type": "string"
+                            },
+                            "hx": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "en",
+                            "hi",
+                            "hx"
+                          ]
+                        },
+                        "instrument": {
+                          "type": "object",
+                          "properties": {
+                            "symbol": {
+                              "type": "string",
+                              "example": "RELIANCE",
+                              "description": "Pass this to GET /trade/instruments/{symbol} to fetch a live quote for this competition's instrument."
+                            },
+                            "exchange": {
+                              "type": "string",
+                              "example": "NSE"
+                            },
+                            "name": {
+                              "type": "string",
+                              "example": "Reliance Industries Ltd",
+                              "description": "Display name."
+                            }
+                          },
+                          "required": [
+                            "symbol",
+                            "exchange",
+                            "name"
+                          ]
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "active",
+                            "upcoming",
+                            "ended"
+                          ]
+                        },
+                        "windowStart": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "windowEnd": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "endsAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "Same instant as windowEnd - included so the app's countdown code never has to branch on status."
+                        },
+                        "serverNow": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "The server's clock at response time - diff against endsAt for a drift-free countdown instead of trusting the device clock."
+                        },
+                        "criterion": {
+                          "type": "string",
+                          "enum": [
+                            "roi_pct",
+                            "win_rate_pct",
+                            "total_realized_profit"
+                          ],
+                          "description": "roi_pct: total P&L / total qualifying buy cost, in basis points (buy-cost-weighted - gameable by a learner who risks very little on a lucky trade; flagged to admins as a caveat, never enforced server-side). win_rate_pct: share of FIFO-matched sells that were profitable, x100. total_realized_profit: realized P&L only, in paise (ignores any still-open position at window end)."
+                        },
+                        "entriesCount": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "example": 128
+                        },
+                        "rewards": {
+                          "type": "object",
+                          "properties": {
+                            "bandCount": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "example": 3,
+                              "description": "Number of prize bands configured."
+                            },
+                            "topBandVmAmount": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "example": 5000
+                            },
+                            "topBandXpAmount": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "example": 500
+                            }
+                          },
+                          "required": [
+                            "bandCount",
+                            "topBandVmAmount",
+                            "topBandXpAmount"
+                          ]
+                        },
+                        "joined": {
+                          "type": "boolean"
+                        },
+                        "myRank": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "exclusiveMinimum": 0,
+                          "description": "Null until joined AND this entry clears minQualifyingTrades/minInvestedVm (see the detail endpoint)."
+                        },
+                        "myCriterionValue": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "description": "Scaled per this contest's own criterion - see ContestCriterionSchema."
+                        },
+                        "prizes": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "rankFrom": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0
+                              },
+                              "rankTo": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0
+                              },
+                              "vmAmount": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 10000
+                              },
+                              "xpAmount": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 2000
+                              },
+                              "badgeId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "uuid"
+                              }
+                            },
+                            "required": [
+                              "rankFrom",
+                              "rankTo",
+                              "vmAmount",
+                              "badgeId"
+                            ]
+                          }
+                        },
+                        "rules": {
+                          "type": "object",
+                          "properties": {
+                            "en": {
+                              "type": "string"
+                            },
+                            "hi": {
+                              "type": "string"
+                            },
+                            "hx": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "en",
+                            "hi",
+                            "hx"
+                          ]
+                        },
+                        "minQualifyingTrades": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "example": 5,
+                          "description": "An entry needs at least this many qualifying FIFO-matched trades before it's ranked."
+                        },
+                        "minInvestedVm": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "example": 1000,
+                          "description": "In V Money, not paise - an entry's total qualifying buy cost must reach this before it's ranked (owner decision: curbs a 1-share, lucky-trade ROI game)."
+                        },
+                        "entryWindowPct": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 100
+                        },
+                        "entryClosesAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "Joining after this timestamp fails with COMPETITION_ENTRY_CLOSED."
+                        },
+                        "settlementClosingPricePaise": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "exclusiveMinimum": 0,
+                          "description": "Set only once this contest is settled - the last trading day's NSE close at or before windowEnd (falls back a day over a weekend/holiday)."
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "instrument",
+                        "status",
+                        "windowStart",
+                        "windowEnd",
+                        "endsAt",
+                        "serverNow",
+                        "criterion",
+                        "entriesCount",
+                        "rewards",
+                        "joined",
+                        "myRank",
+                        "myCriterionValue",
+                        "prizes",
+                        "rules",
+                        "minQualifyingTrades",
+                        "minInvestedVm",
+                        "entryWindowPct",
+                        "entryClosesAt",
+                        "settlementClosingPricePaise"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "Sign-in required"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Onboarding, parental consent or legal acceptance is incomplete",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Complete onboarding before using this feature"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No published trade_tab contest with this id",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "No such contest"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/arena/competitions/{id}/leaderboard": {
+      "get": {
+        "summary": "Get one Trade-tab contest's ranked board (arena-contests)",
+        "description": "Every qualifying entrant ranked by this contest's own criterion (top 50, plus the caller's own row if they'd otherwise fall outside that window - same shape as GET /arena/leaderboard). The handle only (D73). While the contest is active (or ended but not yet settled), the ranking is computed live from each entrant's own qualifying orders and cached for ~60s; once settled, it reads a permanent snapshot instead, so a settled contest's board never changes again. 404s for any id that isn't a published trade_tab contest.",
+        "tags": [
+          "Arena"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "The contest's id"
+            },
+            "required": true,
+            "description": "The contest's id",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The contest's leaderboard",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "rows": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "userId": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "rank": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0
+                              },
+                              "criterionValue": {
+                                "type": "integer",
+                                "description": "Scaled per the contest's own criterion (see ContestCriterionSchema) - can be negative for a losing entry."
+                              },
+                              "tradesCount": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "example": 6
+                              },
+                              "avgBuyPricePaise": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0,
+                                "example": 142050,
+                                "description": "Simple average fill price across every qualifying BUY. Null if it never bought."
+                              },
+                              "bestTradePct": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ],
+                                "example": 4.35,
+                                "description": "Best single sell's % gain vs. its own FIFO-matched buy cost. Null if it never sold."
+                              },
+                              "winRatePct": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ],
+                                "minimum": 0,
+                                "maximum": 100,
+                                "example": 66.67,
+                                "description": "Share of qualifying sells (FIFO-matched) that were profitable. Null if it never sold."
+                              },
+                              "avgHoldHours": {
+                                "type": [
+                                  "number",
+                                  "null"
+                                ],
+                                "minimum": 0,
+                                "example": 18.5,
+                                "description": "Qty-weighted average hours between a FIFO-matched buy and its sell. Null if it never sold."
+                              },
+                              "handle": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "en": {
+                                    "type": "string"
+                                  },
+                                  "hi": {
+                                    "type": "string"
+                                  },
+                                  "hx": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "en",
+                                  "hi",
+                                  "hx"
+                                ],
+                                "example": {
+                                  "en": "Smart Saver",
+                                  "hi": "समझदार बचतकर्ता",
+                                  "hx": "Smart Saver"
+                                },
+                                "description": "The learner's current peer-visible handle - staff-curated, never learner-authored (D73, docs/ARCHITECTURE.md). Replaces the old firstName+lastInitial display name everywhere another learner can see it."
+                              },
+                              "isSelf": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "userId",
+                              "rank",
+                              "criterionValue",
+                              "tradesCount",
+                              "avgBuyPricePaise",
+                              "bestTradePct",
+                              "winRatePct",
+                              "avgHoldHours",
+                              "handle",
+                              "isSelf"
+                            ]
+                          }
+                        },
+                        "poolSize": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "example": 128
+                        }
+                      },
+                      "required": [
+                        "rows",
+                        "poolSize"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "Sign-in required"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Onboarding, parental consent or legal acceptance is incomplete",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Complete onboarding before using this feature"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No published trade_tab contest with this id",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "No such contest"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/arena/competitions/{id}/me": {
+      "get": {
+        "summary": "Get my status in one Trade-tab contest (arena-contests)",
+        "description": "`joined: false` if the caller hasn't joined this contest. Otherwise, `qualifies` is false until the caller's own qualifying trades AND invested VM both clear this contest's minimums - `tradesCount` is still reported even before qualifying, so the app can show e.g. \"3 of 5 trades needed\" instead of a bare zero. 404s for any id that isn't a published trade_tab contest.",
+        "tags": [
+          "Arena"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "The contest's id"
+            },
+            "required": true,
+            "description": "The contest's id",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller's status in this contest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "joined": {
+                              "type": "boolean",
+                              "enum": [
+                                false
+                              ]
+                            }
+                          },
+                          "required": [
+                            "joined"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "joined": {
+                              "type": "boolean",
+                              "enum": [
+                                true
+                              ]
+                            },
+                            "qualifies": {
+                              "type": "boolean",
+                              "description": "False until this entry's own qualifying trades AND invested VM both clear the contest's minimums."
+                            },
+                            "rank": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "exclusiveMinimum": 0,
+                              "description": "Null until qualifies is true."
+                            },
+                            "poolSize": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "criterionValue": {
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            },
+                            "tradesCount": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "description": "This entry's own qualifying trade count, shown even before it qualifies (e.g. \"3 of 5 trades needed\")."
+                            }
+                          },
+                          "required": [
+                            "joined",
+                            "qualifies",
+                            "rank",
+                            "poolSize",
+                            "criterionValue",
+                            "tradesCount"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "Sign-in required"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Onboarding, parental consent or legal acceptance is incomplete",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Complete onboarding before using this feature"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No published trade_tab contest with this id",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "No such contest"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/arena/competitions/{id}/join": {
+      "post": {
+        "summary": "Join a Trade-tab contest (arena-contests)",
+        "description": "Free to join - no cash or V Money moves, just a joinedAt stamp. Only orders placed at or after joinedAt, and filled within the contest's own window, ever count toward this entry's ranking (an existing position opened before joining never qualifies). Calling this again after already joining just returns the existing entry, not an error - competition_entries' own unique index is the real idempotency guarantee. Only accepts joins within the contest's configured entry window (entryWindowPct, see the detail endpoint).",
+        "tags": [
+          "Arena"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "The contest's id"
+            },
+            "required": true,
+            "description": "The contest's id",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller's contest entry (new or existing)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "competitionId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "joinedAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "description": "The canonical join instant - only orders placed at or after this count toward ranking."
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "competitionId",
+                        "joinedAt"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "Sign-in required"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Onboarding, parental consent or legal acceptance is incomplete",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Complete onboarding before using this feature"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No published trade_tab contest with this id",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "No such contest right now"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The entry window for this contest has closed",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "COMPETITION_ENTRY_CLOSED",
+                    "message": "Entry for this contest has closed"
                   }
                 },
                 "schema": {
