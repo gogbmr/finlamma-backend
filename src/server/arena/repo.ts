@@ -284,9 +284,9 @@ export async function countBadgesForUserIds(userIds: string[]): Promise<Map<stri
 
 // arena-update Phase 1 item 3: "today XP" for the per-world Players
 // leaderboard only (GET /arena/worlds/{worldId}/leaderboard) - XP since IST
-// midnight, scoped to exactly the rows the caller is about to render (top 50
-// + self), never every member of the scope. A userId with zero XP today is
-// simply absent from the map; callers default a missing key to 0.
+// midnight, scoped to exactly the rows the caller is about to render (top
+// ARENA_TOP_N + self), never every member of the scope. A userId with zero
+// XP today is simply absent from the map; callers default a missing key to 0.
 export async function todayXpForUserIds(userIds: string[], todayStartUtc: Date): Promise<Map<string, number>> {
   if (userIds.length === 0) return new Map();
   const rows = await db

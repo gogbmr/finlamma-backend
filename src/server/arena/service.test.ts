@@ -253,7 +253,10 @@ describe("getLeaderboard", () => {
     expect(result.fallbackApplied).toBe(false);
     expect(result.notEnoughPlayers).toBe(false);
     expect(result.rows[0]).toMatchObject({ rank: 1, userId: "u24", xp: 24, isSelf: true });
-    expect(result.rows).toHaveLength(25);
+    // Owner decision (arena-contests player-list cap): at most ARENA_TOP_N
+    // (10) rows, even though the pool has 25 - the caller is already rank 1
+    // (within the top 10), so no extra self-append is needed here.
+    expect(result.rows).toHaveLength(10);
   });
 
   // arena-update Phase 1 item 3: badgeCount is batched for every visible
@@ -327,16 +330,19 @@ describe("getLeaderboard", () => {
     });
   });
 
-  it("caps returned rows at the top 50 but still surfaces the caller's own rank outside that window", async () => {
+  it("caps returned rows at the top 10 (owner decision) but still surfaces the caller's own rank/zone outside that window", async () => {
+    // Pool of 25, caller (u22) ranked #23 - outside the top 10.
     mockWeeklyXpByScope.mockResolvedValueOnce(
-      Array.from({ length: 60 }, (_, i) => ({ userId: `u${i}`, xp: 60 - i })),
+      Array.from({ length: 25 }, (_, i) => ({ userId: `u${i}`, xp: 25 - i })),
     );
+    mockGetLeagueZonesForScope.mockResolvedValueOnce(new Map([["u22", "demote"]]));
 
-    const result = await getLeaderboard({ id: "u59", state: null }, "global");
+    const result = await getLeaderboard({ id: "u22", state: null }, "global");
 
-    expect(result.rows).toHaveLength(51); // top 50 + self appended
-    expect(result.self).toEqual({ rank: 60, xp: 1, rankDelta: null });
-    expect(result.rows.at(-1)).toMatchObject({ userId: "u59", isSelf: true, rank: 60 });
+    expect(result.poolSize).toBe(25); // counts stay real, never trimmed
+    expect(result.rows).toHaveLength(11); // top 10 + self appended
+    expect(result.self).toEqual({ rank: 23, xp: 3, rankDelta: null, zone: "demote" });
+    expect(result.rows.at(-1)).toMatchObject({ userId: "u22", isSelf: true, rank: 23, zone: "demote" });
   });
 
   it("AR-09: reports a weekly move indicator from last week's settled rank, and null when there's nothing to compare", async () => {
@@ -554,7 +560,7 @@ describe("getWorldLeaderboard", () => {
     // (arena-update Phase 1 item 9's scope-independent myStats block), but
     // its result only ever feeds myStats, never which scope gets ranked.
     expect(result.scope).toBe("world:world-9");
-    expect(result.self).toEqual({ rank: 2, xp: 10, rankDelta: null });
+    expect(result.self).toEqual({ rank: 2, xp: 10, rankDelta: null, zone: null });
   });
 
   it("reports notEnoughPlayers for a thin world with no fallback", async () => {
@@ -564,6 +570,19 @@ describe("getWorldLeaderboard", () => {
 
     expect(result.notEnoughPlayers).toBe(true);
     expect(result.fallbackApplied).toBe(false);
+  });
+
+  it("caps returned rows at the top 10 here too (same shared buildLeaderboardView), caller's own rank/zone still available outside it", async () => {
+    mockWeeklyXpByScope.mockResolvedValueOnce(
+      Array.from({ length: 25 }, (_, i) => ({ userId: `u${i}`, xp: 25 - i })),
+    );
+    mockGetLeagueZonesForScope.mockResolvedValueOnce(new Map([["u22", "safe"]]));
+
+    const result = await getWorldLeaderboard({ id: "u22", state: null }, "world-9");
+
+    expect(result.poolSize).toBe(25);
+    expect(result.rows).toHaveLength(11); // top 10 + self appended
+    expect(result.self).toEqual({ rank: 23, xp: 3, rankDelta: null, zone: "safe" });
   });
 
   it("sets world to the drilled-into world's id/name/journeyOrder/theme/code, and attaches each row's streak", async () => {

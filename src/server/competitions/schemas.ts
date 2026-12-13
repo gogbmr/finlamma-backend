@@ -415,7 +415,15 @@ const ContestLeaderboardRowSchema = z.object({
 
 export const ContestLeaderboardResponseSchema = z.object({
   data: z.object({
-    rows: z.array(ContestLeaderboardRowSchema),
+    rows: z.array(ContestLeaderboardRowSchema).max(11).openapi({
+      description:
+        "Owner decision: at most the top 10 ranked rows (ARENA_TOP_N), plus the caller's own " +
+        "row appended if they'd otherwise fall outside that window (so at most 11 total) - " +
+        "never every entrant, even when poolSize is far larger. Ranking, settlement, prizes and " +
+        "poolSize all still consider the FULL pool regardless - use GET " +
+        "/arena/competitions/{id}/me for the caller's own rank/criterion value when they're not " +
+        "in this array.",
+    }),
     poolSize: z.number().int().nonnegative().openapi({ example: 128 }),
   }),
 });

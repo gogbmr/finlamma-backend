@@ -41,6 +41,7 @@ import { getHandlesForUserIds } from "@/server/peer-handles/service";
 import { INDIAN_STATES } from "@/server/shared/schemas";
 import type { LocalizedText } from "@/db/schema/_helpers";
 import type { AboutMeChipInput, ArenaLeagueSettingsInput } from "./schemas";
+import { ARENA_TOP_N } from "./constants";
 import type { SnapshotEntry } from "./repo";
 import {
   countBadgesForUserIds,
@@ -118,10 +119,12 @@ export const CHEER_WEEKLY_SENDER_RECEIVER_CAP_KEY =
   "arena_cheer_weekly_sender_receiver_cap";
 export const DEFAULT_CHEER_WEEKLY_SENDER_RECEIVER_CAP = 15;
 
-// The number of ranked rows returned outright - AR-06/AR-10 also want the
-// caller's own row even when it falls outside this window, handled
-// separately below as `self`.
-const LEADERBOARD_ROW_LIMIT = 50;
+// Owner decision: the Arena player list sends at most ARENA_TOP_N (10)
+// ranked rows outright - AR-06/AR-10 also want the caller's own row even
+// when it falls outside this window, handled separately below as `self`.
+// Was 50 - the cap, the cache, the pool-size count and the ranking itself
+// are all untouched; only this response-facing slice changed.
+const LEADERBOARD_ROW_LIMIT = ARENA_TOP_N;
 
 // AR-04's 7-day sparkline.
 const WORLD_SPARKLINE_DAYS = 7;
@@ -208,7 +211,11 @@ export type LeaderboardView = {
   promoteCount: number;
   demoteCount: number;
   rows: LeaderboardRowView[];
-  self: { rank: number; xp: number; rankDelta: number | null } | null;
+  // zone is additive (arena-contests player-list cap): the caller's own
+  // zone must always be readable here, not only by scanning rows[] for
+  // isSelf - same visibleZone rule as every row (a demote zone is only
+  // ever shown on the caller's own data, which this always is).
+  self: { rank: number; xp: number; rankDelta: number | null; zone: LeagueZone | null } | null;
   // arena-update Phase 1 item 9: the Players tab's "My stats" tile - never
   // per-row, computed once for the caller regardless of which scope was
   // requested. lessonsCompleted is scoped to the caller's own CURRENT world
@@ -416,6 +423,7 @@ async function buildLeaderboardView(
           rank: selfRanked.rank,
           xp: selfRanked.xp,
           rankDelta: rankDeltaFor(selfRanked.userId, selfRanked.rank),
+          zone: visibleZone(zones.get(selfRanked.userId), true),
         }
       : null,
     myStats: {
