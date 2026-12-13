@@ -36,10 +36,12 @@ const {
   getLeagueZonesForScope,
   getSelectedChipsForUser,
   getSnapshotEntryForUser,
+  getWorldSummaryById,
   insertAboutMeChip,
   insertCheerIfNew,
   insertLeagueSettlementIfNew,
   listPromotionsForWeek,
+  listPublishedWorldsOrdered,
   replaceLeagueMembers,
   replaceUserChipSelection,
   sumCheerXpCreditedToday,
@@ -176,6 +178,39 @@ describe("getCurrentWorldIdForUser", () => {
     // so this deliberately doesn't assert exactly which fallback world wins.
     expect(result).not.toBe(worldB.id);
     expect(result).not.toBeNull();
+  });
+});
+
+describe("getWorldSummaryById / listPublishedWorldsOrdered (arena-world-order)", () => {
+  it("getWorldSummaryById returns order/title/theme/code for a published world", async () => {
+    const world = await makeWorld();
+    await db.update(worlds).set({ code: "MW" }).where(eq(worlds.id, world.id));
+
+    const result = await getWorldSummaryById(world.id);
+
+    expect(result).toEqual({ id: world.id, order: world.order, title: world.title, theme: "#000000", code: "MW" });
+  });
+
+  it("getWorldSummaryById returns code: null for a world that predates the code field", async () => {
+    const world = await makeWorld(); // makeWorld() never sets code - defaults to null
+
+    const result = await getWorldSummaryById(world.id);
+
+    expect(result).toMatchObject({ code: null });
+  });
+
+  it("getWorldSummaryById returns null for an id that doesn't exist", async () => {
+    const result = await getWorldSummaryById(randomUUID());
+    expect(result).toBeNull();
+  });
+
+  it("listPublishedWorldsOrdered includes theme/code alongside the existing id/title/order", async () => {
+    const world = await makeWorld();
+    await db.update(worlds).set({ code: "SV" }).where(eq(worlds.id, world.id));
+
+    const rows = await listPublishedWorldsOrdered();
+
+    expect(rows.find((r) => r.id === world.id)).toMatchObject({ theme: "#000000", code: "SV" });
   });
 });
 

@@ -86,6 +86,26 @@ export const ArenaLeaderboardResponseSchema = z.object({
       .object({
         id: z.uuid().openapi({ example: "c1c6c6f0-8f2a-4b8b-9f0a-2b8b8b8b8b8b" }),
         name: LocalizedTextSchema,
+        journeyOrder: z.number().int().positive().openapi({
+          example: 1,
+          description:
+            "This world's position in the learning journey (1 = Money World, the first world) - " +
+            "the same `order` column GET /api/v1/worlds exposes, so the app can render this " +
+            "card without a second catalog request.",
+        }),
+        theme: z.string().openapi({
+          example: "#7C3AED",
+          description: "Cosmetic accent hex color for this world's card - same value GET /api/v1/worlds exposes.",
+        }),
+        code: z.string().nullable().openapi({
+          example: "MW",
+          description:
+            "This world's 2-letter staff-chosen code (e.g. \"MW\" for Money World) - the crest " +
+            "key for this world's card. Arena crests never show photos (owner decision), so " +
+            "there's no art/signed-URL field here at all. Null only for a pre-existing world " +
+            "that predates this field (see src/db/schema/worlds.ts) - never null for a newly " +
+            "published one.",
+        }),
       })
       .nullable()
       .openapi({
@@ -156,6 +176,25 @@ const WorldsLeaderboardRowSchema = z.object({
   sparkline: z
     .array(z.object({ date: z.string().openapi({ example: "2026-09-22" }), xp: z.number().int().nonnegative() }))
     .openapi({ description: "Oldest-first daily totals, up to the last 7 IST days. Shorter if less history exists." }),
+  journeyOrder: z.number().int().positive().openapi({
+    example: 1,
+    description:
+      "This world's position in the learning journey (1 = Money World, the first world) - the " +
+      "same `order` column GET /api/v1/worlds exposes, so the app can render this card without " +
+      "a second catalog request.",
+  }),
+  theme: z.string().openapi({
+    example: "#7C3AED",
+    description: "Cosmetic accent hex color for this world's card - same value GET /api/v1/worlds exposes.",
+  }),
+  code: z.string().nullable().openapi({
+    example: "MW",
+    description:
+      "This world's 2-letter staff-chosen code (e.g. \"MW\" for Money World) - the crest key " +
+      "for this world's card. Arena crests never show photos (owner decision), so there's no " +
+      "art/signed-URL field here at all. Null only for a pre-existing world that predates this " +
+      "field (see src/db/schema/worlds.ts) - never null for a newly published one.",
+  }),
 });
 
 const WorldsLeaderboardSelfSchema = z

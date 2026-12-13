@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Finlamma API",
-    "version": "2.15.0",
+    "version": "2.16.0",
     "description": "REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints."
   },
   "components": {
@@ -15641,11 +15641,33 @@
                                 "hi",
                                 "hx"
                               ]
+                            },
+                            "journeyOrder": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "example": 1,
+                              "description": "This world's position in the learning journey (1 = Money World, the first world) - the same `order` column GET /api/v1/worlds exposes, so the app can render this card without a second catalog request."
+                            },
+                            "theme": {
+                              "type": "string",
+                              "example": "#7C3AED",
+                              "description": "Cosmetic accent hex color for this world's card - same value GET /api/v1/worlds exposes."
+                            },
+                            "code": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "example": "MW",
+                              "description": "This world's 2-letter staff-chosen code (e.g. \"MW\" for Money World) - the crest key for this world's card. Arena crests never show photos (owner decision), so there's no art/signed-URL field here at all. Null only for a pre-existing world that predates this field (see src/db/schema/worlds.ts) - never null for a newly published one."
                             }
                           },
                           "required": [
                             "id",
-                            "name"
+                            "name",
+                            "journeyOrder",
+                            "theme",
+                            "code"
                           ],
                           "description": "The world this leaderboard resolved to for this learner - set whenever `scope` (the RESOLVED scope, not necessarily what was requested) is a world scope, null otherwise (e.g. scope=state/india/global, or a thin world fell back before reaching here - in practice GET /arena/worlds/{worldId}/leaderboard always has one, since a world scope never falls back to a broader one)."
                         },
@@ -16100,6 +16122,25 @@
                                   ]
                                 },
                                 "description": "Oldest-first daily totals, up to the last 7 IST days. Shorter if less history exists."
+                              },
+                              "journeyOrder": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "example": 1,
+                                "description": "This world's position in the learning journey (1 = Money World, the first world) - the same `order` column GET /api/v1/worlds exposes, so the app can render this card without a second catalog request."
+                              },
+                              "theme": {
+                                "type": "string",
+                                "example": "#7C3AED",
+                                "description": "Cosmetic accent hex color for this world's card - same value GET /api/v1/worlds exposes."
+                              },
+                              "code": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "example": "MW",
+                                "description": "This world's 2-letter staff-chosen code (e.g. \"MW\" for Money World) - the crest key for this world's card. Arena crests never show photos (owner decision), so there's no art/signed-URL field here at all. Null only for a pre-existing world that predates this field (see src/db/schema/worlds.ts) - never null for a newly published one."
                               }
                             },
                             "required": [
@@ -16109,7 +16150,10 @@
                               "memberCount",
                               "xpPerMember",
                               "deltaPct",
-                              "sparkline"
+                              "sparkline",
+                              "journeyOrder",
+                              "theme",
+                              "code"
                             ]
                           }
                         },
@@ -16308,11 +16352,33 @@
                                 "hi",
                                 "hx"
                               ]
+                            },
+                            "journeyOrder": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "example": 1,
+                              "description": "This world's position in the learning journey (1 = Money World, the first world) - the same `order` column GET /api/v1/worlds exposes, so the app can render this card without a second catalog request."
+                            },
+                            "theme": {
+                              "type": "string",
+                              "example": "#7C3AED",
+                              "description": "Cosmetic accent hex color for this world's card - same value GET /api/v1/worlds exposes."
+                            },
+                            "code": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "example": "MW",
+                              "description": "This world's 2-letter staff-chosen code (e.g. \"MW\" for Money World) - the crest key for this world's card. Arena crests never show photos (owner decision), so there's no art/signed-URL field here at all. Null only for a pre-existing world that predates this field (see src/db/schema/worlds.ts) - never null for a newly published one."
                             }
                           },
                           "required": [
                             "id",
-                            "name"
+                            "name",
+                            "journeyOrder",
+                            "theme",
+                            "code"
                           ],
                           "description": "The world this leaderboard resolved to for this learner - set whenever `scope` (the RESOLVED scope, not necessarily what was requested) is a world scope, null otherwise (e.g. scope=state/india/global, or a thin world fell back before reaching here - in practice GET /arena/worlds/{worldId}/leaderboard always has one, since a world scope never falls back to a broader one)."
                         },

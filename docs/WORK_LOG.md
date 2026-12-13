@@ -56,6 +56,19 @@ whenever a staff member is about to turn `enabledForEveryone` on - remove the wa
   (the existing `finlamma-market-relay` plan, D5/D6/D40) vs. a delayed-fill batch model. **Decide
   this in the Trade round**, not before - nothing in the current contract or hookup assumes either
   answer.
+- **`scripts/check-promise-all-db-concurrency.ts`'s enforced threshold doesn't match CLAUDE.md
+  rule 15's written one** (arena-world-order, 2026-12-13). Rule 15 says "never run 3 or more
+  DB-querying calls concurrently via a bare `Promise.all`/`Promise.allSettled`" - but the scanner
+  only flags a Promise.all whose estimated weight exceeds `src/db/client.ts`'s pool `max` (4), i.e.
+  it only catches 5+, not the rule's own 3+. Found because `getWorldsLeaderboard`'s
+  `Promise.all([xpByWorldInRange(...), xpByWorldInRange(...), listPublishedWorldsOrdered()])` -
+  exactly 3 concurrent DB-querying calls, a real rule-15 violation - passed the scanner silently
+  (fixed in this same change, via `runWithConcurrencyLimit`). **Owner's explicit instruction:
+  don't change the scanner now** - this note exists so a future session (or the scanner's own
+  next revision) closes the gap deliberately, not by accident. Until then, a plain visual/grep
+  check for `Promise.all(\s*\[` (or `.allSettled`) with exactly 3 elements - not just the
+  scanner's clean exit - is still worth doing on any new DB-heavy code path, since the automated
+  check alone currently under-protects the written rule's own "3 or more" threshold by one.
 
 ## 2026-11-19 — Lessons admin page: view/edit/delete icons, dropdown filters, delete capability added
 
