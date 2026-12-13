@@ -172,7 +172,7 @@ export async function xpByWorldInRange(sinceUtc: Date, beforeUtc?: Date): Promis
 
 export async function listPublishedWorldsOrdered() {
   return db
-    .select({ id: worlds.id, title: worlds.title, order: worlds.order })
+    .select({ id: worlds.id, title: worlds.title, order: worlds.order, theme: worlds.theme, code: worlds.code })
     .from(worlds)
     .where(eq(worlds.status, "published"))
     .orderBy(worlds.order);
@@ -599,6 +599,22 @@ export async function getSelectedChipsForUser(userId: string) {
 export async function getWorldTitleById(worldId: string): Promise<LocalizedText | null> {
   const [row] = await db.select({ title: worlds.title }).from(worlds).where(eq(worlds.id, worldId)).limit(1);
   return row?.title ?? null;
+}
+
+// arena-world-order: the richer sibling of getWorldTitleById above - for the
+// one caller that needs journey order + visual keys (the leaderboard's
+// `world` block), not just the title the other two callers use. Kept
+// separate rather than widening getWorldTitleById itself, which stays a
+// narrow title-only lookup for its other two call sites.
+export async function getWorldSummaryById(
+  worldId: string,
+): Promise<{ id: string; order: number; title: LocalizedText; theme: string; code: string | null } | null> {
+  const [row] = await db
+    .select({ id: worlds.id, order: worlds.order, title: worlds.title, theme: worlds.theme, code: worlds.code })
+    .from(worlds)
+    .where(eq(worlds.id, worldId))
+    .limit(1);
+  return row ?? null;
 }
 
 export async function countPublishedLessonsInWorld(worldId: string): Promise<number> {

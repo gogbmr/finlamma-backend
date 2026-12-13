@@ -23,6 +23,7 @@ const mockDeleteAboutMeChipRow = vi.fn();
 const mockGetSelectedChipsForUser = vi.fn();
 const mockReplaceUserChipSelection = vi.fn();
 const mockGetWorldTitleById = vi.fn();
+const mockGetWorldSummaryById = vi.fn();
 const mockCountPublishedLessonsInWorld = vi.fn();
 const mockCountCompletedLessonsForUserInWorld = vi.fn();
 const mockGetLeagueZonesForScope = vi.fn();
@@ -59,6 +60,7 @@ vi.mock("./repo", () => ({
   getSelectedChipsForUser: (id: unknown) => mockGetSelectedChipsForUser(id),
   replaceUserChipSelection: (id: unknown, chipIds: unknown) => mockReplaceUserChipSelection(id, chipIds),
   getWorldTitleById: (id: unknown) => mockGetWorldTitleById(id),
+  getWorldSummaryById: (id: unknown) => mockGetWorldSummaryById(id),
   countPublishedLessonsInWorld: (id: unknown) => mockCountPublishedLessonsInWorld(id),
   countCompletedLessonsForUserInWorld: (u: unknown, w: unknown) => mockCountCompletedLessonsForUserInWorld(u, w),
   getLeagueZonesForScope: (scope: unknown) => mockGetLeagueZonesForScope(scope),
@@ -233,6 +235,10 @@ beforeEach(() => {
   // getActivityFeed's world_change composition (item 5) calls these too now.
   mockXpByWorldInRange.mockResolvedValue([]);
   mockListPublishedWorldsOrdered.mockResolvedValue([]);
+  // arena-world-order: sensible empty-state default, same reasoning as the
+  // other additive-field mocks above - every pre-existing test (which
+  // knows nothing about journeyOrder/theme/code) keeps passing unchanged.
+  mockGetWorldSummaryById.mockResolvedValue(null);
 });
 
 describe("getLeaderboard", () => {
@@ -449,19 +455,49 @@ describe("getLeaderboard", () => {
     const result = await getLeaderboard({ id: "u1", state: null }, "global");
 
     expect(result.world).toBeNull();
-    expect(mockGetWorldTitleById).not.toHaveBeenCalled();
+    expect(mockGetWorldSummaryById).not.toHaveBeenCalled();
   });
 
-  it("world is set to the resolved world's id/name for scope=world", async () => {
+  it("world is set to the resolved world's id/name/journeyOrder/theme/code for scope=world", async () => {
     mockGetCurrentWorldIdForUser.mockResolvedValueOnce("world-1");
     mockWeeklyXpByScope.mockResolvedValueOnce(
       Array.from({ length: 21 }, (_, i) => ({ userId: `u${i}`, xp: i })),
     );
-    mockGetWorldTitleById.mockResolvedValueOnce({ en: "Money World", hi: "मनी वर्ल्ड", hx: "Money World" });
+    mockGetWorldSummaryById.mockResolvedValueOnce({
+      id: "world-1",
+      order: 1,
+      title: { en: "Money World", hi: "मनी वर्ल्ड", hx: "Money World" },
+      theme: "#7C3AED",
+      code: "MW",
+    });
 
     const result = await getLeaderboard({ id: "u1", state: null }, "world");
 
-    expect(result.world).toEqual({ id: "world-1", name: { en: "Money World", hi: "मनी वर्ल्ड", hx: "Money World" } });
+    expect(result.world).toEqual({
+      id: "world-1",
+      name: { en: "Money World", hi: "मनी वर्ल्ड", hx: "Money World" },
+      journeyOrder: 1,
+      theme: "#7C3AED",
+      code: "MW",
+    });
+  });
+
+  it("world's code is null for a pre-existing world that predates the code field", async () => {
+    mockGetCurrentWorldIdForUser.mockResolvedValueOnce("world-1");
+    mockWeeklyXpByScope.mockResolvedValueOnce(
+      Array.from({ length: 21 }, (_, i) => ({ userId: `u${i}`, xp: i })),
+    );
+    mockGetWorldSummaryById.mockResolvedValueOnce({
+      id: "world-1",
+      order: 2,
+      title: { en: "Savings Valley", hi: "", hx: "" },
+      theme: "#06B6D4",
+      code: null,
+    });
+
+    const result = await getLeaderboard({ id: "u1", state: null }, "world");
+
+    expect(result.world).toMatchObject({ journeyOrder: 2, theme: "#06B6D4", code: null });
   });
 
   // Each row's streak comes from the SAME public-profile value
@@ -530,17 +566,29 @@ describe("getWorldLeaderboard", () => {
     expect(result.fallbackApplied).toBe(false);
   });
 
-  it("sets world to the drilled-into world's id/name, and attaches each row's streak", async () => {
+  it("sets world to the drilled-into world's id/name/journeyOrder/theme/code, and attaches each row's streak", async () => {
     mockWeeklyXpByScope.mockResolvedValueOnce([
       { userId: "u1", xp: 50 },
       { userId: "u2", xp: 10 },
     ]);
-    mockGetWorldTitleById.mockResolvedValueOnce({ en: "Money World", hi: "मनी वर्ल्ड", hx: "Money World" });
+    mockGetWorldSummaryById.mockResolvedValueOnce({
+      id: "world-9",
+      order: 1,
+      title: { en: "Money World", hi: "मनी वर्ल्ड", hx: "Money World" },
+      theme: "#7C3AED",
+      code: "MW",
+    });
     mockGetCurrentStreaksForUserIds.mockResolvedValueOnce(new Map([["u1", 3], ["u2", 1]]));
 
     const result = await getWorldLeaderboard({ id: "u2", state: null }, "world-9");
 
-    expect(result.world).toEqual({ id: "world-9", name: { en: "Money World", hi: "मनी वर्ल्ड", hx: "Money World" } });
+    expect(result.world).toEqual({
+      id: "world-9",
+      name: { en: "Money World", hi: "मनी वर्ल्ड", hx: "Money World" },
+      journeyOrder: 1,
+      theme: "#7C3AED",
+      code: "MW",
+    });
     expect(result.rows.find((r) => r.userId === "u1")).toMatchObject({ streak: 3 });
     expect(result.rows.find((r) => r.userId === "u2")).toMatchObject({ streak: 1 });
   });
@@ -567,8 +615,8 @@ describe("getWorldsLeaderboard", () => {
       ])
       .mockResolvedValueOnce([{ worldId: "w1", xp: 50, memberCount: 8 }]); // last week: w2 had 0
     mockListPublishedWorldsOrdered.mockResolvedValueOnce([
-      { id: "w1", title: { en: "Money World", hi: "", hx: "" }, order: 1 },
-      { id: "w2", title: { en: "Trade World", hi: "", hx: "" }, order: 2 },
+      { id: "w1", title: { en: "Money World", hi: "", hx: "" }, order: 1, theme: "#7C3AED", code: "MW" },
+      { id: "w2", title: { en: "Trade World", hi: "", hx: "" }, order: 2, theme: "#06B6D4", code: null },
     ]);
     mockGetWorldXpSparklines.mockResolvedValueOnce(new Map());
     mockGetCurrentWorldIdForUser.mockResolvedValueOnce(null);
@@ -576,8 +624,8 @@ describe("getWorldsLeaderboard", () => {
     const result = await getWorldsLeaderboard({ id: "u1" });
 
     expect(result.worlds).toHaveLength(2);
-    expect(result.worlds[0]).toMatchObject({ worldId: "w2", xp: 500, memberCount: 5, xpPerMember: 100, deltaPct: null });
-    expect(result.worlds[1]).toMatchObject({ worldId: "w1", xp: 100, memberCount: 10, xpPerMember: 10, deltaPct: 100 });
+    expect(result.worlds[0]).toMatchObject({ worldId: "w2", xp: 500, memberCount: 5, xpPerMember: 100, deltaPct: null, journeyOrder: 2, theme: "#06B6D4", code: null });
+    expect(result.worlds[1]).toMatchObject({ worldId: "w1", xp: 100, memberCount: 10, xpPerMember: 10, deltaPct: 100, journeyOrder: 1, theme: "#7C3AED", code: "MW" });
   });
 
   it("omits a world with no title (e.g. deleted/unpublished since) rather than crashing", async () => {
@@ -599,8 +647,8 @@ describe("getWorldsLeaderboard", () => {
       ])
       .mockResolvedValueOnce([]);
     mockListPublishedWorldsOrdered.mockResolvedValueOnce([
-      { id: "w1", title: { en: "Money World", hi: "", hx: "" }, order: 1 },
-      { id: "w2", title: { en: "Trade World", hi: "", hx: "" }, order: 2 },
+      { id: "w1", title: { en: "Money World", hi: "", hx: "" }, order: 1, theme: "#7C3AED", code: null },
+      { id: "w2", title: { en: "Trade World", hi: "", hx: "" }, order: 2, theme: "#06B6D4", code: null },
     ]);
     mockGetWorldXpSparklines.mockResolvedValueOnce(new Map());
     mockGetCurrentWorldIdForUser.mockResolvedValueOnce("w2");
@@ -625,7 +673,7 @@ describe("getWorldsLeaderboard", () => {
       .mockResolvedValueOnce([{ worldId: "w1", xp: 1000, memberCount: 10 }])
       .mockResolvedValueOnce([]);
     mockListPublishedWorldsOrdered.mockResolvedValueOnce([
-      { id: "w1", title: { en: "Money World", hi: "", hx: "" }, order: 1 },
+      { id: "w1", title: { en: "Money World", hi: "", hx: "" }, order: 1, theme: "#7C3AED", code: null },
     ]);
     mockGetWorldXpSparklines.mockResolvedValueOnce(new Map());
     mockGetCurrentWorldIdForUser.mockResolvedValueOnce("w1");

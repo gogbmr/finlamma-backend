@@ -57,6 +57,7 @@ import {
   getLeagueZonesForScope,
   getSelectedChipsForUser,
   getSnapshotEntryForUser,
+  getWorldSummaryById,
   getWorldTitleById,
   getWorldXpSparklines,
   insertAboutMeChip,
@@ -191,7 +192,14 @@ export type LeaderboardView = {
   // scope, null for state/india/global. GET /arena/worlds/{worldId}/
   // leaderboard's resolved scope is always a world scope (no broader
   // fallback exists for it), so this is always set there.
-  world: { id: string; name: LocalizedText } | null;
+  //
+  // arena-world-order: journeyOrder/theme/code are additive - let the app
+  // render this world's card (journey position, accent color, crest) without
+  // a second GET /api/v1/worlds catalog call. Same catalog `order` column
+  // (1 = first world), same `theme` hex. code (e.g. "MW") is the crest key -
+  // owner decision: Arena crests never show photos, so this carries no
+  // art/signed-URL at all (a plain catalog field, not an S3/Redis call).
+  world: { id: string; name: LocalizedText; journeyOrder: number; theme: string; code: string | null } | null;
   poolSize: number;
   // App asks batch, item A7: the exact boundary ranks the prototype's own
   // `Math.max(1, Math.round(n/4))` formula (computeZonesForRankedList)
@@ -356,8 +364,16 @@ async function buildLeaderboardView(
   // "world" (no broader fallback exists for it), so it's always set there.
   let world: LeaderboardView["world"] = null;
   if (resolution.resolved.kind === "world") {
-    const name = await getWorldTitleById(resolution.resolved.worldId);
-    if (name) world = { id: resolution.resolved.worldId, name };
+    const summary = await getWorldSummaryById(resolution.resolved.worldId);
+    if (summary) {
+      world = {
+        id: resolution.resolved.worldId,
+        name: summary.title,
+        journeyOrder: summary.order,
+        theme: summary.theme,
+        code: summary.code,
+      };
+    }
   }
 
   // App asks batch, items A6/A7 - same settings/formula settlement itself
@@ -475,6 +491,13 @@ export type WorldsLeaderboardRow = {
   xpPerMember: number;
   deltaPct: number | null;
   sparkline: { date: string; xp: number }[];
+  // arena-world-order: additive, same reasoning as LeaderboardView.world
+  // above - the Worlds tab card needs journey position/accent/crest
+  // without a second catalog call. code is the crest key, no art/signed
+  // URL - Arena crests never show photos (owner decision).
+  journeyOrder: number;
+  theme: string;
+  code: string | null;
 };
 
 export type WorldsLeaderboardSelf = {
@@ -506,11 +529,19 @@ export async function getWorldsLeaderboard(user: { id: string }): Promise<{
     weekStartUtc.getTime() - 7 * 24 * 60 * 60 * 1000,
   );
 
-  const [thisWeek, lastWeek, allWorlds] = await Promise.all([
-    xpByWorldInRange(weekStartUtc),
-    xpByWorldInRange(previousWeekStartUtc, weekStartUtc),
-    listPublishedWorldsOrdered(),
-  ]);
+  // arena-world-order: 3 concurrent DB-querying calls is a bare-Promise.all
+  // violation of CLAUDE.md rule 15 ("3 or more") even though the mechanical
+  // scanner's own threshold (tied to pool max, not the written rule) didn't
+  // flag it - see docs/WORK_LOG.md's follow-up note. Same fix as every
+  // other site this pattern was found at.
+  const [thisWeek, lastWeek, allWorlds] = await runWithConcurrencyLimit(
+    [
+      () => xpByWorldInRange(weekStartUtc),
+      () => xpByWorldInRange(previousWeekStartUtc, weekStartUtc),
+      () => listPublishedWorldsOrdered(),
+    ],
+    DB_CONCURRENCY_LIMIT,
+  );
 
   const lastWeekByWorld = new Map(lastWeek.map((w) => [w.worldId, w.xp]));
   const sparklines = await getWorldXpSparklines(
@@ -518,6 +549,11 @@ export async function getWorldsLeaderboard(user: { id: string }): Promise<{
     WORLD_SPARKLINE_DAYS,
   );
   const titleByWorld = new Map(allWorlds.map((w) => [w.id, w.title]));
+  // arena-world-order: order/theme/code from the same already-fetched
+  // allWorlds - no extra DB call, and no S3/Redis call either (code is a
+  // plain catalog field, not an art key - Arena crests never show photos,
+  // owner decision, so there's no signed URL to resolve here at all).
+  const infoByWorld = new Map(allWorlds.map((w) => [w.id, w]));
 
   const rows: WorldsLeaderboardRow[] = thisWeek
     .filter((w) => titleByWorld.has(w.worldId))
@@ -533,6 +569,9 @@ export async function getWorldsLeaderboard(user: { id: string }): Promise<{
         xpPerMember: w.memberCount > 0 ? Math.round(w.xp / w.memberCount) : 0,
         deltaPct,
         sparkline: sparklines.get(w.worldId) ?? [],
+        journeyOrder: infoByWorld.get(w.worldId)!.order,
+        theme: infoByWorld.get(w.worldId)!.theme,
+        code: infoByWorld.get(w.worldId)!.code,
       };
     })
     .sort((a, b) => b.xp - a.xp);
