@@ -2,6 +2,32 @@
 
 Plain-English record of what changed in `openapi/openapi.json`, published via `/publish-contract`.
 
+## 2026-12-13 — v2.16.1
+
+Player lists capped at top 10; own position always returned. Patch bump: one new field
+(`self.zone`) plus an `openapi()` description/`max()` annotation on two already-shipped array
+fields - no endpoints added or removed, no existing field's type or required-ness changed. Owner
+decision, this change only - never touches the deprecated `/arena/competitions/current*`
+endpoints. Branch `feature-updation`.
+
+**Server-enforced cap of 10 ranked rows** (`ARENA_TOP_N`), applied to every Arena player list -
+rankings, settlement, prizes and pool-size counts still consider every player; only the response
+is trimmed:
+- `GET /arena/competitions/{id}/leaderboard` - both the live (60s-cached) ranking and an ended
+  contest's permanent settlement snapshot now send at most the top 10 rows. The cache and the
+  snapshot themselves are unchanged and still hold every entrant (needed for settlement/prize
+  payout and for the caller's own rank) - only this endpoint's own response array is sliced.
+- `GET /arena/leaderboard?scope=` (world/state/india/global) and
+  `GET /arena/worlds/{worldId}/leaderboard` - at most the top 10 rows (was 50).
+
+**The caller's own position is always returned**, even outside the top 10 - unchanged for the two
+places that already had it (`GET /arena/competitions/{id}/me`'s `qualifies`/`rank`/`criterionValue`;
+both leaderboards' own `isSelf` row, appended to `rows[]` whenever the caller falls outside the
+cap, exactly as before):
+- **New**: `self.zone` on `GET /arena/leaderboard` and `GET /arena/worlds/{worldId}/leaderboard` -
+  the caller's own current league zone (including `demote`, which a row never shows for anyone
+  else) is now readable directly on `self`, not only by finding the `isSelf: true` row in `rows[]`.
+
 ## 2026-12-13 — v2.16.0
 
 Minor bump: additive only - no new endpoints, no endpoints removed, no existing field's type or
