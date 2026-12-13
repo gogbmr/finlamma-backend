@@ -1,6 +1,6 @@
 # Finlamma API — Endpoint Reference
 
-> Generated from `openapi/openapi.json` (version 2.15.0) on 2026-12-08.
+> Generated from `openapi/openapi.json` (version 2.16.0) on 2026-12-13.
 > Do not edit by hand. Regenerate with the contract script.
 
 REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints.
@@ -5744,7 +5744,10 @@ Ranks every learner by XP earned since Monday IST, for the requested scope. 'sta
         "en": "string",
         "hi": "string",
         "hx": "string"
-      }
+      },
+      "journeyOrder": 1,
+      "theme": "#7C3AED",
+      "code": "MW"
     },
     "poolSize": 214,
     "promoteCount": 54,
@@ -5864,7 +5867,10 @@ Every currently-populated world, ranked by total weekly XP earned by learners cu
             "date": "2026-09-22",
             "xp": 0
           }
-        ]
+        ],
+        "journeyOrder": 1,
+        "theme": "#7C3AED",
+        "code": "MW"
       }
     ],
     "self": {
@@ -5937,7 +5943,10 @@ Drilling into a specific world tapped from GET /arena/worlds - not necessarily t
         "en": "string",
         "hi": "string",
         "hx": "string"
-      }
+      },
+      "journeyOrder": 1,
+      "theme": "#7C3AED",
+      "code": "MW"
     },
     "poolSize": 214,
     "promoteCount": 54,

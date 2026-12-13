@@ -2,6 +2,32 @@
 
 Plain-English record of what changed in `openapi/openapi.json`, published via `/publish-contract`.
 
+## 2026-12-13 — v2.16.0
+
+Minor bump: additive only - no new endpoints, no endpoints removed, no existing field's type or
+required-ness changed. Only new fields on two already-shipped response shapes. An old app build
+keeps working unchanged (it simply ignores fields it doesn't know about). Branch
+`arena-world-order`.
+
+**World journey/crest fields, wherever Arena already lists a world** - lets the Arena cards
+render a world's journey position, accent color and crest without a second `GET /api/v1/worlds`
+catalog call:
+- `journeyOrder` (integer, 1 = Money World, the first world) - the same `order` column
+  `GET /api/v1/worlds` already exposes.
+- `theme` (hex color string) - the same cosmetic accent color `GET /api/v1/worlds` already exposes.
+- `code` (nullable 2-letter string, e.g. `"MW"`) - the world's crest key. Arena crests never show
+  photos (owner decision), so this carries no art/signed-URL field at all - a plain catalog value,
+  not an S3/Redis call on every leaderboard request.
+
+Added to:
+- `GET /api/v1/arena/leaderboard` and `GET /api/v1/arena/worlds/{worldId}/leaderboard` - the
+  response's `world` block.
+- `GET /api/v1/arena/worlds` - each row in `worlds[]`.
+
+Verified the DB's published-world `order` column already matches the intended learning-journey
+order (Money World -> Savings Valley -> Budget Bazaar -> Market Maidan -> Risk Ridge -> Economy
+Empire -> Elite Summit) - no data fix needed, `journeyOrder` is a direct passthrough.
+
 ## 2026-12-08 — v2.15.0
 
 Minor bump: additive only - 5 new endpoints, nothing removed, nothing changed type/required-ness
