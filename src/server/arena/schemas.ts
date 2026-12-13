@@ -123,15 +123,33 @@ export const ArenaLeaderboardResponseSchema = z.object({
     // never disagree with what rows[].zone already shows.
     promoteCount: z.number().int().positive().openapi({ example: 54, description: "Top N ranks promote." }),
     demoteCount: z.number().int().positive().openapi({ example: 54, description: "Bottom N ranks demote." }),
-    rows: z.array(LeaderboardRowSchema),
+    rows: z.array(LeaderboardRowSchema).max(11).openapi({
+      description:
+        "Owner decision: at most the top 10 ranked rows (ARENA_TOP_N), plus the caller's own row " +
+        "appended if they'd otherwise fall outside that window (so at most 11 total) - never " +
+        "every player, even when poolSize is far larger. Rankings/counts (poolSize, " +
+        "promoteCount/demoteCount) still reflect the FULL pool regardless.",
+    }),
     self: z
       .object({
         rank: z.number().int().positive(),
         xp: z.number().int().nonnegative(),
         rankDelta: z.number().int().nullable().openapi({ example: 3 }),
+        zone: z.enum(["promote", "safe", "demote"]).nullable().openapi({
+          example: "promote",
+          description:
+            "The caller's own current league zone (docs/ARCHITECTURE.md D54) - always visible " +
+            "here (including 'demote'), same rule rows[]'s own isSelf row already follows. " +
+            "Added so the caller's zone is always readable even when they fall outside the top " +
+            "10 rows[] returns.",
+        }),
       })
       .nullable()
-      .openapi({ description: "The caller's own rank/xp, even if outside `rows` (AR-06)." }),
+      .openapi({
+        description:
+          "The caller's own rank/xp/zone, even if outside `rows` (AR-06) - always available " +
+          "regardless of the top-10 cap on `rows`.",
+      }),
     myStats: z.object({
       lessonsCompleted: z.number().int().nonnegative().openapi({
         example: 6,

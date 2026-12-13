@@ -1319,16 +1319,16 @@ describe("getContestLeaderboard", () => {
     expect(mockListEntriesForCompetition).not.toHaveBeenCalled();
   });
 
-  it("computes live and appends the caller's own row when they fall outside the top 50", async () => {
+  it("owner decision: caps at the top 10 but still appends the caller's own row when they fall outside it - a pool of 25 returns exactly 10+1 rows", async () => {
     mockGetPublishedContestById.mockResolvedValue(contestRow());
     mockGetInstrumentById.mockResolvedValue({ id: "inst_1", symbol: "RELI", exchange: "NSE", name: "Reliance" });
     mockGetCachedQuote.mockResolvedValue({ pricePaise: 15_000 });
-    const entries = Array.from({ length: 51 }, (_, i) => contestEntryRow({ userId: `u${i}`, id: `e${i}` }));
+    const entries = Array.from({ length: 25 }, (_, i) => contestEntryRow({ userId: `u${i}`, id: `e${i}` }));
     mockListEntriesForCompetition.mockResolvedValue(entries);
     // Give every entry the same qualifying round trip (so every one clears
     // the contest's minimums and shares the same criterionValue), varying
-    // only lastFilledAt so the self-row (u50, the latest fill) sorts last
-    // via the tie-break ladder and lands at rank 51.
+    // only lastFilledAt so the self-row (u24, the latest fill) sorts last
+    // via the tie-break ladder and lands at rank 25 - outside the top 10.
     mockListQualifyingOrdersForEntry.mockImplementation(async (userId: string) => {
       const dayOffset = Number(userId.replace("u", ""));
       return qualifyingOrders([
@@ -1338,11 +1338,40 @@ describe("getContestLeaderboard", () => {
     });
     mockGetHandlesForUserIds.mockResolvedValue(new Map());
 
-    const board = await getContestLeaderboard("contest_1", { id: "u50" });
+    const board = await getContestLeaderboard("contest_1", { id: "u24" });
 
-    expect(board?.poolSize).toBe(51);
-    expect(board?.rows).toHaveLength(51); // top 50 + self appended
-    expect(board?.rows[board.rows.length - 1]).toMatchObject({ userId: "u50", isSelf: true, rank: 51 });
+    // Counts stay real - poolSize reflects every qualifying entrant, never
+    // trimmed, even though rows[] is capped.
+    expect(board?.poolSize).toBe(25);
+    expect(board?.rows).toHaveLength(11); // top 10 + self appended
+    expect(board?.rows[board.rows.length - 1]).toMatchObject({ userId: "u24", isSelf: true, rank: 25 });
+  });
+
+  it("an ended contest's permanent snapshot keeps every ranked entry (prize audit) even though the response is trimmed to the top 10", async () => {
+    mockGetPublishedContestById.mockResolvedValue(contestRow({ settledAt: NOW }));
+    const fullRankings = Array.from({ length: 15 }, (_, i) => ({
+      userId: `u${i}`,
+      rank: i + 1,
+      criterionValueScaled: 20_000 - i * 100,
+      tradesCount: 2,
+      avgBuyPricePaise: 10_000,
+      bestTradePct: 20,
+      winRatePct: 100,
+      avgHoldHours: 24,
+    }));
+    mockGetContestLeaderboardSnapshot.mockResolvedValue({ rankings: fullRankings });
+    mockGetHandlesForUserIds.mockResolvedValue(new Map());
+
+    const board = await getContestLeaderboard("contest_1", { id: "u14" }); // ranked 15th - outside the top 10
+
+    // The snapshot fixture itself holds all 15 rows (the permanent prize-
+    // audit record, never trimmed at write or read time) - poolSize below
+    // confirms getContestLeaderboard actually used all 15 of them for the
+    // count, even though rows[] is capped to 11.
+    expect(fullRankings).toHaveLength(15);
+    expect(board?.poolSize).toBe(15);
+    expect(board?.rows).toHaveLength(11); // top 10 + self appended
+    expect(board?.rows[board.rows.length - 1]).toMatchObject({ userId: "u14", isSelf: true, rank: 15 });
   });
 });
 

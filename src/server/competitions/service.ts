@@ -13,6 +13,7 @@ import { insertVmoneyLedgerEntryIfNew, insertXpEventIfNew } from "@/server/econo
 import { VM_TO_LEDGER_PAISE } from "@/server/economy/schemas";
 import { getVmIssuanceMultiplier } from "@/server/economy/service";
 import { insertUserBadgeIfAbsent } from "@/server/badges/repo";
+import { ARENA_TOP_N } from "@/server/arena/constants";
 import { getCachedQuote } from "@/server/market/cache";
 import { getMarketServiceClosingPrice } from "@/server/market/market-service-client";
 import { getMarketDataProvider, getMarketDataProviderKind } from "@/server/market/provider";
@@ -1404,7 +1405,14 @@ export type ContestLeaderboardRow = ContestDisplayEntry & {
   isSelf: boolean;
 };
 
-const CONTEST_LEADERBOARD_LIMIT = 50;
+// Owner decision: every Arena player list sends at most ARENA_TOP_N (10)
+// ranked rows - was 50, the cap, the 60s ranking cache, the permanent
+// settlement snapshot and poolSize are all untouched, only this
+// response-facing slice changed. Imported from src/server/arena/constants.ts
+// directly (not from arena/service.ts, which already imports FROM this
+// file - getMyCompetitionStatus - so importing the other way round would
+// be a real circular import).
+const CONTEST_LEADERBOARD_LIMIT = ARENA_TOP_N;
 
 // GET /arena/competitions/{id}/leaderboard - public, no join required, same
 // top-N + self-outside-the-window shape every other leaderboard in this
