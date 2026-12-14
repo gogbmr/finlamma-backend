@@ -153,8 +153,13 @@ const envSchema = z.object({
   // specific choice regardless of the key's presence (e.g. "mock" to keep
   // testing deterministically even with a real key configured, or
   // "twelvedata" to fail loudly on a missing key instead of silently
-  // falling back to mock data).
-  MARKET_DATA_PROVIDER: z.enum(["mock", "twelvedata"]).optional(),
+  // falling back to mock data). "dev-live" (market-data-dev, owner-approved)
+  // selects YahooProvider (src/server/market/providers/yahoo.ts) - real NSE
+  // quotes with no vendor key, for internal testing (founder + a few
+  // testers) ONLY. Never auto-selected - must be set explicitly, and never
+  // in a real beta/launch environment. Remove this value (and
+  // providers/yahoo.ts) before beta/launch, per the go-live checklist.
+  MARKET_DATA_PROVIDER: z.enum(["mock", "twelvedata", "dev-live"]).optional(),
   // arena-contests Phase 3 (owner-approved) - our own future market service
   // (built later alongside the relay, see docs/MARKET_SERVICE_CONTRACT.md),
   // checked FIRST in contest settlement's closing-price chain, ahead of the

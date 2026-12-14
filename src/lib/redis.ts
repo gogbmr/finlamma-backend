@@ -89,6 +89,28 @@ export async function getRedisJsonValue<T>(key: string): Promise<T | null> {
   }
 }
 
+// Generic raw write with a TTL, the write-side counterpart to
+// getRedisJsonValue above - same "no caching/TTL logic baked in beyond what
+// the caller asks for" shape as that function. market-data-dev
+// (owner-approved, internal testing only): this is what lets
+// src/inngest/functions/dev-live-price-sweep.ts write `px:<SYMBOL>:NSE`
+// (docs/ARCHITECTURE.md D40 - normally the market relay's exclusive write
+// path) when, and only when, MARKET_DATA_PROVIDER=dev-live. Never throws -
+// an unconfigured/unreachable Redis just means the sweep's write silently
+// doesn't happen this tick (the next relay price read then correctly sees
+// "missing", PRICE_UNAVAILABLE, same fail-closed behavior as if the relay
+// itself were down), logged so the gap is visible without ever being this
+// caller's problem to handle specially.
+export async function setRedisJsonValue<T>(key: string, value: T, ttlSeconds: number): Promise<void> {
+  const redis = getRedisClient();
+  if (!redis) return;
+  try {
+    await redis.set(key, value, { ex: ttlSeconds });
+  } catch (err) {
+    logInternalError("redis.set_failed", err);
+  }
+}
+
 export type RateLimitWindow = `${number} ms` | `${number} s` | `${number} m` | `${number} h` | `${number} d`;
 
 export type RateLimitConfig = {

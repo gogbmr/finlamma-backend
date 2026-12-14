@@ -1,6 +1,6 @@
 # Finlamma API — Endpoint Reference
 
-> Generated from `openapi/openapi.json` (version 2.16.1) on 2026-12-13.
+> Generated from `openapi/openapi.json` (version 2.16.2) on 2026-12-14.
 > Do not edit by hand. Regenerate with the contract script.
 
 REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints.
@@ -226,6 +226,11 @@ Everything GET /api/v1/health used to return publicly - service config, mock/ven
     "tradingUnlockWorldMissing": false,
     "tradingHalt": "ok",
     "market": "mock",
+    "devLiveProvider": {
+      "active": false,
+      "lastFetchAt": null,
+      "source": null
+    },
     "push": "mock",
     "relayPriceFreshness": [
       {

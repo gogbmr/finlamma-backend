@@ -9,6 +9,7 @@ import { env } from "@/lib/env";
 import { logInternalError } from "@/lib/http";
 import { LEGAL_DOCUMENT_TYPES, listPublishedDocuments } from "@/server/legal/repo";
 import { listPublishedLessonsByWorldId } from "@/server/lessons/repo";
+import { getDevLiveProviderStatus } from "@/server/market/dev-live-status";
 import { getMarketDataProviderKind } from "@/server/market/provider";
 import { getPushProviderKind } from "@/server/notifications/provider";
 import { getLessonFlowScoringSettings } from "@/server/settings/service";
@@ -59,10 +60,41 @@ function clerkInstanceHost(publishableKey: string): string | null {
 // must never be silent - surfaced here the same way storage/redis are.
 // Config-only, no live network call: getMarketDataProviderKind() reads env
 // vars, never calls the vendor, so this check can't burn an API credit or
-// add latency just from being asked.
-export function checkMarketDataProvider(): "configured" | "mock" | "unconfigured" {
+// add latency just from being asked. "dev-live" (market-data-dev,
+// owner-approved, internal testing only) is reported distinctly from
+// "configured" - staff viewing this should never read "configured" and
+// assume Twelve Data is active when it's actually the temporary Yahoo
+// provider.
+export function checkMarketDataProvider(): "configured" | "mock" | "dev-live" | "unconfigured" {
   if (env.MARKET_DATA_PROVIDER === "twelvedata" && !env.TWELVEDATA_API_KEY) return "unconfigured";
-  return getMarketDataProviderKind() === "twelvedata" ? "configured" : "mock";
+  const kind = getMarketDataProviderKind();
+  if (kind === "dev-live") return "dev-live";
+  return kind === "twelvedata" ? "configured" : "mock";
+}
+
+// market-data-dev (owner-approved, internal testing only): read-only
+// visibility into whether the dev-live sweep
+// (src/inngest/functions/dev-live-price-sweep.ts) is actually running and
+// writing prices right now - same "don't just trust the config, check
+// whether it's really happening" reasoning as checkRelayPriceFreshness
+// below, for the one other place this codebase writes px:<SYMBOL>:NSE.
+// `active: false` whenever the provider isn't dev-live - lastFetchAt/source
+// are meaningless then, always null. Config-only beyond the one Redis read
+// (getDevLiveProviderStatus never calls Yahoo/NSE itself), same no-extra-
+// vendor-cost reasoning as every other field in this file.
+export type DevLiveProviderCheck = { active: boolean; lastFetchAt: string | null; source: "yahoo" | null };
+
+export async function checkDevLiveProvider(): Promise<DevLiveProviderCheck> {
+  const active = getMarketDataProviderKind() === "dev-live";
+  if (!active) return { active: false, lastFetchAt: null, source: null };
+
+  try {
+    const status = await getDevLiveProviderStatus();
+    return { active: true, lastFetchAt: status?.lastFetchAt ?? null, source: status?.source ?? null };
+  } catch (err) {
+    logInternalError("health.dev_live_provider_check_failed", err);
+    return { active: true, lastFetchAt: null, source: null };
+  }
 }
 
 // Same shape/reasoning as checkMarketDataProvider - config-only, no live
