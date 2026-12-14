@@ -111,6 +111,9 @@ Bottom tabs: **Home (World map) · Arena · Trade · News · Profile**. Settings
   (renamed from TATAMOTORS in the 2025 Tata Motors demerger), BHARTIARTL, HINDUNILVR, LT,
   ASIANPAINT, plus the rest of NIFTY 50 - see `docs/DATA_MODEL.md`'s instruments entry.
 - Stock detail: candlestick chart (timeframes), sector, about text, market cap, P/E, volume.
+  Full-screen "zoom" view is a TradingView-style chart (trading-control-charts Part B,
+  2026-12-14): 11 interval chips (1m/5m/15m/30m/45m/1h/2h/4h/1d/1w/1mo), scroll-back to load
+  older bars, indicators computed in the app - see `docs/ARCHITECTURE.md` D84.
 - Order pad: BUY/SELL, MARKET/LIMIT, qty stepper (1/5/10/MAX), order value, available
   margin, ₹0 brokerage, rejection states that name the reason. **Whole shares only** — no
   fractional/amount-based orders, matching real NSE trading.

@@ -48,6 +48,7 @@ import "../src/app/api/v1/me/report-card/route";
 import "../src/app/api/v1/trade/instruments/route";
 import "../src/app/api/v1/trade/instruments/[symbol]/route";
 import "../src/app/api/v1/trade/instruments/[symbol]/candles/route";
+import "../src/app/api/v1/trade/instruments/[symbol]/chart-candles/route";
 import "../src/app/api/v1/trade/watchlist/route";
 import "../src/app/api/v1/trade/watchlist/[symbol]/route";
 import "../src/app/api/v1/trade/market-status/route";

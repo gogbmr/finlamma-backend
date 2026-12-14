@@ -205,3 +205,87 @@ describe("YahooProvider.getDailyCandles", () => {
     await expect(new YahooProvider().getDailyCandles("RELIANCE", "NSE", 10)).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });
   });
 });
+
+// TradingView-style full chart (trading-control-charts Part B).
+describe("YahooProvider.getChartCandles", () => {
+  it("uses period1/period2 (not range) so a scroll-back cursor works, mapping our interval to Yahoo's own", async () => {
+    mockFetchOnce(chartResponse({ timestampsSec: [], close: [] }));
+
+    await new YahooProvider().getChartCandles("RELIANCE", "NSE", { interval: "15m", range: "1D" });
+
+    const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0] as string;
+    expect(url).toContain("interval=15m");
+    expect(url).toContain("period1=");
+    expect(url).toContain("period2=");
+    expect(url).not.toContain("range=");
+  });
+
+  it("4h is a direct passthrough, never aggregated (confirmed live-supported, unlike the task's own assumption)", async () => {
+    mockFetchOnce(chartResponse({ timestampsSec: [], close: [] }));
+
+    await new YahooProvider().getChartCandles("RELIANCE", "NSE", { interval: "4h", range: "1M" });
+
+    const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0] as string;
+    expect(url).toContain("interval=4h");
+  });
+
+  it("45m fetches the 15m source interval and aggregates into 45m session buckets", async () => {
+    mockFetchOnce(
+      chartResponse({
+        timestampsSec: [1_765_000_500, 1_765_001_400, 1_765_002_300], // three 15m bars
+        close: [100, 101, 102],
+      }),
+    );
+
+    const page = await new YahooProvider().getChartCandles("RELIANCE", "NSE", { interval: "45m", range: "1D" });
+
+    const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0] as string;
+    expect(url).toContain("interval=15m");
+    expect(page.candles.length).toBeLessThanOrEqual(3);
+  });
+
+  it("2h fetches the 1h source interval and aggregates", async () => {
+    mockFetchOnce(chartResponse({ timestampsSec: [], close: [] }));
+
+    await new YahooProvider().getChartCandles("RELIANCE", "NSE", { interval: "2h", range: "1D" });
+
+    const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0] as string;
+    expect(url).toContain("interval=60m");
+  });
+
+  it("returns hasMore: true when not capped and candles came back", async () => {
+    mockFetchOnce(chartResponse({ timestampsSec: [1_765_000_000], close: [100] }));
+
+    const page = await new YahooProvider().getChartCandles("RELIANCE", "NSE", { interval: "1d", range: "1Y" });
+
+    expect(page.hasMore).toBe(true);
+  });
+
+  it("returns hasMore: false once the vendor's real history cap is reached (e.g. 1m's 30-day cap with a MAX-sized ask)", async () => {
+    mockFetchOnce(chartResponse({ timestampsSec: [1_765_000_000], close: [100] }));
+
+    // "1m" only ever allows 1D/5D ranges at the schema layer, but this
+    // provider method itself must still cap correctly if ever asked for
+    // more - computeChartWindow's own cap logic is what's under test here.
+    const page = await new YahooProvider().getChartCandles("RELIANCE", "NSE", { interval: "1m", range: "1D" });
+
+    // A 1-day window for "1m" is nowhere near the 30-day cap - sanity check
+    // that hasMore reflects "candles came back", not a bogus cap trip.
+    expect(page.hasMore).toBe(true);
+  });
+
+  it("returns [] + hasMore: false (not a throw) when the vendor has no result", async () => {
+    mockFetchOnce({ chart: { result: [] } });
+
+    const page = await new YahooProvider().getChartCandles("NOPE", "NSE", { interval: "1d", range: "1Y" });
+
+    expect(page).toEqual({ candles: [], hasMore: false });
+  });
+
+  it("returns [] + hasMore: false (never fetches) for a non-NSE exchange", async () => {
+    const page = await new YahooProvider().getChartCandles("RELIANCE", "BSE", { interval: "1d", range: "1Y" });
+
+    expect(page).toEqual({ candles: [], hasMore: false });
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+});

@@ -1,7 +1,16 @@
 import { AppError } from "@/lib/errors";
 import { istDateString } from "@/lib/ist-date";
 import { logInternalError } from "@/lib/http";
-import type { Candle, MarketDataProvider, MarketTimeframe, Quote } from "../types";
+import { aggregateToSessionBuckets, computeChartWindow, hasMoreAfterPage, YAHOO_HISTORY_CAP_DAYS } from "../chart-candles";
+import type {
+  Candle,
+  ChartCandlesParams,
+  ChartCandlesPage,
+  ChartInterval,
+  MarketDataProvider,
+  MarketTimeframe,
+  Quote,
+} from "../types";
 
 // market-data-dev (owner-approved, internal testing only - founder + 2-3
 // testers, never beta/launch): the ONLY file that knows Yahoo Finance's
@@ -41,6 +50,34 @@ const TIMEFRAME_TO_YAHOO_PARAMS: Record<MarketTimeframe, { interval: string; ran
   "1Y": { interval: "1wk", range: "1y" },
 };
 
+// trading-control-charts Part B - our ChartInterval vocabulary to Yahoo's
+// own interval strings, for every interval Yahoo supports natively
+// (owner-verified live, 2026-12-13/14). Notably "4h" IS natively
+// supported - the founder's own task spec assumed it would need
+// aggregating from 60m like "2h", but live testing showed otherwise, so
+// it's a direct passthrough here, not listed in CHART_INTERVAL_AGGREGATION
+// below.
+const CHART_INTERVAL_TO_YAHOO: Record<Exclude<ChartInterval, "45m" | "2h">, string> = {
+  "1m": "1m",
+  "5m": "5m",
+  "15m": "15m",
+  "30m": "30m",
+  "1h": "60m",
+  "4h": "4h",
+  "1d": "1d",
+  "1w": "1wk",
+  "1mo": "1mo",
+};
+
+// "45m" and "2h" both return HTTP 400 "interval not supported" from Yahoo
+// (owner-verified live) - built here instead by fetching a finer native
+// interval and aggregating into IST-session-aligned buckets
+// (chart-candles.ts's aggregateToSessionBuckets).
+const CHART_INTERVAL_AGGREGATION: Record<"45m" | "2h", { sourceInterval: ChartInterval; bucketMinutes: number }> = {
+  "45m": { sourceInterval: "15m", bucketMinutes: 45 },
+  "2h": { sourceInterval: "1h", bucketMinutes: 120 },
+};
+
 // getDailyCandles (settlement-only) always requests a generous fixed range
 // rather than trying to translate `count` into a Yahoo range string - 3
 // months of daily bars is a small, cheap response and comfortably covers
@@ -72,14 +109,7 @@ type YahooChartResponse = {
   chart?: { result?: YahooChartResult[]; error?: { code?: string; description?: string } };
 };
 
-async function fetchChart(symbol: string, exchange: string, interval: string, range: string): Promise<YahooChartResult | null> {
-  // Yahoo's ".NS" suffix is specifically the NSE market - the only exchange
-  // this codebase has (docs/MARKET_SERVICE_CONTRACT.md: "Only NSE exists in
-  // v1, not optional/defaulted"), so a different exchange has no vendor
-  // mapping at all rather than guessing one.
-  if (exchange !== "NSE") return null;
-
-  const url = `${BASE_URL}/${encodeURIComponent(symbol)}.NS?interval=${interval}&range=${range}`;
+async function fetchChartJson(url: string): Promise<YahooChartResult | null> {
   let body: YahooChartResponse;
   try {
     const res = await fetch(url, { headers: FETCH_HEADERS });
@@ -93,6 +123,34 @@ async function fetchChart(symbol: string, exchange: string, interval: string, ra
   const result = body.chart?.result?.[0];
   if (!result || body.chart?.error) return null;
   return result;
+}
+
+async function fetchChart(symbol: string, exchange: string, interval: string, range: string): Promise<YahooChartResult | null> {
+  // Yahoo's ".NS" suffix is specifically the NSE market - the only exchange
+  // this codebase has (docs/MARKET_SERVICE_CONTRACT.md: "Only NSE exists in
+  // v1, not optional/defaulted"), so a different exchange has no vendor
+  // mapping at all rather than guessing one.
+  if (exchange !== "NSE") return null;
+
+  const url = `${BASE_URL}/${encodeURIComponent(symbol)}.NS?interval=${interval}&range=${range}`;
+  return fetchChartJson(url);
+}
+
+// trading-control-charts Part B (chart-candles) - the scroll-back path
+// needs an explicit window, not one of Yahoo's own named ranges. Passing
+// period1/period2 (unix seconds) instead of `range` is Yahoo's own
+// documented alternative for exactly this (owner-verified live, 2026-12-13/14).
+async function fetchChartByPeriod(
+  symbol: string,
+  exchange: string,
+  interval: string,
+  period1: number,
+  period2: number,
+): Promise<YahooChartResult | null> {
+  if (exchange !== "NSE") return null;
+
+  const url = `${BASE_URL}/${encodeURIComponent(symbol)}.NS?interval=${interval}&period1=${period1}&period2=${period2}`;
+  return fetchChartJson(url);
 }
 
 // Oldest-first Candle[] built from a chart result's parallel timestamp/quote
@@ -170,5 +228,35 @@ export class YahooProvider implements MarketDataProvider {
     const todayIst = istDateString(new Date());
     const completedDays = toCandles(result).filter((c) => istDateString(c.timestamp) !== todayIst);
     return completedDays.slice(-count);
+  }
+
+  // TradingView-style full chart (trading-control-charts Part B). See
+  // CHART_INTERVAL_TO_YAHOO/CHART_INTERVAL_AGGREGATION above for which
+  // intervals are native vs. built by aggregation, and chart-candles.ts's
+  // YAHOO_HISTORY_CAP_DAYS for the real per-interval history limits this
+  // enforces.
+  async getChartCandles(symbol: string, exchange: string, params: ChartCandlesParams): Promise<ChartCandlesPage> {
+    const { interval, range, before } = params;
+    const aggregation = interval === "45m" || interval === "2h" ? CHART_INTERVAL_AGGREGATION[interval] : undefined;
+    const fetchInterval = aggregation?.sourceInterval ?? interval;
+    const yahooInterval = (CHART_INTERVAL_TO_YAHOO as Partial<Record<ChartInterval, string>>)[fetchInterval];
+    if (!yahooInterval) {
+      throw new AppError("UNSUPPORTED_INTERVAL", `Yahoo has no mapping for interval ${interval}`);
+    }
+
+    const capDays = YAHOO_HISTORY_CAP_DAYS[interval];
+    const { periodStartMs, periodEndMs, cappedAtHistoryFloor } = computeChartWindow(range, before, capDays);
+
+    const result = await fetchChartByPeriod(
+      symbol,
+      exchange,
+      yahooInterval,
+      Math.floor(periodStartMs / 1000),
+      Math.floor(periodEndMs / 1000),
+    );
+    let candles = result ? toCandles(result) : [];
+    if (aggregation) candles = aggregateToSessionBuckets(candles, aggregation.bucketMinutes);
+
+    return { candles, hasMore: hasMoreAfterPage(cappedAtHistoryFloor, candles.length) };
   }
 }

@@ -150,3 +150,59 @@ describe("TwelveDataProvider.getDailyCandles", () => {
     });
   });
 });
+
+// TradingView-style full chart (trading-control-charts Part B) - Twelve
+// Data documents native support for all 11 of our intervals (context7,
+// their own OpenAPI spec), so this is always a direct interval mapping,
+// never an aggregation.
+describe("TwelveDataProvider.getChartCandles", () => {
+  it("uses start_date/end_date (not outputsize) so a scroll-back cursor works", async () => {
+    mockFetchOnce({ status: "ok", values: [] });
+
+    await new TwelveDataProvider().getChartCandles("RELIANCE", "NSE", { interval: "15m", range: "1D" });
+
+    const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0] as string;
+    expect(url).toContain("interval=15min");
+    expect(url).toContain("start_date=");
+    expect(url).toContain("end_date=");
+  });
+
+  it.each([
+    ["1m", "1min"],
+    ["45m", "45min"],
+    ["2h", "2h"],
+    ["4h", "4h"],
+    ["1w", "1week"],
+    ["1mo", "1month"],
+  ] as const)("maps our interval %s to Twelve Data's %s", async (ours, theirs) => {
+    mockFetchOnce({ status: "ok", values: [] });
+
+    await new TwelveDataProvider().getChartCandles("RELIANCE", "NSE", { interval: ours, range: "1Y" });
+
+    const url = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0] as string;
+    expect(url).toContain(`interval=${theirs}`);
+  });
+
+  it("normalizes to oldest-first with exact paise, same as getCandles", async () => {
+    mockFetchOnce({
+      status: "ok",
+      values: [
+        { datetime: "2026-01-02", open: "2840.00", high: "2850.00", low: "2830.00", close: "2845.00", volume: "100" },
+        { datetime: "2026-01-01", open: "2830.00", high: "2840.00", low: "2820.00", close: "2835.00", volume: "90" },
+      ],
+    });
+
+    const page = await new TwelveDataProvider().getChartCandles("RELIANCE", "NSE", { interval: "1d", range: "1Y" });
+
+    expect(page.candles.map((c) => c.timestamp.toISOString().slice(0, 10))).toEqual(["2026-01-01", "2026-01-02"]);
+    expect(page.hasMore).toBe(true);
+  });
+
+  it("returns hasMore: false (not a throw) when the vendor reports an error status", async () => {
+    mockFetchOnce({ status: "error", code: 400, message: "symbol not found" });
+
+    const page = await new TwelveDataProvider().getChartCandles("NOPE", "NSE", { interval: "1d", range: "1Y" });
+
+    expect(page).toEqual({ candles: [], hasMore: false });
+  });
+});

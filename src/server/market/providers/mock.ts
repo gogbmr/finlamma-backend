@@ -1,4 +1,5 @@
-import type { Candle, MarketDataProvider, MarketTimeframe, Quote } from "../types";
+import { computeChartWindow, hasMoreAfterPage } from "../chart-candles";
+import type { Candle, ChartCandlesParams, ChartCandlesPage, ChartInterval, MarketDataProvider, MarketTimeframe, Quote } from "../types";
 
 // Deterministic, no live vendor call, no cost - lets the whole trading flow
 // (Checkpoint 5+ orders/holdings) be built and tested end-to-end before the
@@ -76,6 +77,28 @@ const CANDLE_STEP_MS: Record<MarketTimeframe, number> = {
   "1Y": 7 * 24 * 60 * 60_000,
 };
 
+// trading-control-charts Part B - one bar-spacing per ChartInterval, same
+// deterministic-wave construction as CANDLE_STEP_MS above.
+const CHART_INTERVAL_STEP_MS: Record<ChartInterval, number> = {
+  "1m": 60_000,
+  "5m": 5 * 60_000,
+  "15m": 15 * 60_000,
+  "30m": 30 * 60_000,
+  "45m": 45 * 60_000,
+  "1h": 60 * 60_000,
+  "2h": 2 * 60 * 60_000,
+  "4h": 4 * 60 * 60_000,
+  "1d": 24 * 60 * 60_000,
+  "1w": 7 * 24 * 60 * 60_000,
+  "1mo": 30 * 24 * 60 * 60_000,
+};
+
+// Mock has no real vendor to cap against, but still needs a deterministic
+// "end of history" boundary so the app's "load more" affordance has
+// something real to test against (hasMore eventually becomes false, same
+// as every real provider) - an arbitrary, fixed 5 years back from now.
+const MOCK_CHART_HISTORY_DAYS = 5 * 365;
+
 export class MockMarketDataProvider implements MarketDataProvider {
   async getQuote(symbol: string, exchange: string): Promise<Quote | null> {
     const price = basePricePaise(symbol);
@@ -148,5 +171,38 @@ export class MockMarketDataProvider implements MarketDataProvider {
       });
     }
     return candles;
+  }
+
+  // TradingView-style full chart (trading-control-charts Part B) - every
+  // interval is "supported" (fully synthetic, so there's nothing to map to
+  // a real vendor), with a fixed MOCK_CHART_HISTORY_DAYS boundary so
+  // hasMore deterministically becomes false once a test/caller scrolls
+  // back far enough, same as a real provider's own history cap.
+  async getChartCandles(symbol: string, _exchange: string, params: ChartCandlesParams): Promise<ChartCandlesPage> {
+    const price = basePricePaise(symbol);
+    const stepMs = CHART_INTERVAL_STEP_MS[params.interval];
+    const { periodStartMs, periodEndMs, cappedAtHistoryFloor } = computeChartWindow(
+      params.range,
+      params.before,
+      MOCK_CHART_HISTORY_DAYS,
+    );
+
+    const candles: Candle[] = [];
+    let index = 0;
+    for (let t = periodStartMs; t <= periodEndMs; t += stepMs, index++) {
+      const wave = Math.sin(index / 3) * 0.01;
+      const close = Math.round(price * (1 + wave));
+      const open = Math.round(price * (1 + Math.sin((index + 1) / 3) * 0.01));
+      candles.push({
+        timestamp: new Date(t),
+        openPaise: open,
+        highPaise: Math.max(open, close) + Math.round(price * 0.002),
+        lowPaise: Math.min(open, close) - Math.round(price * 0.002),
+        closePaise: close,
+        volume: 500_000 + index * 1000,
+      });
+    }
+
+    return { candles, hasMore: hasMoreAfterPage(cappedAtHistoryFloor, candles.length) };
   }
 }

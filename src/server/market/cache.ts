@@ -1,6 +1,6 @@
 import { getOrSetJsonCache } from "@/lib/redis";
 import { getMarketDataProvider } from "./provider";
-import type { Candle, MarketTimeframe, Quote } from "./types";
+import type { Candle, ChartCandlesParams, ChartCandlesPage, ChartInterval, MarketTimeframe, Quote } from "./types";
 
 // trading-rules skill: "Never call Twelve Data per user request without the
 // cache." Quotes are cached briefly (well under the 60s PRICE_STALE window
@@ -59,4 +59,65 @@ export async function getCachedCandles(
     () => getMarketDataProvider().getCandles(symbol, exchange, timeframe),
   );
   return result.map(rehydrateCandle);
+}
+
+// TradingView-style full chart (trading-control-charts Part B). Shorter
+// TTLs for finer intervals (an intraday chart feels stale faster than a
+// monthly one), same reasoning as CANDLE_CACHE_TTL_SECONDS above.
+const CHART_CANDLES_CACHE_TTL_SECONDS: Record<ChartInterval, number> = {
+  "1m": 30,
+  "5m": 60,
+  "15m": 120,
+  "30m": 180,
+  "45m": 180,
+  "1h": 300,
+  "2h": 300,
+  "4h": 300,
+  "1d": 3600,
+  "1w": 3600,
+  "1mo": 3600,
+};
+
+function chartCandlesCacheKey(symbol: string, exchange: string, params: ChartCandlesParams): string {
+  const beforeKey = params.before ? params.before.getTime() : "latest";
+  return `market:chart-candles:${exchange}:${symbol}:${params.interval}:${params.range}:${beforeKey}`;
+}
+
+function rehydrateChartCandlesPage(page: ChartCandlesPage): ChartCandlesPage {
+  return { candles: page.candles.map(rehydrateCandle), hasMore: page.hasMore };
+}
+
+// App asks (Part B): "coalesce identical concurrent requests" - a burst of
+// renders/clicks for the exact same symbol/interval/range/cursor shares
+// ONE upstream fetch instead of each one hitting the vendor and each
+// separately writing the Redis cache. This is in-process only (per Next.js
+// server instance) - cross-instance de-duplication is already handled by
+// the Redis cache's own TTL (the second instance's request lands as a
+// cache hit almost immediately after the first instance's write), so this
+// only needs to cover the narrower, cheaper case of two requests landing
+// on the SAME instance a few milliseconds apart.
+const inFlightChartRequests = new Map<string, Promise<ChartCandlesPage>>();
+
+export async function getCachedChartCandles(
+  symbol: string,
+  exchange: string,
+  params: ChartCandlesParams,
+): Promise<ChartCandlesPage> {
+  const key = chartCandlesCacheKey(symbol, exchange, params);
+
+  const inFlight = inFlightChartRequests.get(key);
+  if (inFlight) return inFlight;
+
+  const promise = (async () => {
+    try {
+      const result = await getOrSetJsonCache(key, CHART_CANDLES_CACHE_TTL_SECONDS[params.interval], () =>
+        getMarketDataProvider().getChartCandles(symbol, exchange, params),
+      );
+      return rehydrateChartCandlesPage(result);
+    } finally {
+      inFlightChartRequests.delete(key);
+    }
+  })();
+  inFlightChartRequests.set(key, promise);
+  return promise;
 }

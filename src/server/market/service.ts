@@ -6,10 +6,11 @@ import {
   getInstrumentBySymbol,
 } from "@/server/trading/repo";
 import { getTradingAccessStatus } from "@/server/worlds/service";
-import { getCachedCandles, getCachedQuote } from "./cache";
+import { assertRangeAllowedForInterval } from "./chart-candles";
+import { getCachedCandles, getCachedChartCandles, getCachedQuote } from "./cache";
 import { isMarketOpen } from "./hours";
 import { TRADING_DISCLAIMER, TRADING_DISCLAIMER_LOCALIZED } from "./schemas";
-import type { MarketTimeframe, Quote } from "./types";
+import type { ChartCandlesParams, MarketTimeframe, Quote } from "./types";
 
 function shapeQuote(quote: Quote | null) {
   if (!quote) return null;
@@ -217,6 +218,36 @@ export async function getInstrumentCandles(symbol: string, timeframe: MarketTime
       closePaise: c.closePaise,
       volume: c.volume,
     })),
+    disclaimer: TRADING_DISCLAIMER,
+    disclaimerLocalized: TRADING_DISCLAIMER_LOCALIZED,
+  };
+}
+
+// TradingView-style full chart (trading-control-charts Part B) - a
+// separate, additive surface from getInstrumentCandles above (see
+// types.ts's CHART_INTERVALS comment for why). assertRangeAllowedForInterval
+// throws VALIDATION_FAILED for a combination like interval=1mo/range=1D
+// before ever reaching the cache/vendor.
+export async function getInstrumentChartCandles(symbol: string, params: ChartCandlesParams) {
+  const instrument = await getInstrumentBySymbol(symbol);
+  if (!instrument || !instrument.active) {
+    throw new AppError("NOT_FOUND", "No instrument with this symbol");
+  }
+  assertRangeAllowedForInterval(params.interval, params.range);
+
+  const page = await getCachedChartCandles(instrument.symbol, instrument.exchange, params);
+  return {
+    data: {
+      candles: page.candles.map((c) => ({
+        timestamp: c.timestamp.toISOString(),
+        openPaise: c.openPaise,
+        highPaise: c.highPaise,
+        lowPaise: c.lowPaise,
+        closePaise: c.closePaise,
+        volume: c.volume,
+      })),
+      hasMore: page.hasMore,
+    },
     disclaimer: TRADING_DISCLAIMER,
     disclaimerLocalized: TRADING_DISCLAIMER_LOCALIZED,
   };

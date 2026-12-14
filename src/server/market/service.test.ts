@@ -18,10 +18,13 @@ vi.mock("@/server/worlds/service", () => ({
 
 const mockGetCachedQuote = vi.fn();
 const mockGetCachedCandles = vi.fn();
+const mockGetCachedChartCandles = vi.fn();
 vi.mock("./cache", () => ({
   getCachedQuote: (symbol: unknown, exchange: unknown) => mockGetCachedQuote(symbol, exchange),
   getCachedCandles: (symbol: unknown, exchange: unknown, tf: unknown) =>
     mockGetCachedCandles(symbol, exchange, tf),
+  getCachedChartCandles: (symbol: unknown, exchange: unknown, params: unknown) =>
+    mockGetCachedChartCandles(symbol, exchange, params),
 }));
 
 const mockIsMarketOpen = vi.fn();
@@ -33,6 +36,7 @@ const {
   computeRecommendedPollIntervalMs,
   getIndexQuotes,
   getInstrumentCandles,
+  getInstrumentChartCandles,
   getMarketStatus,
   getPublicInstrumentBySymbol,
   listPublicInstruments,
@@ -193,6 +197,58 @@ describe("getInstrumentCandles", () => {
 
     expect(mockGetCachedCandles).toHaveBeenCalledWith("RELIANCE", "NSE", "1M");
     expect(result.data[0]).toMatchObject({ openPaise: 1, closePaise: 2 });
+  });
+});
+
+describe("getInstrumentChartCandles", () => {
+  it("throws NOT_FOUND for an unknown symbol, without reaching the cache", async () => {
+    mockGetInstrumentBySymbol.mockResolvedValueOnce(null);
+
+    await expect(getInstrumentChartCandles("NOPE", { interval: "15m", range: "1D" })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    expect(mockGetCachedChartCandles).not.toHaveBeenCalled();
+  });
+
+  it("throws VALIDATION_FAILED for a range not allowed for the interval, without reaching the cache", async () => {
+    mockGetInstrumentBySymbol.mockResolvedValueOnce(instrumentRow());
+
+    await expect(getInstrumentChartCandles("RELIANCE", { interval: "15m", range: "5Y" })).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+    });
+    expect(mockGetCachedChartCandles).not.toHaveBeenCalled();
+  });
+
+  it("returns candles + hasMore for an active instrument", async () => {
+    mockGetInstrumentBySymbol.mockResolvedValueOnce(instrumentRow());
+    mockGetCachedChartCandles.mockResolvedValueOnce({
+      candles: [
+        {
+          timestamp: new Date("2026-09-01T00:00:00.000Z"),
+          openPaise: 1,
+          highPaise: 2,
+          lowPaise: 1,
+          closePaise: 2,
+          volume: 10,
+        },
+      ],
+      hasMore: true,
+    });
+
+    const result = await getInstrumentChartCandles("RELIANCE", { interval: "15m", range: "1D" });
+
+    expect(mockGetCachedChartCandles).toHaveBeenCalledWith("RELIANCE", "NSE", { interval: "15m", range: "1D" });
+    expect(result.data.candles[0]).toMatchObject({ openPaise: 1, closePaise: 2 });
+    expect(result.data.hasMore).toBe(true);
+    expect(result.disclaimer).toMatch(/investment advice/i);
+  });
+
+  it("throws NOT_FOUND for an inactive instrument", async () => {
+    mockGetInstrumentBySymbol.mockResolvedValueOnce(instrumentRow({ active: false }));
+
+    await expect(getInstrumentChartCandles("RELIANCE", { interval: "1d", range: "1Y" })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
   });
 });
 
