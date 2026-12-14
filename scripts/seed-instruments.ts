@@ -136,13 +136,18 @@ const INSTRUMENTS: SeedInstrument[] = [
     tags: ["NIFTY 50", "Large cap", "FMCG"],
   },
   {
-    symbol: "TATAMOTORS",
-    name: "Tata Motors Ltd",
+    // Renamed on NSE from TATAMOTORS to TMPV in the Oct-Nov 2025 Tata Motors
+    // demerger - this is the ORIGINAL company (passenger cars + Jaguar Land
+    // Rover), just renamed. The spun-off commercial-vehicles business listed
+    // separately as a new company (TMCV) - deliberately not added here
+    // (founder decision, watchlist-update).
+    symbol: "TMPV",
+    name: "Tata Motors Passenger Vehicles Ltd",
     sector: "Automobile",
     about: {
-      en: "Makes commercial vehicles and passenger cars in India, and owns Jaguar Land Rover, a luxury car brand sold mainly overseas.",
-      hi: "भारत में कमर्शियल वाहन और यात्री कारें बनाती है, और जगुआर लैंड रोवर की मालिक है, जो मुख्य रूप से विदेशों में बिकने वाला एक लग्ज़री कार ब्रांड है।",
-      hx: "India mein commercial vehicles aur passenger cars banaati hai, aur Jaguar Land Rover ki owner hai, jo mainly overseas bikta hai ek luxury car brand.",
+      en: "Makes passenger cars and EVs in India, and owns Jaguar Land Rover, a luxury car brand sold mainly overseas. Spun off from Tata Motors' commercial vehicle business (now a separate company) in a 2025 demerger.",
+      hi: "भारत में यात्री कारें और EV बनाती है, और जगुआर लैंड रोवर की मालिक है, जो मुख्य रूप से विदेशों में बिकने वाला एक लग्ज़री कार ब्रांड है। 2025 में हुए डीमर्जर में टाटा मोटर्स के कमर्शियल वाहन कारोबार (अब एक अलग कंपनी) से अलग हुई।",
+      hx: "India mein passenger cars aur EVs banaati hai, aur Jaguar Land Rover ki owner hai, jo mainly overseas bikta hai ek luxury car brand. 2025 ke demerger mein Tata Motors ke commercial vehicle business (ab ek separate company) se alag hui.",
     },
     tip: {
       en: "Car makers are 'cyclical' - their sales rise and fall a lot with the broader economy, since a car is a big, delay-able purchase for most families.",

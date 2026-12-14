@@ -21,7 +21,7 @@ import type { Candle, MarketDataProvider, MarketTimeframe, Quote } from "../type
 const BASE_PRICES_RUPEES: Record<string, number> = {
   ITC: 462.9,
   SBIN: 812.65,
-  TATAMOTORS: 1042.75,
+  TMPV: 1042.75, // formerly TATAMOTORS - renamed on NSE in the 2025 demerger
   ICICIBANK: 1248.3,
   HDFCBANK: 1667.45,
   BHARTIARTL: 1586.4,

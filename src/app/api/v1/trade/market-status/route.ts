@@ -12,8 +12,11 @@ registry.registerPath({
   description:
     "Whether NSE is open right now, the Ops console's feed mode and global halt state, and " +
     "whether this learner has unlocked the order pad - with a worldsToGo progress count when " +
-    "not yet unlocked (D25: position-based, never a specific world's id/name). Explore mode " +
-    "(quotes/charts/watchlist) stays visible regardless of this - only placing an order is gated. " +
+    "not yet unlocked (D25: position-based, never a specific world's id/name; " +
+    "settings_kv.trading_unlock_override_user_ids can also unlock a specific user id, internal/ " +
+    "support use only - watchlist-update). Explore mode (quotes/charts/instrument list) and the " +
+    "learner's own watchlist (GET/POST/DELETE /api/v1/trade/watchlist) both stay visible/usable " +
+    "regardless of this - only placing an order is gated. " +
     "`recommendedPollIntervalMs` (item 5, Phase 4 Trade asks) is server-controlled, so the " +
     "app's refresh cadence can change without an app release.",
   tags: ["Trade"],

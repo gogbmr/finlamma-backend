@@ -39,6 +39,15 @@ export async function getInstrumentById(id: string, txDb: DbOrTx = db) {
   return row ?? null;
 }
 
+// watchlist-update: one query for the default-seed symbol list, instead of
+// N separate getInstrumentBySymbol calls - rule 15 (never 3+ concurrent DB
+// queries) applies just as much to "10 sequential-but-fannable" calls as
+// to a bare Promise.all of them, and this is simply the right shape for
+// "look up several known symbols at once" regardless.
+export async function listInstrumentsBySymbols(symbols: readonly string[], txDb: DbOrTx = db) {
+  return txDb.select().from(instruments).where(inArray(instruments.symbol, symbols as string[]));
+}
+
 // Ops console's User Trading Ledger (Checkpoint 9) - bounded by the number
 // of DISTINCT instruments actually held across one page of users (at most
 // the size of the whole catalog, ~12 today), never by user count.

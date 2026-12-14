@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Finlamma API",
-    "version": "2.16.2",
+    "version": "2.17.0",
     "description": "REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints."
   },
   "components": {
@@ -11299,10 +11299,779 @@
         }
       }
     },
+    "/api/v1/trade/watchlist": {
+      "get": {
+        "summary": "My own watchlist, with live quotes (watchlist-update)",
+        "description": "The caller's own saved instrument list, oldest-added first, in the same per-item shape as GET /trade/instruments (symbol/exchange/name/sector/tags/lotSize/halted/quote/sparkline). On a user's very first call ONLY, if they have never been seeded before, 10 default blue chips are inserted automatically - removing every item afterwards leaves the list genuinely empty on every later call, it is never re-seeded. Same auth tier as other /trade reads - visible regardless of trading-unlock progress, same as Explore mode.",
+        "tags": [
+          "Trade"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller's watchlist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "symbol": {
+                            "type": "string",
+                            "example": "RELIANCE"
+                          },
+                          "exchange": {
+                            "type": "string",
+                            "example": "NSE"
+                          },
+                          "name": {
+                            "type": "string",
+                            "example": "Reliance Industries Ltd"
+                          },
+                          "sector": {
+                            "type": "string",
+                            "example": "Oil, Gas & Conglomerate"
+                          },
+                          "tags": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "example": [
+                              "NIFTY 50",
+                              "Large cap"
+                            ]
+                          },
+                          "lotSize": {
+                            "type": "integer",
+                            "example": 1
+                          },
+                          "halted": {
+                            "type": "boolean"
+                          },
+                          "quote": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "pricePaise": {
+                                "type": "integer",
+                                "description": "Last traded price, in paise.",
+                                "example": 284510
+                              },
+                              "changePaise": {
+                                "type": "integer",
+                                "example": 1250
+                              },
+                              "changePercent": {
+                                "type": "number",
+                                "example": 0.44
+                              },
+                              "openPaise": {
+                                "type": "integer",
+                                "example": 283000
+                              },
+                              "highPaise": {
+                                "type": "integer",
+                                "example": 285200
+                              },
+                              "lowPaise": {
+                                "type": "integer",
+                                "example": 282500
+                              },
+                              "previousClosePaise": {
+                                "type": "integer",
+                                "example": 283260
+                              },
+                              "volume": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "example": 5231400
+                              },
+                              "asOf": {
+                                "type": "string",
+                                "format": "date-time",
+                                "description": "When this quote was captured by the market-data vendor."
+                              }
+                            },
+                            "required": [
+                              "pricePaise",
+                              "changePaise",
+                              "changePercent",
+                              "openPaise",
+                              "highPaise",
+                              "lowPaise",
+                              "previousClosePaise",
+                              "volume",
+                              "asOf"
+                            ]
+                          },
+                          "sparkline": {
+                            "type": "array",
+                            "items": {
+                              "type": "integer"
+                            },
+                            "description": "Closing price per 1D candle, in paise, oldest first.",
+                            "example": [
+                              283000,
+                              283400,
+                              284100,
+                              283800,
+                              284510
+                            ]
+                          }
+                        },
+                        "required": [
+                          "symbol",
+                          "exchange",
+                          "name",
+                          "sector",
+                          "tags",
+                          "lotSize",
+                          "halted",
+                          "quote",
+                          "sparkline"
+                        ]
+                      }
+                    },
+                    "disclaimer": {
+                      "type": "string",
+                      "example": "Prices and charts are real NSE market data, used for virtual practice only. Trades here use V Money, never real rupees. Nothing on this screen is investment advice."
+                    },
+                    "disclaimerLocalized": {
+                      "type": "object",
+                      "properties": {
+                        "en": {
+                          "type": "string"
+                        },
+                        "hi": {
+                          "type": "string"
+                        },
+                        "hx": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "en",
+                        "hi",
+                        "hx"
+                      ],
+                      "example": {
+                        "en": "Prices and charts are real NSE market data, used for virtual practice only. Trades here use V Money, never real rupees. Nothing on this screen is investment advice.",
+                        "hi": "कीमतें और चार्ट असली NSE बाज़ार डेटा हैं, सिर्फ़ वर्चुअल अभ्यास के लिए इस्तेमाल होते हैं। यहाँ ट्रेड V Money से होते हैं, असली रुपयों से नहीं। इस स्क्रीन पर कुछ भी निवेश सलाह नहीं है।",
+                        "hx": "Prices aur charts real NSE market data hain, sirf virtual practice ke liye. Yahaan trades V Money se hote hain, real rupees se nahi. Is screen par kuch bhi investment advice nahi hai."
+                      }
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "disclaimer",
+                    "disclaimerLocalized"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "Sign-in required"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Onboarding, parental consent or legal acceptance is incomplete",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Complete onboarding before using this feature"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Add an instrument to my watchlist (watchlist-update)",
+        "description": "Idempotent - adding a symbol already in the watchlist returns the current list with `alreadyPresent: true`, never a duplicate and never an error. Capped at 20 items/user (WATCHLIST_LIMIT_REACHED) - checked only for a genuinely new addition, never for an already-present symbol. Only active instruments can be added.",
+        "tags": [
+          "Trade"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "symbol": "TCS"
+              },
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "symbol": {
+                    "type": "string",
+                    "minLength": 1,
+                    "example": "RELIANCE",
+                    "description": "An active instrument's symbol."
+                  }
+                },
+                "required": [
+                  "symbol"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated watchlist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "symbol": {
+                                "type": "string",
+                                "example": "RELIANCE"
+                              },
+                              "exchange": {
+                                "type": "string",
+                                "example": "NSE"
+                              },
+                              "name": {
+                                "type": "string",
+                                "example": "Reliance Industries Ltd"
+                              },
+                              "sector": {
+                                "type": "string",
+                                "example": "Oil, Gas & Conglomerate"
+                              },
+                              "tags": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "example": [
+                                  "NIFTY 50",
+                                  "Large cap"
+                                ]
+                              },
+                              "lotSize": {
+                                "type": "integer",
+                                "example": 1
+                              },
+                              "halted": {
+                                "type": "boolean"
+                              },
+                              "quote": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "pricePaise": {
+                                    "type": "integer",
+                                    "description": "Last traded price, in paise.",
+                                    "example": 284510
+                                  },
+                                  "changePaise": {
+                                    "type": "integer",
+                                    "example": 1250
+                                  },
+                                  "changePercent": {
+                                    "type": "number",
+                                    "example": 0.44
+                                  },
+                                  "openPaise": {
+                                    "type": "integer",
+                                    "example": 283000
+                                  },
+                                  "highPaise": {
+                                    "type": "integer",
+                                    "example": 285200
+                                  },
+                                  "lowPaise": {
+                                    "type": "integer",
+                                    "example": 282500
+                                  },
+                                  "previousClosePaise": {
+                                    "type": "integer",
+                                    "example": 283260
+                                  },
+                                  "volume": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "example": 5231400
+                                  },
+                                  "asOf": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "When this quote was captured by the market-data vendor."
+                                  }
+                                },
+                                "required": [
+                                  "pricePaise",
+                                  "changePaise",
+                                  "changePercent",
+                                  "openPaise",
+                                  "highPaise",
+                                  "lowPaise",
+                                  "previousClosePaise",
+                                  "volume",
+                                  "asOf"
+                                ]
+                              },
+                              "sparkline": {
+                                "type": "array",
+                                "items": {
+                                  "type": "integer"
+                                },
+                                "description": "Closing price per 1D candle, in paise, oldest first.",
+                                "example": [
+                                  283000,
+                                  283400,
+                                  284100,
+                                  283800,
+                                  284510
+                                ]
+                              }
+                            },
+                            "required": [
+                              "symbol",
+                              "exchange",
+                              "name",
+                              "sector",
+                              "tags",
+                              "lotSize",
+                              "halted",
+                              "quote",
+                              "sparkline"
+                            ]
+                          }
+                        },
+                        "alreadyPresent": {
+                          "type": "boolean",
+                          "description": "True when the symbol was already in the watchlist - the add was a no-op, not an error.",
+                          "example": false
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "alreadyPresent"
+                      ]
+                    },
+                    "disclaimer": {
+                      "type": "string",
+                      "example": "Prices and charts are real NSE market data, used for virtual practice only. Trades here use V Money, never real rupees. Nothing on this screen is investment advice."
+                    },
+                    "disclaimerLocalized": {
+                      "type": "object",
+                      "properties": {
+                        "en": {
+                          "type": "string"
+                        },
+                        "hi": {
+                          "type": "string"
+                        },
+                        "hx": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "en",
+                        "hi",
+                        "hx"
+                      ],
+                      "example": {
+                        "en": "Prices and charts are real NSE market data, used for virtual practice only. Trades here use V Money, never real rupees. Nothing on this screen is investment advice.",
+                        "hi": "कीमतें और चार्ट असली NSE बाज़ार डेटा हैं, सिर्फ़ वर्चुअल अभ्यास के लिए इस्तेमाल होते हैं। यहाँ ट्रेड V Money से होते हैं, असली रुपयों से नहीं। इस स्क्रीन पर कुछ भी निवेश सलाह नहीं है।",
+                        "hx": "Prices aur charts real NSE market data hain, sirf virtual practice ke liye. Yahaan trades V Money se hote hain, real rupees se nahi. Is screen par kuch bhi investment advice nahi hai."
+                      }
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "disclaimer",
+                    "disclaimerLocalized"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "Sign-in required"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Onboarding, parental consent or legal acceptance is incomplete",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Complete onboarding before using this feature"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No active instrument with this symbol",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "No instrument with this symbol"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The watchlist is already at its cap",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "WATCHLIST_LIMIT_REACHED",
+                    "message": "You can only watch up to 20 instruments - remove one first"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many watchlist changes, or the rate limiter couldn't be reached",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "RATE_LIMITED",
+                    "message": "Too many watchlist changes - slow down and try again shortly"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/trade/watchlist/{symbol}": {
+      "delete": {
+        "summary": "Remove an instrument from my watchlist (watchlist-update)",
+        "description": "Idempotent - removing a symbol that isn't currently in the watchlist (or was never a real instrument at all) still returns 200 with the unchanged current list, never a 404. Removing every item leaves the list genuinely empty - it is never re-seeded.",
+        "tags": [
+          "Trade"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "RELIANCE"
+            },
+            "required": true,
+            "name": "symbol",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The updated watchlist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "symbol": {
+                                "type": "string",
+                                "example": "RELIANCE"
+                              },
+                              "exchange": {
+                                "type": "string",
+                                "example": "NSE"
+                              },
+                              "name": {
+                                "type": "string",
+                                "example": "Reliance Industries Ltd"
+                              },
+                              "sector": {
+                                "type": "string",
+                                "example": "Oil, Gas & Conglomerate"
+                              },
+                              "tags": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "example": [
+                                  "NIFTY 50",
+                                  "Large cap"
+                                ]
+                              },
+                              "lotSize": {
+                                "type": "integer",
+                                "example": 1
+                              },
+                              "halted": {
+                                "type": "boolean"
+                              },
+                              "quote": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "pricePaise": {
+                                    "type": "integer",
+                                    "description": "Last traded price, in paise.",
+                                    "example": 284510
+                                  },
+                                  "changePaise": {
+                                    "type": "integer",
+                                    "example": 1250
+                                  },
+                                  "changePercent": {
+                                    "type": "number",
+                                    "example": 0.44
+                                  },
+                                  "openPaise": {
+                                    "type": "integer",
+                                    "example": 283000
+                                  },
+                                  "highPaise": {
+                                    "type": "integer",
+                                    "example": 285200
+                                  },
+                                  "lowPaise": {
+                                    "type": "integer",
+                                    "example": 282500
+                                  },
+                                  "previousClosePaise": {
+                                    "type": "integer",
+                                    "example": 283260
+                                  },
+                                  "volume": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "example": 5231400
+                                  },
+                                  "asOf": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "description": "When this quote was captured by the market-data vendor."
+                                  }
+                                },
+                                "required": [
+                                  "pricePaise",
+                                  "changePaise",
+                                  "changePercent",
+                                  "openPaise",
+                                  "highPaise",
+                                  "lowPaise",
+                                  "previousClosePaise",
+                                  "volume",
+                                  "asOf"
+                                ]
+                              },
+                              "sparkline": {
+                                "type": "array",
+                                "items": {
+                                  "type": "integer"
+                                },
+                                "description": "Closing price per 1D candle, in paise, oldest first.",
+                                "example": [
+                                  283000,
+                                  283400,
+                                  284100,
+                                  283800,
+                                  284510
+                                ]
+                              }
+                            },
+                            "required": [
+                              "symbol",
+                              "exchange",
+                              "name",
+                              "sector",
+                              "tags",
+                              "lotSize",
+                              "halted",
+                              "quote",
+                              "sparkline"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "items"
+                      ]
+                    },
+                    "disclaimer": {
+                      "type": "string",
+                      "example": "Prices and charts are real NSE market data, used for virtual practice only. Trades here use V Money, never real rupees. Nothing on this screen is investment advice."
+                    },
+                    "disclaimerLocalized": {
+                      "type": "object",
+                      "properties": {
+                        "en": {
+                          "type": "string"
+                        },
+                        "hi": {
+                          "type": "string"
+                        },
+                        "hx": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "en",
+                        "hi",
+                        "hx"
+                      ],
+                      "example": {
+                        "en": "Prices and charts are real NSE market data, used for virtual practice only. Trades here use V Money, never real rupees. Nothing on this screen is investment advice.",
+                        "hi": "कीमतें और चार्ट असली NSE बाज़ार डेटा हैं, सिर्फ़ वर्चुअल अभ्यास के लिए इस्तेमाल होते हैं। यहाँ ट्रेड V Money से होते हैं, असली रुपयों से नहीं। इस स्क्रीन पर कुछ भी निवेश सलाह नहीं है।",
+                        "hx": "Prices aur charts real NSE market data hain, sirf virtual practice ke liye. Yahaan trades V Money se hote hain, real rupees se nahi. Is screen par kuch bhi investment advice nahi hai."
+                      }
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "disclaimer",
+                    "disclaimerLocalized"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "Sign-in required"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Onboarding, parental consent or legal acceptance is incomplete",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Complete onboarding before using this feature"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many watchlist changes, or the rate limiter couldn't be reached",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "RATE_LIMITED",
+                    "message": "Too many watchlist changes - slow down and try again shortly"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/trade/market-status": {
       "get": {
         "summary": "Get market status and this learner's trading-unlock progress (TR-01/34/57)",
-        "description": "Whether NSE is open right now, the Ops console's feed mode and global halt state, and whether this learner has unlocked the order pad - with a worldsToGo progress count when not yet unlocked (D25: position-based, never a specific world's id/name). Explore mode (quotes/charts/watchlist) stays visible regardless of this - only placing an order is gated. `recommendedPollIntervalMs` (item 5, Phase 4 Trade asks) is server-controlled, so the app's refresh cadence can change without an app release.",
+        "description": "Whether NSE is open right now, the Ops console's feed mode and global halt state, and whether this learner has unlocked the order pad - with a worldsToGo progress count when not yet unlocked (D25: position-based, never a specific world's id/name; settings_kv.trading_unlock_override_user_ids can also unlock a specific user id, internal/ support use only - watchlist-update). Explore mode (quotes/charts/instrument list) and the learner's own watchlist (GET/POST/DELETE /api/v1/trade/watchlist) both stay visible/usable regardless of this - only placing an order is gated. `recommendedPollIntervalMs` (item 5, Phase 4 Trade asks) is server-controlled, so the app's refresh cadence can change without an app release.",
         "tags": [
           "Trade"
         ],
@@ -12482,7 +13251,7 @@
                               },
                               "symbol": {
                                 "type": "string",
-                                "example": "TATAMOTORS"
+                                "example": "TMPV"
                               },
                               "exchange": {
                                 "type": "string",

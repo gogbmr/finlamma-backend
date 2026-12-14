@@ -17,6 +17,7 @@ const {
   insertMarketHoliday,
   listActiveInstruments,
   listAllInstruments,
+  listInstrumentsBySymbols,
   listMarketHolidays,
   setInstrumentHalted,
   updateInstrumentRow,
@@ -124,6 +125,26 @@ describe("setInstrumentHalted / listActiveInstruments", () => {
 
     const all = await listAllInstruments();
     expect(all.some((i) => i.symbol === symbol)).toBe(true);
+  });
+});
+
+describe("listInstrumentsBySymbols", () => {
+  it("returns only the rows matching the given symbols, in no particular guaranteed order", async () => {
+    const a = uniqueSymbol("LBA");
+    const b = uniqueSymbol("LBB");
+    const other = uniqueSymbol("LBC");
+    await insertInstrument(instrumentInput({ symbol: a }));
+    await insertInstrument(instrumentInput({ symbol: b }));
+    await insertInstrument(instrumentInput({ symbol: other }));
+
+    const found = await listInstrumentsBySymbols([a, b]);
+
+    expect(found.map((i) => i.symbol).sort()).toEqual([a, b].sort());
+  });
+
+  it("returns an empty array when none of the symbols match", async () => {
+    const found = await listInstrumentsBySymbols([uniqueSymbol("NOPE")]);
+    expect(found).toEqual([]);
   });
 });
 

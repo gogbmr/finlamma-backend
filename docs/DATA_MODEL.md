@@ -274,11 +274,20 @@ skill for the full idempotency/reversal design)
   `settings_kv.lesson_flow_scoring.tradingUnlockAfterWorldPosition` (default: the 3rd published
   world, by position - never a specific world id/name, D25 `docs/ARCHITECTURE.md`) -
   `src/server/worlds/service.ts`'s `isTradingUnlocked()` implements the check now, ready for
-  Phase 4's trading domain to call; quotes/charts/watchlist stay visible to everyone regardless
-  ("explore mode"); no starting balance or unlock grant is ever issued (see `docs/ECONOMY.md`).
-  Orders are whole-share only. No
-  per-user watchlist table — "Watchlist" in the app is simply the full active `instruments` list
-  (matches the prototype, which has no add/remove control).
+  Phase 4's trading domain to call; quotes/charts/instrument list stay visible to everyone
+  regardless ("explore mode"); no starting balance or unlock grant is ever issued (see
+  `docs/ECONOMY.md`). Orders are whole-share only.
+  **SUPERSEDED 14 Dec 2026 (watchlist-update, owner-approved - see `docs/FEATURE_MAP.md` Trade +
+  Ops console item 10): the line below no longer holds** - ~~No per-user watchlist table —
+  "Watchlist" in the app is simply the full active `instruments` list (matches the prototype,
+  which has no add/remove control).~~ Each user now gets a real, persisted watchlist:
+  `watchlist_items` (id, user_id, instrument_id, created_at; unique on (user_id, instrument_id);
+  `created_at` is the item's own insertion-order position, no separate order column) and
+  `watchlist_seed_state` (user_id PK, seeded_at) - a tiny marker table, deliberately never a
+  column on `users`, recording only whether the one-time default-seeding has already happened for
+  this user, independent of what's currently in their list (so emptying the list never re-seeds
+  it). 10 default blue chips (one constant, `src/server/watchlist/schemas.ts`) seeded once on
+  first `GET /api/v1/trade/watchlist`. Max 20 items/user.
 - `instrument_daily_bars` (instrument_id, date, open/high/low/close/volume, all paise) — daily
   candle history for chart timeframes beyond what the relay's Redis cache retains; today's/live
   candle still comes from Redis per ARCHITECTURE.md. NIFTY 50 / BANK NIFTY / SENSEX indices reuse

@@ -390,6 +390,13 @@ yet - recorded here so the mobile app's Trade tab work doesn't quietly discover 
   only because the order itself hasn't become marketable yet.
 
 ## Pre-launch checklist
+- [ ] **`trading_unlock_override_user_ids` (settings_kv) must be empty before beta/launch.**
+      watchlist-update (owner-approved, internal/support use only): a list of user ids exempted
+      from `isTradingUnlocked`'s normal world-progress gate (`src/server/worlds/service.ts`),
+      editable at `/admin/settings` (`settings.edit`, super_admin only). Grants trading access
+      with zero XP/quiz/lesson-progress changes - a support/testing escape hatch, never a real
+      product rule. Check `GET /admin/settings` (or query `settings_kv` directly) and clear the
+      list before go-live.
 - [ ] **Remove the dev-live market-data provider before beta/launch.** market-data-dev
       (owner-approved, internal testing only - founder + a few testers, real NSE prices via Yahoo
       Finance, no vendor key): `src/server/market/providers/yahoo.ts`,
@@ -537,7 +544,9 @@ yet - recorded here so the mobile app's Trade tab work doesn't quietly discover 
       a brand-new Supabase project gets migrated and seeded fresh instead. **Production seed
       sequence (catalog/reference data only)**: `pnpm db:migrate`, then `db:seed`, `seed:legal`,
       `seed:mentors`, `seed:worlds`, `seed:settings`, `seed:reward-rules`, `seed:instruments`,
-      `seed:market-holidays`, `seed:funds`, `seed:topics`, `seed:peer-handles` - plus the one-time,
+      `seed:nifty50-expansion` (watchlist-update, 14 Dec 2026 - the rest of the NIFTY 50
+      constituents beyond the original 12), `seed:market-holidays`, `seed:funds`, `seed:topics`,
+      `seed:peer-handles` - plus the one-time,
       argument-driven `pnpm seed:super-admin <clerkUserId>` (the founder's own staff Clerk user id,
       from the STAFF Clerk application, not the consumer one) to bootstrap the first admin account.
       **Never run `seed:dev-content` or `seed:dev-users` against the production database** - both,

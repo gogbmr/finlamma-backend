@@ -121,3 +121,24 @@ export const DEFAULT_LESSON_DEFAULT_DURATION_SECONDS: LessonDefaultDuration = {
 };
 
 export const LESSON_DEFAULT_DURATION_SECONDS_KEY = "lesson_default_duration_seconds";
+
+// watchlist-update (owner-approved, internal/support use only): user ids
+// exempted from isTradingUnlocked's normal world-progress gate
+// (src/server/worlds/service.ts) - e.g. the founder's own test account, or
+// a named tester, who needs to trade without first clearing worlds. Touches
+// ONLY the trading-unlock check - never XP, quiz attempts, lesson progress
+// or any reward data, and never affects any user not explicitly listed
+// here. settings_kv (not a users column or a migration) because this is
+// exactly the kind of admin-tunable, rarely-changed list that table already
+// exists for (docs/DATA_MODEL.md) - same reasoning as every other key in
+// this file. MUST be empty before beta/launch (docs/ROADMAP.md's pre-launch
+// checklist) - this is a support/testing escape hatch, never a real product
+// rule.
+export const TradingUnlockOverrideSchema = z.object({
+  userIds: z.array(z.string().uuid()),
+});
+export type TradingUnlockOverride = z.infer<typeof TradingUnlockOverrideSchema>;
+
+export const DEFAULT_TRADING_UNLOCK_OVERRIDE: TradingUnlockOverride = { userIds: [] };
+
+export const TRADING_UNLOCK_OVERRIDE_SETTINGS_KEY = "trading_unlock_override_user_ids";

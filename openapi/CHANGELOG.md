@@ -2,6 +2,37 @@
 
 Plain-English record of what changed in `openapi/openapi.json`, published via `/publish-contract`.
 
+## 2026-12-14 — v2.17.0
+
+Per-user watchlist (owner-approved, reverses this project's own earlier "no per-user watchlist
+for v1" decision - see `docs/FEATURE_MAP.md`'s Trade + Ops console decisions log). Minor bump:
+3 new endpoints, no endpoints removed, no existing field's type or required-ness changed.
+Branch `watchlist-update`.
+
+**New: `GET /api/v1/trade/watchlist`** - the caller's own saved instrument list, oldest-added
+first, in the same per-item shape as `GET /trade/instruments` (symbol, exchange, name, sector,
+tags, lotSize, halted, quote, sparkline) plus the usual trading disclaimer. On a user's very
+first call only, if they've never been seeded before, 10 default blue chips are inserted
+automatically; removing every item afterwards leaves the list genuinely empty from then on, never
+re-seeded. Same auth tier as other `/trade` reads - visible regardless of trading-unlock progress.
+
+**New: `POST /api/v1/trade/watchlist`** - adds one instrument by symbol. Idempotent: adding a
+symbol already in the list returns the current list with `alreadyPresent: true`, never a
+duplicate. Capped at 20 items/user (`WATCHLIST_LIMIT_REACHED`, checked only for a genuinely new
+addition). Only active instruments can be added.
+
+**New: `DELETE /api/v1/trade/watchlist/{symbol}`** - removes one instrument by symbol.
+Idempotent: removing a symbol that isn't currently in the list (or was never a real instrument at
+all) still returns 200 with the unchanged list, never a 404.
+
+**Minor, non-breaking cosmetic changes bundled in the same release**:
+- `GET /api/v1/trade/market-status`'s description text now also mentions the watchlist and the
+  internal-only `trading_unlock_override_user_ids` override - prose only, response shape
+  unchanged.
+- One OpenAPI example value (`GET /me/portfolio/trades`'s closed-trade symbol example) changed
+  from `TATAMOTORS` to `TMPV`, reflecting NSE's 2025 Tata Motors demerger rename - example data
+  only, not a schema change.
+
 ## 2026-12-14 — v2.16.2
 
 Staff visibility into the temporary internal-testing market-data provider (market-data-dev,

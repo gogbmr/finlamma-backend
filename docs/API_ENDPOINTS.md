@@ -1,6 +1,6 @@
 # Finlamma API — Endpoint Reference
 
-> Generated from `openapi/openapi.json` (version 2.16.2) on 2026-12-14.
+> Generated from `openapi/openapi.json` (version 2.17.0) on 2026-12-14.
 > Do not edit by hand. Regenerate with the contract script.
 
 REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints.
@@ -66,6 +66,9 @@ REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endp
 - `GET /api/v1/trade/instruments` — List tradeable instruments with live quotes (Explore mode, TR-02/08)
 - `GET /api/v1/trade/instruments/{symbol}` — Get one instrument's detail with a live quote (TR-15/17/19/20)
 - `GET /api/v1/trade/instruments/{symbol}/candles` — Get candlestick history for an instrument (TR-05/16)
+- `GET /api/v1/trade/watchlist` — My own watchlist, with live quotes (watchlist-update)
+- `POST /api/v1/trade/watchlist` — Add an instrument to my watchlist (watchlist-update)
+- `DELETE /api/v1/trade/watchlist/{symbol}` — Remove an instrument from my watchlist (watchlist-update)
 - `GET /api/v1/trade/market-status` — Get market status and this learner's trading-unlock progress (TR-01/34/57)
 - `GET /api/v1/trade/indices` — List the NIFTY 50 / BANK NIFTY / SENSEX index strip (TR-04)
 - `GET /api/v1/trade/orders` — My own order history (TR-13)
@@ -3142,11 +3145,318 @@ OHLCV candles for one of the app's fixed chart timeframes (1D/1W/1M/3M/1Y).
 
 ---
 
+### `GET /api/v1/trade/watchlist`
+
+**My own watchlist, with live quotes (watchlist-update)**
+
+The caller's own saved instrument list, oldest-added first, in the same per-item shape as GET /trade/instruments (symbol/exchange/name/sector/tags/lotSize/halted/quote/sparkline). On a user's very first call ONLY, if they have never been seeded before, 10 default blue chips are inserted automatically - removing every item afterwards leaves the list genuinely empty on every later call, it is never re-seeded. Same auth tier as other /trade reads - visible regardless of trading-unlock progress, same as Explore mode.
+
+**Auth:** bearerAuth
+
+**Responses**
+
+- **200** — The caller's watchlist
+
+```json
+{
+  "data": [
+    {
+      "symbol": "RELIANCE",
+      "exchange": "NSE",
+      "name": "Reliance Industries Ltd",
+      "sector": "Oil, Gas & Conglomerate",
+      "tags": [
+        "NIFTY 50",
+        "Large cap"
+      ],
+      "lotSize": 1,
+      "halted": true,
+      "quote": {
+        "pricePaise": 284510,
+        "changePaise": 1250,
+        "changePercent": 0.44,
+        "openPaise": 283000,
+        "highPaise": 285200,
+        "lowPaise": 282500,
+        "previousClosePaise": 283260,
+        "volume": 5231400,
+        "asOf": "2026-01-01T00:00:00.000Z"
+      },
+      "sparkline": [
+        283000,
+        283400,
+        284100,
+        283800,
+        284510
+      ]
+    }
+  ],
+  "disclaimer": "Prices and charts are real NSE market data, used for virtual practice only. Trades here use V Money, never real rupees. Nothing on this screen is investment advice.",
+  "disclaimerLocalized": {
+    "en": "Prices and charts are real NSE market data, used for virtual practice only. Trades here use V Money, never real rupees. Nothing on this screen is investment advice.",
+    "hi": "कीमतें और चार्ट असली NSE बाज़ार डेटा हैं, सिर्फ़ वर्चुअल अभ्यास के लिए इस्तेमाल होते हैं। यहाँ ट्रेड V Money से होते हैं, असली रुपयों से नहीं। इस स्क्रीन पर कुछ भी निवेश सलाह नहीं है।",
+    "hx": "Prices aur charts real NSE market data hain, sirf virtual practice ke liye. Yahaan trades V Money se hote hain, real rupees se nahi. Is screen par kuch bhi investment advice nahi hai."
+  }
+}
+```
+
+- **401** — Not signed in
+
+```json
+{
+  "error": {
+    "code": "UNAUTHENTICATED",
+    "message": "Sign-in required"
+  }
+}
+```
+
+- **403** — Onboarding, parental consent or legal acceptance is incomplete
+
+```json
+{
+  "error": {
+    "code": "FORBIDDEN",
+    "message": "Complete onboarding before using this feature"
+  }
+}
+```
+
+
+---
+
+### `POST /api/v1/trade/watchlist`
+
+**Add an instrument to my watchlist (watchlist-update)**
+
+Idempotent - adding a symbol already in the watchlist returns the current list with `alreadyPresent: true`, never a duplicate and never an error. Capped at 20 items/user (WATCHLIST_LIMIT_REACHED) - checked only for a genuinely new addition, never for an already-present symbol. Only active instruments can be added.
+
+**Auth:** bearerAuth
+
+**Request body**
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `symbol` | string | yes | An active instrument's symbol. |
+
+```json
+{
+  "symbol": "TCS"
+}
+```
+
+**Responses**
+
+- **200** — The updated watchlist
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "name": "Reliance Industries Ltd",
+        "sector": "Oil, Gas & Conglomerate",
+        "tags": [
+          "NIFTY 50",
+          "Large cap"
+        ],
+        "lotSize": 1,
+        "halted": true,
+        "quote": {
+          "pricePaise": 284510,
+          "changePaise": 1250,
+          "changePercent": 0.44,
+          "openPaise": 283000,
+          "highPaise": 285200,
+          "lowPaise": 282500,
+          "previousClosePaise": 283260,
+          "volume": 5231400,
+          "asOf": "2026-01-01T00:00:00.000Z"
+        },
+        "sparkline": [
+          283000,
+          283400,
+          284100,
+          283800,
+          284510
+        ]
+      }
+    ],
+    "alreadyPresent": false
+  },
+  "disclaimer": "Prices and charts are real NSE market data, used for virtual practice only. Trades here use V Money, never real rupees. Nothing on this screen is investment advice.",
+  "disclaimerLocalized": {
+    "en": "Prices and charts are real NSE market data, used for virtual practice only. Trades here use V Money, never real rupees. Nothing on this screen is investment advice.",
+    "hi": "कीमतें और चार्ट असली NSE बाज़ार डेटा हैं, सिर्फ़ वर्चुअल अभ्यास के लिए इस्तेमाल होते हैं। यहाँ ट्रेड V Money से होते हैं, असली रुपयों से नहीं। इस स्क्रीन पर कुछ भी निवेश सलाह नहीं है।",
+    "hx": "Prices aur charts real NSE market data hain, sirf virtual practice ke liye. Yahaan trades V Money se hote hain, real rupees se nahi. Is screen par kuch bhi investment advice nahi hai."
+  }
+}
+```
+
+- **401** — Not signed in
+
+```json
+{
+  "error": {
+    "code": "UNAUTHENTICATED",
+    "message": "Sign-in required"
+  }
+}
+```
+
+- **403** — Onboarding, parental consent or legal acceptance is incomplete
+
+```json
+{
+  "error": {
+    "code": "FORBIDDEN",
+    "message": "Complete onboarding before using this feature"
+  }
+}
+```
+
+- **404** — No active instrument with this symbol
+
+```json
+{
+  "error": {
+    "code": "NOT_FOUND",
+    "message": "No instrument with this symbol"
+  }
+}
+```
+
+- **409** — The watchlist is already at its cap
+
+```json
+{
+  "error": {
+    "code": "WATCHLIST_LIMIT_REACHED",
+    "message": "You can only watch up to 20 instruments - remove one first"
+  }
+}
+```
+
+- **429** — Too many watchlist changes, or the rate limiter couldn't be reached
+
+```json
+{
+  "error": {
+    "code": "RATE_LIMITED",
+    "message": "Too many watchlist changes - slow down and try again shortly"
+  }
+}
+```
+
+
+---
+
+### `DELETE /api/v1/trade/watchlist/{symbol}`
+
+**Remove an instrument from my watchlist (watchlist-update)**
+
+Idempotent - removing a symbol that isn't currently in the watchlist (or was never a real instrument at all) still returns 200 with the unchanged current list, never a 404. Removing every item leaves the list genuinely empty - it is never re-seeded.
+
+**Auth:** bearerAuth
+
+**Parameters**
+
+| Name | In | Type | Required | Description |
+|---|---|---|---|---|
+| `symbol` | path | string | yes |  |
+
+**Responses**
+
+- **200** — The updated watchlist
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "name": "Reliance Industries Ltd",
+        "sector": "Oil, Gas & Conglomerate",
+        "tags": [
+          "NIFTY 50",
+          "Large cap"
+        ],
+        "lotSize": 1,
+        "halted": true,
+        "quote": {
+          "pricePaise": 284510,
+          "changePaise": 1250,
+          "changePercent": 0.44,
+          "openPaise": 283000,
+          "highPaise": 285200,
+          "lowPaise": 282500,
+          "previousClosePaise": 283260,
+          "volume": 5231400,
+          "asOf": "2026-01-01T00:00:00.000Z"
+        },
+        "sparkline": [
+          283000,
+          283400,
+          284100,
+          283800,
+          284510
+        ]
+      }
+    ]
+  },
+  "disclaimer": "Prices and charts are real NSE market data, used for virtual practice only. Trades here use V Money, never real rupees. Nothing on this screen is investment advice.",
+  "disclaimerLocalized": {
+    "en": "Prices and charts are real NSE market data, used for virtual practice only. Trades here use V Money, never real rupees. Nothing on this screen is investment advice.",
+    "hi": "कीमतें और चार्ट असली NSE बाज़ार डेटा हैं, सिर्फ़ वर्चुअल अभ्यास के लिए इस्तेमाल होते हैं। यहाँ ट्रेड V Money से होते हैं, असली रुपयों से नहीं। इस स्क्रीन पर कुछ भी निवेश सलाह नहीं है।",
+    "hx": "Prices aur charts real NSE market data hain, sirf virtual practice ke liye. Yahaan trades V Money se hote hain, real rupees se nahi. Is screen par kuch bhi investment advice nahi hai."
+  }
+}
+```
+
+- **401** — Not signed in
+
+```json
+{
+  "error": {
+    "code": "UNAUTHENTICATED",
+    "message": "Sign-in required"
+  }
+}
+```
+
+- **403** — Onboarding, parental consent or legal acceptance is incomplete
+
+```json
+{
+  "error": {
+    "code": "FORBIDDEN",
+    "message": "Complete onboarding before using this feature"
+  }
+}
+```
+
+- **429** — Too many watchlist changes, or the rate limiter couldn't be reached
+
+```json
+{
+  "error": {
+    "code": "RATE_LIMITED",
+    "message": "Too many watchlist changes - slow down and try again shortly"
+  }
+}
+```
+
+
+---
+
 ### `GET /api/v1/trade/market-status`
 
 **Get market status and this learner's trading-unlock progress (TR-01/34/57)**
 
-Whether NSE is open right now, the Ops console's feed mode and global halt state, and whether this learner has unlocked the order pad - with a worldsToGo progress count when not yet unlocked (D25: position-based, never a specific world's id/name). Explore mode (quotes/charts/watchlist) stays visible regardless of this - only placing an order is gated. `recommendedPollIntervalMs` (item 5, Phase 4 Trade asks) is server-controlled, so the app's refresh cadence can change without an app release.
+Whether NSE is open right now, the Ops console's feed mode and global halt state, and whether this learner has unlocked the order pad - with a worldsToGo progress count when not yet unlocked (D25: position-based, never a specific world's id/name; settings_kv.trading_unlock_override_user_ids can also unlock a specific user id, internal/ support use only - watchlist-update). Explore mode (quotes/charts/instrument list) and the learner's own watchlist (GET/POST/DELETE /api/v1/trade/watchlist) both stay visible/usable regardless of this - only placing an order is gated. `recommendedPollIntervalMs` (item 5, Phase 4 Trade asks) is server-controlled, so the app's refresh cadence can change without an app release.
 
 **Auth:** bearerAuth
 

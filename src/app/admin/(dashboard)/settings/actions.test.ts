@@ -17,9 +17,12 @@ vi.mock("next/cache", () => ({
 }));
 
 const mockUpdateLessonFlowScoringSettings = vi.fn();
+const mockUpdateTradingUnlockOverrideSettings = vi.fn();
 vi.mock("@/server/settings/service", () => ({
   updateLessonFlowScoringSettings: (actor: unknown, input: unknown, meta: unknown) =>
     mockUpdateLessonFlowScoringSettings(actor, input, meta),
+  updateTradingUnlockOverrideSettings: (actor: unknown, input: unknown, meta: unknown) =>
+    mockUpdateTradingUnlockOverrideSettings(actor, input, meta),
 }));
 
 const mockUpdateVmIssuanceMultiplier = vi.fn();
@@ -113,6 +116,7 @@ import {
   updateRewardRuleAction,
   updateArenaLeagueSettingsAction,
   updateStreaksSettingsAction,
+  updateTradingUnlockOverrideAction,
   updateVmIssuanceMultiplierAction,
   createTopicAction,
   updateTopicAction,
@@ -135,6 +139,18 @@ describe("wrong role is rejected", () => {
     expect(result).toEqual({ ok: false, error: "Missing permission: settings.edit" });
     expect(mockRequireStaff).toHaveBeenCalledWith("settings.edit");
     expect(mockUpdateLessonFlowScoringSettings).not.toHaveBeenCalled();
+  });
+
+  it("updateTradingUnlockOverrideAction: requires settings.edit", async () => {
+    mockRequireStaff.mockRejectedValueOnce(
+      new AppError("FORBIDDEN", "Missing permission: settings.edit"),
+    );
+
+    const result = await updateTradingUnlockOverrideAction({ userIds: [] });
+
+    expect(result).toEqual({ ok: false, error: "Missing permission: settings.edit" });
+    expect(mockRequireStaff).toHaveBeenCalledWith("settings.edit");
+    expect(mockUpdateTradingUnlockOverrideSettings).not.toHaveBeenCalled();
   });
 
   it("updateDailyGoalsSettingsAction: requires settings.edit", async () => {
@@ -330,6 +346,24 @@ describe("happy path", () => {
 
     expect(result.ok).toBe(false);
     expect(mockUpdateLessonFlowScoringSettings).not.toHaveBeenCalled();
+  });
+
+  it("updateTradingUnlockOverrideAction: updates and revalidates", async () => {
+    const input = { userIds: ["c2d51380-27eb-4d0f-86f6-73e79898ef03"] };
+    mockUpdateTradingUnlockOverrideSettings.mockResolvedValueOnce(input);
+
+    const result = await updateTradingUnlockOverrideAction(input);
+
+    expect(result).toEqual({ ok: true });
+    expect(mockUpdateTradingUnlockOverrideSettings).toHaveBeenCalledWith(ACTOR, input, expect.any(Object));
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/admin/settings");
+  });
+
+  it("updateTradingUnlockOverrideAction: rejects a non-uuid entry without calling the service", async () => {
+    const result = await updateTradingUnlockOverrideAction({ userIds: ["not-a-uuid"] });
+
+    expect(result.ok).toBe(false);
+    expect(mockUpdateTradingUnlockOverrideSettings).not.toHaveBeenCalled();
   });
 
   it("updateArenaLeagueSettingsAction updates and revalidates", async () => {

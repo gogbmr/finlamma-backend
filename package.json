@@ -28,6 +28,7 @@
     "seed:settings": "tsx scripts/seed-settings.ts",
     "seed:reward-rules": "tsx scripts/seed-reward-rules.ts",
     "seed:instruments": "tsx scripts/seed-instruments.ts",
+    "seed:nifty50-expansion": "tsx scripts/seed-nifty50-expansion.ts",
     "seed:market-holidays": "tsx scripts/seed-market-holidays.ts",
     "seed:funds": "tsx scripts/seed-funds.ts",
     "seed:topics": "tsx scripts/seed-topics.ts",
