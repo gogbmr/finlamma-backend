@@ -26,12 +26,24 @@ function shapeQuote(quote: Quote | null) {
   };
 }
 
-// TR-02/08 (Explore mode) - every active instrument with its live quote
-// merged in. A quote fetch failing for one symbol never breaks the whole
-// list (Promise.allSettled) - that symbol's `quote` is simply null, same as
-// "vendor has no data right now".
-export async function listPublicInstruments() {
-  const instruments = await listActiveInstruments();
+type EnrichableInstrument = {
+  symbol: string;
+  exchange: string;
+  name: string;
+  sector: string;
+  tags: string[];
+  lotSize: number;
+  halted: boolean;
+};
+
+// Shared by listPublicInstruments below and watchlist-update's
+// src/server/watchlist/service.ts (GET /trade/watchlist wants the exact
+// same per-instrument shape - symbol/exchange/name/sector/tags/lotSize/
+// halted/quote/sparkline - just for the caller's own instrument subset
+// instead of the full active catalog). A quote fetch failing for one
+// symbol never breaks the whole list (Promise.allSettled) - that symbol's
+// `quote` is simply null, same as "vendor has no data right now".
+export async function enrichInstrumentsWithQuotes(instruments: EnrichableInstrument[]) {
   // getCachedQuote/getCachedCandles are Redis-backed (falling back to the
   // market-data vendor's HTTP API on a miss), never Postgres directly - both
   // individually suppressed below since the checker script evaluates each
@@ -45,23 +57,30 @@ export async function listPublicInstruments() {
     Promise.allSettled(instruments.map((i) => getCachedCandles(i.symbol, i.exchange, "1D"))),
   ]);
 
+  return instruments.map((instrument, i) => {
+    const quoteResult = quotes[i];
+    const candleResult = candleSets[i];
+    return {
+      symbol: instrument.symbol,
+      exchange: instrument.exchange,
+      name: instrument.name,
+      sector: instrument.sector,
+      tags: instrument.tags,
+      lotSize: instrument.lotSize,
+      halted: instrument.halted,
+      quote: quoteResult?.status === "fulfilled" ? shapeQuote(quoteResult.value) : null,
+      sparkline:
+        candleResult?.status === "fulfilled" ? candleResult.value.map((c) => c.closePaise) : [],
+    };
+  });
+}
+
+// TR-02/08 (Explore mode) - every active instrument with its live quote
+// merged in.
+export async function listPublicInstruments() {
+  const instruments = await listActiveInstruments();
   return {
-    data: instruments.map((instrument, i) => {
-      const quoteResult = quotes[i];
-      const candleResult = candleSets[i];
-      return {
-        symbol: instrument.symbol,
-        exchange: instrument.exchange,
-        name: instrument.name,
-        sector: instrument.sector,
-        tags: instrument.tags,
-        lotSize: instrument.lotSize,
-        halted: instrument.halted,
-        quote: quoteResult?.status === "fulfilled" ? shapeQuote(quoteResult.value) : null,
-        sparkline:
-          candleResult?.status === "fulfilled" ? candleResult.value.map((c) => c.closePaise) : [],
-      };
-    }),
+    data: await enrichInstrumentsWithQuotes(instruments),
     disclaimer: TRADING_DISCLAIMER,
     disclaimerLocalized: TRADING_DISCLAIMER_LOCALIZED,
   };

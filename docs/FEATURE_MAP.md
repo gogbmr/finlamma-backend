@@ -97,8 +97,8 @@ the reasoning behind each decision.
 | TR-05 | Trade | Index candlestick chart with timeframe chips (1D/1W/1M/3M/1Y) | OHLC candle series per timeframe | MISSING: no candle/OHLC history table | `GET /api/v1/trade/indices/{symbol}/candles?tf=` | none | 4 | Not built |
 | TR-06 | Trade | Full-screen "zoom" chart view (index or stock), same timeframe chips | same as TR-05/TR-11 | (reuses above) | (reuses above) | none | 4 | Not built |
 | TR-07 | Trade | Tab bar: Watchlist / Positions / Orders / Funds (MF/SIP) | active tab | — (client state) | — | none | 4 | Not built |
-| TR-08 | Trade | Watchlist rows: logo, symbol, exchange+sector, mini sparkline, LTP, % change (flash green/red on tick) | instrument, live price/candles | `instruments` | `GET /api/v1/trade/watchlist`, `GET /api/v1/trade/quotes?symbols=` | none | 4 | Not built |
-| TR-09 | Trade | Watchlist add/remove (tap row navigates to detail; no explicit add/remove control seen in this build) | user's watchlist membership | MISSING: no `watchlists`/`watchlist_items` table — DATA_MODEL has no watchlist table at all | `GET/POST/DELETE /api/v1/trade/watchlist` | none | 4 | Not built |
+| TR-08 | Trade | Watchlist rows: logo, symbol, exchange+sector, mini sparkline, LTP, % change (flash green/red on tick) | instrument, live price/candles | `instruments`, `watchlist_items` | `GET /api/v1/trade/watchlist` | none | 4 | Built (watchlist-update, 14 Dec 2026) |
+| TR-09 | Trade | Watchlist add/remove | user's watchlist membership | `watchlist_items`, `watchlist_seed_state` | `GET/POST/DELETE /api/v1/trade/watchlist[/{symbol}]` | none | 4 | Built (watchlist-update, 14 Dec 2026) - reverses this file's own earlier "no per-user watchlist for v1" decision, see item 10 in the decisions log below |
 | TR-10 | Trade | Positions tab: total P&L + invested summary card | positions, live price | `holdings` | `GET /api/v1/trade/positions` | none | 4 | Not built |
 | TR-11 | Trade | Position row: symbol, qty tag, avg price, LTP, P&L ₹ and % | `holdings.qty`, `avg_price_paise`, live price | `holdings` | (reuses TR-10) | none | 4 | Not built |
 | TR-12 | Trade | Empty positions state copy ("Koi open position nahi...") | — | — | — | none | 4 | Not built |
@@ -348,7 +348,7 @@ ROADMAP; this section keeps the reasoning and the original question for referenc
 9. **DECIDED: a daily Inngest snapshot job** (reuses the pattern already established for the weekly report-card job) powers the 7-day world-XP sparkline and member counts.
 
 ### Trade + Ops console
-1. **DECIDED: no per-user watchlist for v1** — "Watchlist" is simply the full, admin-curated 12-instrument list (matches the prototype exactly; no add/remove control exists there).
+1. **SUPERSEDED 14 Dec 2026 (see item 10 below) - DECIDED: no per-user watchlist for v1** — "Watchlist" is simply the full, admin-curated 12-instrument list (matches the prototype exactly; no add/remove control exists there).
 2. **DECIDED: `instrument_daily_bars` table + Redis** for candle history beyond the relay's live cache; indices (NIFTY 50/BANK NIFTY/SENSEX) sourced from the same Twelve Data vendor already chosen.
 3. **DECIDED: `funds` gets the full field set shown** (risk, category, nav, aum, expense_ratio, 1y/3y/5y returns, star_rating, description).
 4. **DECIDED: a simple risk-flag rule** — NEW = joined <7 days ago; WATCH = >50% of portfolio in one position, or >10 orders in a day; OK = otherwise; thresholds admin-tunable later.
@@ -357,6 +357,7 @@ ROADMAP; this section keeps the reasoning and the original question for referenc
 7. **DECIDED: PAUSED = freeze at last known price, reject new fills, "market paused" banner; DELAYED = serve a 15-minute-lagged price** (matches the market-status pill's existing "15M DELAY" label).
 8. **DECIDED: stock sector/about/tip text stays admin-curated static text**, not pulled live from a data provider.
 9. Brokerage ₹0 — confirmed permanent, no action needed.
+10. **DECIDED 14 Dec 2026 (watchlist-update, owner-approved): reverses item 1 above - each user gets their own real watchlist.** `watchlist_items` (user id, instrument id, created at) and a tiny `watchlist_seed_state` marker table (never a `users` column) - see `docs/DATA_MODEL.md`. 10 default blue chips seeded once on first `GET`, never re-seeded even if the user empties their list; max 20 items/user; `GET/POST/DELETE /api/v1/trade/watchlist`.
 10. **DECIDED: Ops console KPIs become live aggregate queries** (active traders = distinct users with an order in 30 days; orders today = count; VM in play = sum of holdings market value; risk flags = count of WATCH/NEW rows).
 11. **DECIDED.** No starting cash, ever. Trade opens in explore mode from day one; the order pad unlocks when the Boss Quiz of the world at `tradingUnlockAfterWorldPosition` (default: 3rd published world) is cleared — position-based, not a specific world's id or name (D25, `docs/ARCHITECTURE.md`) — see WH-2's sequential-unlock decision, not a separate threshold; trading capital is purely earned V Money — see PRODUCT_SPEC §4 and `docs/ECONOMY.md`.
 

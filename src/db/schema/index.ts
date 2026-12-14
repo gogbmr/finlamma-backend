@@ -31,3 +31,4 @@ export * from "./competitions";
 export * from "./notifications";
 export * from "./doubt_zone";
 export * from "./monetisation";
+export * from "./watchlist";

@@ -140,6 +140,13 @@ export const ErrorCode = {
   // reports the same state as editionId: null instead, since that
   // endpoint is a plain status read, not an action that can fail.
   PULSE_CHECK_NOT_READY: "PULSE_CHECK_NOT_READY",
+
+  // watchlist-update: thrown by POST /trade/watchlist when the caller
+  // already has MAX_WATCHLIST_ITEMS (20) items and the requested symbol
+  // isn't already one of them - adding an already-present symbol is
+  // checked BEFORE this (idempotent success, never this error), so this
+  // only ever fires for a genuinely new addition past the cap.
+  WATCHLIST_LIMIT_REACHED: "WATCHLIST_LIMIT_REACHED",
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
@@ -195,6 +202,8 @@ const STATUS_BY_CODE: Record<ErrorCode, number> = {
   NOTHING_TO_PRACTICE: 409,
 
   PULSE_CHECK_NOT_READY: 404,
+
+  WATCHLIST_LIMIT_REACHED: 409,
 };
 
 export class AppError extends Error {

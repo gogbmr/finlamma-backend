@@ -477,6 +477,13 @@
       "when": 1796659388748,
       "tag": "0067_sharp_hedge_knight",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1797231918316,
+      "tag": "0068_natural_slipstream",
+      "breakpoints": true
     }
   ]
 }

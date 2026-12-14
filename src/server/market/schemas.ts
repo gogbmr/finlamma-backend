@@ -69,7 +69,12 @@ const InstrumentPublicSchema = z.object({
 // when the vendor has no candle data right now. List-only (TR-02/08's
 // watchlist screen) - the stock-detail screen already has the full candle
 // chart endpoint, so the detail schema below deliberately doesn't repeat it.
-const InstrumentListItemSchema = InstrumentPublicSchema.extend({
+// Exported for src/server/watchlist/schemas.ts - watchlist-update's
+// GET /trade/watchlist reuses this exact same per-instrument item shape
+// (symbol/exchange/name/sector/tags/lotSize/halted/quote/sparkline), per
+// the founder's "same shape style" request, instead of a second,
+// structurally-identical schema.
+export const InstrumentListItemSchema = InstrumentPublicSchema.extend({
   sparkline: z.array(z.number().int()).openapi({
     description: "Closing price per 1D candle, in paise, oldest first.",
     example: [283000, 283400, 284100, 283800, 284510],
@@ -81,7 +86,9 @@ const LocalizedTextSchema = z.object({ en: z.string(), hi: z.string(), hx: z.str
 // Phase 4 Trade asks, additive: every disclaimer response field below also
 // carries a disclaimerLocalized, the same {en, hi, hx} shape, alongside
 // the existing plain-string field (kept for compatibility).
-const DISCLAIMER_LOCALIZED_SHAPE = {
+// Exported for src/server/watchlist/schemas.ts - same disclaimer shape on
+// every response that carries a live price, including the watchlist's own.
+export const DISCLAIMER_LOCALIZED_SHAPE = {
   disclaimer: z.string().openapi({ example: TRADING_DISCLAIMER }),
   disclaimerLocalized: LocalizedTextSchema.openapi({ example: TRADING_DISCLAIMER_LOCALIZED }),
 };

@@ -223,6 +223,19 @@ export const REWARD_CLAIM_RATE_LIMIT: RateLimitConfig = {
   prefix: "ratelimit:reward-claim",
 };
 
+// watchlist-update - a plain preference list, never money/XP, so this
+// fails OPEN like LESSON_STEP_RATE_LIMIT (an unconfigured/unreachable
+// Redis must never block a learner from managing their own watchlist) -
+// unlike TRADE_ORDER_RATE_LIMIT/SIP_CREATE_RATE_LIMIT below, which guard
+// real spend. 20 writes/60s per user is generous for legitimate add/remove
+// activity while still stopping a scripted loop from hammering the add/
+// remove endpoints.
+export const WATCHLIST_WRITE_RATE_LIMIT: RateLimitConfig = {
+  requests: 20,
+  window: "60 s",
+  prefix: "ratelimit:watchlist-write",
+};
+
 // Post-Checkpoint-9 security audit (docs/ARCHITECTURE.md D49 area): stock
 // and fund order placement are money-spending endpoints with no prior rate
 // limit at all - always failOpen: false, same reasoning as
