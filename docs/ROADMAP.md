@@ -544,7 +544,9 @@ yet - recorded here so the mobile app's Trade tab work doesn't quietly discover 
       a brand-new Supabase project gets migrated and seeded fresh instead. **Production seed
       sequence (catalog/reference data only)**: `pnpm db:migrate`, then `db:seed`, `seed:legal`,
       `seed:mentors`, `seed:worlds`, `seed:settings`, `seed:reward-rules`, `seed:instruments`,
-      `seed:market-holidays`, `seed:funds`, `seed:topics`, `seed:peer-handles` - plus the one-time,
+      `seed:nifty50-expansion` (watchlist-update, 14 Dec 2026 - the rest of the NIFTY 50
+      constituents beyond the original 12), `seed:market-holidays`, `seed:funds`, `seed:topics`,
+      `seed:peer-handles` - plus the one-time,
       argument-driven `pnpm seed:super-admin <clerkUserId>` (the founder's own staff Clerk user id,
       from the STAFF Clerk application, not the consumer one) to bootstrap the first admin account.
       **Never run `seed:dev-content` or `seed:dev-users` against the production database** - both,

@@ -745,12 +745,12 @@ async function buildContestPlan(pool: { userId: string; label: string }[]): Prom
   {
     const windowStart = daysFromNow(-20);
     const windowEnd = daysFromNow(10);
-    const basePricePaise = 104_275; // TATAMOTORS (₹1,042.75)
+    const basePricePaise = 104_275; // TMPV, formerly TATAMOTORS (₹1,042.75) - see watchlist-update's rename
     const participantCount = 48;
     contests.push({
       slot: 2,
-      name: "TATAMOTORS Highway Challenge",
-      symbol: "TATAMOTORS",
+      name: "TMPV Highway Challenge",
+      symbol: "TMPV",
       criterion: "roi_pct",
       windowStart,
       windowEnd,

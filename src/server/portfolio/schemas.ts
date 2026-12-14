@@ -115,7 +115,7 @@ const OpenTradeRowSchema = z.object({
 
 const ClosedTradeRowSchema = z.object({
   kind: z.literal("closed"),
-  symbol: z.string().openapi({ example: "TATAMOTORS" }),
+  symbol: z.string().openapi({ example: "TMPV" }),
   exchange: z.string().openapi({ example: "NSE" }),
   qty: z.number().int().positive().openapi({ example: 12 }),
   entryPricePaise: z.number().int().openapi({ example: 74200 }),

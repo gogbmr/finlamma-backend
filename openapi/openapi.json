@@ -13251,7 +13251,7 @@
                               },
                               "symbol": {
                                 "type": "string",
-                                "example": "TATAMOTORS"
+                                "example": "TMPV"
                               },
                               "exchange": {
                                 "type": "string",
