@@ -2,6 +2,36 @@
 
 Plain-English record of what changed in `openapi/openapi.json`, published via `/publish-contract`.
 
+## 2026-12-14 — v2.18.0
+
+Per-user trading-access control (admin) plus a TradingView-style full chart (trading-control-
+charts, owner-approved). Minor bump: 1 new endpoint, 1 new response field, 1 new enum value -
+no endpoints removed, no existing field's type or required-ness changed. Branch
+`trading-control-charts`.
+
+**`GET /api/v1/trade/market-status`** - new field `tradingLockReason`
+(`unlocked`/`locked_by_progress`/`disabled_by_admin`), alongside the existing `tradingUnlocked`
+and `worldsToGo` (both now sourced from one canonical status function, `getTradingAccessStatus`,
+so the app can never see `tradingUnlocked: true` from a write path and `false` here, which was a
+real bug this fixes). `worldsToGo` is only meaningful when `tradingLockReason` is
+`locked_by_progress`. The admin-side control that sets `disabled_by_admin`
+(`/admin/users/{id}`, staff-only) is a Server Action, not a REST endpoint, per D16 - not part of
+this contract.
+
+**Orders** - `cancelReason` gains a new enum value, `admin_disabled`: a learner's open order was
+cancelled because staff set their trading access to `force_disabled`, distinct from
+`user_requested` and `eod_expired`. Appears everywhere `cancelReason` already did (order list,
+order detail, cancel response) - no new endpoint.
+
+**New: `GET /api/v1/trade/instruments/{symbol}/chart-candles`** - granular OHLCV candles for
+11 interval chips (1m/5m/15m/30m/45m/1h/2h/4h/1d/1w/1mo) with scroll-back (`before` cursor,
+`hasMore` flag) so the chart can page in older bars. `range` (1D/5D/1M/3M/1Y, plus 5Y/MAX for
+1w/1mo/1d) sets how much history each page covers. Not every interval/range combination is
+valid (e.g. 5Y is 1w/1mo/1d-only) - an invalid one is 400 VALIDATION_FAILED naming the allowed
+ranges. Indicators are computed client-side - no indicator endpoints. Separate from the existing
+`GET .../candles` (unchanged) - different shape, different use (full-screen zoom vs. the inline
+stock-detail chart).
+
 ## 2026-12-14 — v2.17.0
 
 Per-user watchlist (owner-approved, reverses this project's own earlier "no per-user watchlist
