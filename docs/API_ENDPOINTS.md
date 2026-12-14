@@ -1,6 +1,6 @@
 # Finlamma API — Endpoint Reference
 
-> Generated from `openapi/openapi.json` (version 2.17.0) on 2026-12-14.
+> Generated from `openapi/openapi.json` (version 2.18.0) on 2026-12-14.
 > Do not edit by hand. Regenerate with the contract script.
 
 REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints.
@@ -66,6 +66,7 @@ REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endp
 - `GET /api/v1/trade/instruments` — List tradeable instruments with live quotes (Explore mode, TR-02/08)
 - `GET /api/v1/trade/instruments/{symbol}` — Get one instrument's detail with a live quote (TR-15/17/19/20)
 - `GET /api/v1/trade/instruments/{symbol}/candles` — Get candlestick history for an instrument (TR-05/16)
+- `GET /api/v1/trade/instruments/{symbol}/chart-candles` — Get candlestick history for the full TradingView-style chart (trading-control-charts Part B)
 - `GET /api/v1/trade/watchlist` — My own watchlist, with live quotes (watchlist-update)
 - `POST /api/v1/trade/watchlist` — Add an instrument to my watchlist (watchlist-update)
 - `DELETE /api/v1/trade/watchlist/{symbol}` — Remove an instrument from my watchlist (watchlist-update)
@@ -3145,6 +3146,98 @@ OHLCV candles for one of the app's fixed chart timeframes (1D/1W/1M/3M/1Y).
 
 ---
 
+### `GET /api/v1/trade/instruments/{symbol}/chart-candles`
+
+**Get candlestick history for the full TradingView-style chart (trading-control-charts Part B)**
+
+Granular OHLCV candles for the full-screen chart's interval chips (1m/5m/15m/30m/45m/1h/2h/4h/1d/1w/1mo), with scroll-back support. `range` sets how much history one page covers - both the FIRST page and every scroll-back page. To load older bars, pass the oldest bar's `timestamp` already shown back as `before`; stop once `hasMore` is false. Not every interval/range combination is valid (e.g. 5Y/MAX are 1w/1mo-only) - an invalid one is a 400 VALIDATION_FAILED naming the allowed ranges. This is a separate endpoint from GET .../candles (TR-05/16's fixed 1D/1W/1M/3M/1Y timeframes) - that one is unchanged.
+
+**Auth:** bearerAuth
+
+**Parameters**
+
+| Name | In | Type | Required | Description |
+|---|---|---|---|---|
+| `symbol` | path | string | yes |  |
+| `interval` | query | string (1m, 5m, 15m, 30m, 45m, 1h, 2h, 4h, 1d, 1w, 1mo) | yes | Chart interval/candle size. |
+| `range` | query | string (1D, 5D, 1M, 3M, 1Y, 5Y, MAX) | yes | How much history one page covers - both the first page and every scroll-back page (see `before`). Not every range is valid for every interval - 5Y/MAX are 1w/1mo-only, 1w/1mo themselves require 1M or longer. An invalid combination is a 400 VALIDATION_FAILED. |
+| `before` | query | string | no | Scroll-back cursor - load the page of bars ending strictly before this instant. |
+
+**Responses**
+
+- **200** — OHLCV candles, oldest first, plus hasMore
+
+```json
+{
+  "data": {
+    "candles": [
+      {
+        "timestamp": "2026-01-01T00:00:00.000Z",
+        "openPaise": 0,
+        "highPaise": 0,
+        "lowPaise": 0,
+        "closePaise": 0,
+        "volume": 0
+      }
+    ],
+    "hasMore": true
+  },
+  "disclaimer": "Prices and charts are real NSE market data, used for virtual practice only. Trades here use V Money, never real rupees. Nothing on this screen is investment advice.",
+  "disclaimerLocalized": {
+    "en": "Prices and charts are real NSE market data, used for virtual practice only. Trades here use V Money, never real rupees. Nothing on this screen is investment advice.",
+    "hi": "कीमतें और चार्ट असली NSE बाज़ार डेटा हैं, सिर्फ़ वर्चुअल अभ्यास के लिए इस्तेमाल होते हैं। यहाँ ट्रेड V Money से होते हैं, असली रुपयों से नहीं। इस स्क्रीन पर कुछ भी निवेश सलाह नहीं है।",
+    "hx": "Prices aur charts real NSE market data hain, sirf virtual practice ke liye. Yahaan trades V Money se hote hain, real rupees se nahi. Is screen par kuch bhi investment advice nahi hai."
+  }
+}
+```
+
+- **400** — Invalid interval, range, before, or a range not supported for this interval
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_FAILED",
+    "message": "range 5Y isn't supported for interval 15m - allowed: 1D, 5D, 1M"
+  }
+}
+```
+
+- **401** — Not signed in
+
+```json
+{
+  "error": {
+    "code": "UNAUTHENTICATED",
+    "message": "Sign-in required"
+  }
+}
+```
+
+- **403** — Onboarding, parental consent or legal acceptance is incomplete
+
+```json
+{
+  "error": {
+    "code": "FORBIDDEN",
+    "message": "Complete onboarding before using this feature"
+  }
+}
+```
+
+- **404** — No active instrument with this symbol
+
+```json
+{
+  "error": {
+    "code": "NOT_FOUND",
+    "message": "No instrument with this symbol"
+  }
+}
+```
+
+
+---
+
 ### `GET /api/v1/trade/watchlist`
 
 **My own watchlist, with live quotes (watchlist-update)**
@@ -3471,6 +3564,7 @@ Whether NSE is open right now, the Ops console's feed mode and global halt state
     "feedMode": "live",
     "globalHalt": true,
     "tradingUnlocked": true,
+    "tradingLockReason": "locked_by_progress",
     "worldsToGo": 2,
     "recommendedPollIntervalMs": 5000
   }

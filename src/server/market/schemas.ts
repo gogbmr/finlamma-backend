@@ -2,7 +2,7 @@ import { z } from "zod";
 // Side-effect import: registers Zod's .openapi() extension method - see
 // src/lib/openapi.ts. Must be imported before any .openapi() call below.
 import "@/lib/openapi";
-import { MARKET_TIMEFRAMES } from "./types";
+import { CHART_INTERVALS, CHART_RANGES, MARKET_TIMEFRAMES } from "./types";
 
 // TR-56 (docs/FEATURE_MAP.md) / CLAUDE.md's "never investment advice" rule:
 // every screen that shows real prices/fundamentals must carry this note.
@@ -124,6 +124,37 @@ export const CandlesResponseSchema = z.object({
   ...DISCLAIMER_LOCALIZED_SHAPE,
 });
 
+// trading-control-charts Part B - the TradingView-style full chart. A
+// separate, additive endpoint from the fixed-timeframe one above (see
+// types.ts's CHART_INTERVALS comment for why), never a breaking change to
+// it.
+export const ChartIntervalSchema = z.enum(CHART_INTERVALS).openapi({
+  description: "Chart interval/candle size.",
+  example: "15m",
+});
+
+export const ChartRangeSchema = z.enum(CHART_RANGES).openapi({
+  description:
+    "How much history one page covers - both the first page and every scroll-back page " +
+    "(see `before`). Not every range is valid for every interval - 5Y/MAX are 1w/1mo-only, " +
+    "1w/1mo themselves require 1M or longer. An invalid combination is a 400 VALIDATION_FAILED.",
+  example: "1M",
+});
+
+export const ChartCandlesResponseSchema = z.object({
+  data: z.object({
+    candles: z.array(CandleSchema).openapi({ description: "Oldest first." }),
+    hasMore: z.boolean().openapi({
+      description:
+        "True if older bars than the oldest one returned here may still exist - pass that " +
+        "oldest bar's `timestamp` back as `before` to load the next page. False means the " +
+        "vendor's own real history limit for this interval has been reached (or this window " +
+        "had nothing in it at all) - stop offering \"load more\".",
+    }),
+  }),
+  ...DISCLAIMER_LOCALIZED_SHAPE,
+});
+
 // TR-01/34/57 (docs/FEATURE_MAP.md): the market-status pill, the
 // exchange-halted banner, and the order pad's lock/progress message all
 // read from this one endpoint.
@@ -136,10 +167,26 @@ const MarketStatusSchema = z.object({
     description: "Ops console global halt - true means the order pad rejects every new order.",
   }),
   tradingUnlocked: z.boolean().openapi({
-    description: "Whether this learner has passed the Boss Quiz at the configured unlock position (D25).",
+    description:
+      "Whether this learner can trade right now - from src/server/worlds/service.ts's " +
+      "getTradingAccessStatus, the one canonical function every write path and this field both " +
+      "derive from (trading-control-charts). See tradingLockReason for why.",
+  }),
+  // trading-control-charts: additive - lets the app show the right message
+  // for WHY tradingUnlocked is false (or confirm it's true and why), instead
+  // of assuming "false" only ever means world progress. worldsToGo is only
+  // ever nonzero when this is "locked_by_progress".
+  tradingLockReason: z.enum(["unlocked", "locked_by_progress", "disabled_by_admin"]).openapi({
+    description:
+      "'unlocked': tradingUnlocked is true. 'locked_by_progress': the normal world-progress " +
+      "gate - see worldsToGo. 'disabled_by_admin': staff set this learner's trading access to " +
+      "force_disabled (Ops console) - worldsToGo is not meaningful here.",
+    example: "locked_by_progress",
   }),
   worldsToGo: z.number().int().nonnegative().openapi({
-    description: "0 once unlocked. Otherwise how many more worlds' Boss Quizzes this learner needs to pass.",
+    description:
+      "0 unless tradingLockReason is 'locked_by_progress', in which case this is how many more " +
+      "worlds' Boss Quizzes this learner needs to pass.",
     example: 2,
   }),
   recommendedPollIntervalMs: z.number().int().positive().openapi({

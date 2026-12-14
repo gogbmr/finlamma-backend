@@ -1,6 +1,7 @@
 import { logInternalError } from "@/lib/http";
 import { inngest } from "@/lib/inngest";
 import { listOpenLimitOrdersWithInstrument, matchOpenLimitOrderTx } from "@/server/orders/repo";
+import { listForceDisabledUserIds } from "@/server/trading/repo";
 
 // Checkpoint 6 (docs/ARCHITECTURE.md D42). Runs every minute, Mon-Fri,
 // across (and slightly around) NSE hours - the cron window is deliberately
@@ -28,7 +29,18 @@ export const limitOrderMatchingJob = inngest.createFunction(
     concurrency: { limit: 1 },
   },
   async ({ step }) => {
-    const candidates = await step.run("list-open-orders", () => listOpenLimitOrdersWithInstrument());
+    const allCandidates = await step.run("list-open-orders", () => listOpenLimitOrdersWithInstrument());
+
+    // trading-control-charts: one query for the whole tick, never per-order
+    // (rule 15's spirit applies to job-level fan-out, not just a literal
+    // Promise.all) - a force_disabled user's open orders are already
+    // cancelled synchronously the moment they're disabled
+    // (setUserTradingAccess), so this only ever matters for the rare case
+    // of an order opened, then the user disabled, inside the same minute.
+    const disabledUserIdList = await step.run("list-disabled-users", () => listForceDisabledUserIds());
+    const disabledUserIds = new Set(disabledUserIdList);
+    const candidates = allCandidates.filter(({ order }) => !disabledUserIds.has(order.userId));
+    const skippedDisabled = allCandidates.length - candidates.length;
 
     let filled = 0;
     // arena-update Phase 3 item 2: this used to be folded silently into
@@ -55,6 +67,6 @@ export const limitOrderMatchingJob = inngest.createFunction(
       console.warn(`[orders.limit_match_no_price] skippedNoPrice=${skippedNoPrice} checked=${candidates.length}`);
     }
 
-    return { checked: candidates.length, filled, skippedNoPrice };
+    return { checked: candidates.length, filled, skippedNoPrice, skippedDisabled };
   },
 );

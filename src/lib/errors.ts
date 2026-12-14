@@ -147,6 +147,14 @@ export const ErrorCode = {
   // checked BEFORE this (idempotent success, never this error), so this
   // only ever fires for a genuinely new addition past the cap.
   WATCHLIST_LIMIT_REACHED: "WATCHLIST_LIMIT_REACHED",
+
+  // trading-control-charts (chart candles): a market-data provider has no
+  // mapping at all for a requested chart interval (src/server/market/types.ts's
+  // MarketDataProvider.getChartCandles). Not currently reachable by any of
+  // the 3 built-in providers - Twelve Data documents native support for
+  // all 11 intervals and Mock is fully synthetic - kept as a defined,
+  // clean failure mode for a future vendor adapter that doesn't cover one.
+  UNSUPPORTED_INTERVAL: "UNSUPPORTED_INTERVAL",
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
@@ -204,6 +212,8 @@ const STATUS_BY_CODE: Record<ErrorCode, number> = {
   PULSE_CHECK_NOT_READY: 404,
 
   WATCHLIST_LIMIT_REACHED: 409,
+
+  UNSUPPORTED_INTERVAL: 400,
 };
 
 export class AppError extends Error {

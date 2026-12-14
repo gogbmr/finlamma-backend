@@ -72,3 +72,34 @@ export const HaltReasonSchema = z
   .trim()
   .min(1, "A reason is required")
   .max(MAX_HALT_REASON_LENGTH, `Reason must be at most ${MAX_HALT_REASON_LENGTH} characters`);
+
+// trading-control-charts (owner-approved) - per-user trading-access mode.
+// "default": the existing world-progress gate decides (unchanged
+// behavior). "force_enabled"/"force_disabled" each require a reason -
+// enforced here via superRefine, not a DB NOT NULL constraint, since
+// "default" legitimately has none. requireFullAccess (DOB/consent/legal)
+// is never affected by any mode - see src/server/worlds/service.ts's
+// getTradingAccessStatus, the one place this mode is actually interpreted.
+export const TradingAccessModeSchema = z.enum(["default", "force_enabled", "force_disabled"]);
+export type TradingAccessModeInput = z.infer<typeof TradingAccessModeSchema>;
+
+export const MAX_TRADING_ACCESS_REASON_LENGTH = 500;
+export const SetUserTradingAccessSchema = z
+  .object({
+    mode: TradingAccessModeSchema,
+    reason: z
+      .string()
+      .trim()
+      .max(MAX_TRADING_ACCESS_REASON_LENGTH, `Reason must be at most ${MAX_TRADING_ACCESS_REASON_LENGTH} characters`)
+      .optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.mode !== "default" && !data.reason) {
+      ctx.addIssue({
+        code: "custom",
+        message: "A reason is required when forcing trading access enabled or disabled",
+        path: ["reason"],
+      });
+    }
+  });
+export type SetUserTradingAccessInput = z.infer<typeof SetUserTradingAccessSchema>;

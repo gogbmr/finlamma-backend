@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Finlamma API",
-    "version": "2.17.0",
+    "version": "2.18.0",
     "description": "REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints."
   },
   "components": {
@@ -5555,9 +5555,10 @@
                 "enum": [
                   "user_requested",
                   "eod_expired",
+                  "admin_disabled",
                   null
                 ],
-                "description": "Why a cancelled order was cancelled - the learner's own cancel, or the end-of-day auto-cancel job. null for any order that isn't cancelled, and for orders cancelled before this field existed. No 'rejected' status exists (docs/ARCHITECTURE.md D41) - a rejection is a thrown error at request time, never a row in this list.",
+                "description": "Why a cancelled order was cancelled - the learner's own cancel, the end-of-day auto-cancel job, or staff setting this learner's trading access to force_disabled (trading-control-charts). null for any order that isn't cancelled, and for orders cancelled before this field existed. No 'rejected' status exists (docs/ARCHITECTURE.md D41) - a rejection is a thrown error at request time, never a row in this list.",
                 "example": null
               },
               "replayed": {
@@ -5664,9 +5665,10 @@
                   "enum": [
                     "user_requested",
                     "eod_expired",
+                    "admin_disabled",
                     null
                   ],
-                  "description": "Why a cancelled order was cancelled - the learner's own cancel, or the end-of-day auto-cancel job. null for any order that isn't cancelled, and for orders cancelled before this field existed. No 'rejected' status exists (docs/ARCHITECTURE.md D41) - a rejection is a thrown error at request time, never a row in this list.",
+                  "description": "Why a cancelled order was cancelled - the learner's own cancel, the end-of-day auto-cancel job, or staff setting this learner's trading access to force_disabled (trading-control-charts). null for any order that isn't cancelled, and for orders cancelled before this field existed. No 'rejected' status exists (docs/ARCHITECTURE.md D41) - a rejection is a thrown error at request time, never a row in this list.",
                   "example": null
                 }
               },
@@ -5775,9 +5777,10 @@
                 "enum": [
                   "user_requested",
                   "eod_expired",
+                  "admin_disabled",
                   null
                 ],
-                "description": "Why a cancelled order was cancelled - the learner's own cancel, or the end-of-day auto-cancel job. null for any order that isn't cancelled, and for orders cancelled before this field existed. No 'rejected' status exists (docs/ARCHITECTURE.md D41) - a rejection is a thrown error at request time, never a row in this list.",
+                "description": "Why a cancelled order was cancelled - the learner's own cancel, the end-of-day auto-cancel job, or staff setting this learner's trading access to force_disabled (trading-control-charts). null for any order that isn't cancelled, and for orders cancelled before this field existed. No 'rejected' status exists (docs/ARCHITECTURE.md D41) - a rejection is a thrown error at request time, never a row in this list.",
                 "example": null
               }
             },
@@ -11299,6 +11302,247 @@
         }
       }
     },
+    "/api/v1/trade/instruments/{symbol}/chart-candles": {
+      "get": {
+        "summary": "Get candlestick history for the full TradingView-style chart (trading-control-charts Part B)",
+        "description": "Granular OHLCV candles for the full-screen chart's interval chips (1m/5m/15m/30m/45m/1h/2h/4h/1d/1w/1mo), with scroll-back support. `range` sets how much history one page covers - both the FIRST page and every scroll-back page. To load older bars, pass the oldest bar's `timestamp` already shown back as `before`; stop once `hasMore` is false. Not every interval/range combination is valid (e.g. 5Y/MAX are 1w/1mo-only) - an invalid one is a 400 VALIDATION_FAILED naming the allowed ranges. This is a separate endpoint from GET .../candles (TR-05/16's fixed 1D/1W/1M/3M/1Y timeframes) - that one is unchanged.",
+        "tags": [
+          "Trade"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "RELIANCE"
+            },
+            "required": true,
+            "name": "symbol",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1m",
+                "5m",
+                "15m",
+                "30m",
+                "45m",
+                "1h",
+                "2h",
+                "4h",
+                "1d",
+                "1w",
+                "1mo"
+              ],
+              "description": "Chart interval/candle size.",
+              "example": "15m"
+            },
+            "required": true,
+            "description": "Chart interval/candle size.",
+            "name": "interval",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1D",
+                "5D",
+                "1M",
+                "3M",
+                "1Y",
+                "5Y",
+                "MAX"
+              ],
+              "description": "How much history one page covers - both the first page and every scroll-back page (see `before`). Not every range is valid for every interval - 5Y/MAX are 1w/1mo-only, 1w/1mo themselves require 1M or longer. An invalid combination is a 400 VALIDATION_FAILED.",
+              "example": "1M"
+            },
+            "required": true,
+            "description": "How much history one page covers - both the first page and every scroll-back page (see `before`). Not every range is valid for every interval - 5Y/MAX are 1w/1mo-only, 1w/1mo themselves require 1M or longer. An invalid combination is a 400 VALIDATION_FAILED.",
+            "name": "range",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Scroll-back cursor - load the page of bars ending strictly before this instant."
+            },
+            "required": false,
+            "description": "Scroll-back cursor - load the page of bars ending strictly before this instant.",
+            "name": "before",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OHLCV candles, oldest first, plus hasMore",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "candles": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "timestamp": {
+                                "type": "string",
+                                "format": "date-time"
+                              },
+                              "openPaise": {
+                                "type": "integer"
+                              },
+                              "highPaise": {
+                                "type": "integer"
+                              },
+                              "lowPaise": {
+                                "type": "integer"
+                              },
+                              "closePaise": {
+                                "type": "integer"
+                              },
+                              "volume": {
+                                "type": "integer",
+                                "minimum": 0
+                              }
+                            },
+                            "required": [
+                              "timestamp",
+                              "openPaise",
+                              "highPaise",
+                              "lowPaise",
+                              "closePaise",
+                              "volume"
+                            ]
+                          },
+                          "description": "Oldest first."
+                        },
+                        "hasMore": {
+                          "type": "boolean",
+                          "description": "True if older bars than the oldest one returned here may still exist - pass that oldest bar's `timestamp` back as `before` to load the next page. False means the vendor's own real history limit for this interval has been reached (or this window had nothing in it at all) - stop offering \"load more\"."
+                        }
+                      },
+                      "required": [
+                        "candles",
+                        "hasMore"
+                      ]
+                    },
+                    "disclaimer": {
+                      "type": "string",
+                      "example": "Prices and charts are real NSE market data, used for virtual practice only. Trades here use V Money, never real rupees. Nothing on this screen is investment advice."
+                    },
+                    "disclaimerLocalized": {
+                      "type": "object",
+                      "properties": {
+                        "en": {
+                          "type": "string"
+                        },
+                        "hi": {
+                          "type": "string"
+                        },
+                        "hx": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "en",
+                        "hi",
+                        "hx"
+                      ],
+                      "example": {
+                        "en": "Prices and charts are real NSE market data, used for virtual practice only. Trades here use V Money, never real rupees. Nothing on this screen is investment advice.",
+                        "hi": "कीमतें और चार्ट असली NSE बाज़ार डेटा हैं, सिर्फ़ वर्चुअल अभ्यास के लिए इस्तेमाल होते हैं। यहाँ ट्रेड V Money से होते हैं, असली रुपयों से नहीं। इस स्क्रीन पर कुछ भी निवेश सलाह नहीं है।",
+                        "hx": "Prices aur charts real NSE market data hain, sirf virtual practice ke liye. Yahaan trades V Money se hote hain, real rupees se nahi. Is screen par kuch bhi investment advice nahi hai."
+                      }
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "disclaimer",
+                    "disclaimerLocalized"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid interval, range, before, or a range not supported for this interval",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "range 5Y isn't supported for interval 15m - allowed: 1D, 5D, 1M"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "Sign-in required"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Onboarding, parental consent or legal acceptance is incomplete",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Complete onboarding before using this feature"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No active instrument with this symbol",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "No instrument with this symbol"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/trade/watchlist": {
       "get": {
         "summary": "My own watchlist, with live quotes (watchlist-update)",
@@ -12110,12 +12354,22 @@
                         },
                         "tradingUnlocked": {
                           "type": "boolean",
-                          "description": "Whether this learner has passed the Boss Quiz at the configured unlock position (D25)."
+                          "description": "Whether this learner can trade right now - from src/server/worlds/service.ts's getTradingAccessStatus, the one canonical function every write path and this field both derive from (trading-control-charts). See tradingLockReason for why."
+                        },
+                        "tradingLockReason": {
+                          "type": "string",
+                          "enum": [
+                            "unlocked",
+                            "locked_by_progress",
+                            "disabled_by_admin"
+                          ],
+                          "description": "'unlocked': tradingUnlocked is true. 'locked_by_progress': the normal world-progress gate - see worldsToGo. 'disabled_by_admin': staff set this learner's trading access to force_disabled (Ops console) - worldsToGo is not meaningful here.",
+                          "example": "locked_by_progress"
                         },
                         "worldsToGo": {
                           "type": "integer",
                           "minimum": 0,
-                          "description": "0 once unlocked. Otherwise how many more worlds' Boss Quizzes this learner needs to pass.",
+                          "description": "0 unless tradingLockReason is 'locked_by_progress', in which case this is how many more worlds' Boss Quizzes this learner needs to pass.",
                           "example": 2
                         },
                         "recommendedPollIntervalMs": {
@@ -12130,6 +12384,7 @@
                         "feedMode",
                         "globalHalt",
                         "tradingUnlocked",
+                        "tradingLockReason",
                         "worldsToGo",
                         "recommendedPollIntervalMs"
                       ]

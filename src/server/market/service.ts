@@ -5,11 +5,12 @@ import {
   listActiveInstruments,
   getInstrumentBySymbol,
 } from "@/server/trading/repo";
-import { getTradingUnlockProgress } from "@/server/worlds/service";
-import { getCachedCandles, getCachedQuote } from "./cache";
+import { getTradingAccessStatus } from "@/server/worlds/service";
+import { assertRangeAllowedForInterval } from "./chart-candles";
+import { getCachedCandles, getCachedChartCandles, getCachedQuote } from "./cache";
 import { isMarketOpen } from "./hours";
 import { TRADING_DISCLAIMER, TRADING_DISCLAIMER_LOCALIZED } from "./schemas";
-import type { MarketTimeframe, Quote } from "./types";
+import type { ChartCandlesParams, MarketTimeframe, Quote } from "./types";
 
 function shapeQuote(quote: Quote | null) {
   if (!quote) return null;
@@ -137,10 +138,14 @@ export function computeRecommendedPollIntervalMs(
 // other IST-sensitive check in this codebase - D30) and the admin-editable
 // market_holidays calendar.
 export async function getMarketStatus(userId: string) {
-  const [holidays, controls, progress] = await Promise.all([
+  // promise-all-db-concurrency-ok: 3 branches, each holding at most ONE
+  // Postgres connection at a time (getTradingAccessStatus's own internal
+  // calls are sequential, never concurrent with each other) - peak
+  // simultaneous connections stays at 3, under the pool's max: 4.
+  const [holidays, controls, status] = await Promise.all([
     listMarketHolidays(),
     getOrCreateMarketControls(),
-    getTradingUnlockProgress(userId),
+    getTradingAccessStatus(userId),
   ]);
   const holidayDates: Set<string> = new Set(holidays.map((h) => h.date));
   const marketOpen = isMarketOpen(new Date(), holidayDates);
@@ -149,8 +154,9 @@ export async function getMarketStatus(userId: string) {
     marketOpen,
     feedMode: controls.feedMode,
     globalHalt: controls.globalHalt,
-    tradingUnlocked: progress.unlocked,
-    worldsToGo: progress.worldsToGo,
+    tradingUnlocked: status.unlocked,
+    tradingLockReason: status.reason,
+    worldsToGo: status.worldsToGo,
     recommendedPollIntervalMs: computeRecommendedPollIntervalMs(marketOpen, controls.feedMode),
   };
 }
@@ -212,6 +218,36 @@ export async function getInstrumentCandles(symbol: string, timeframe: MarketTime
       closePaise: c.closePaise,
       volume: c.volume,
     })),
+    disclaimer: TRADING_DISCLAIMER,
+    disclaimerLocalized: TRADING_DISCLAIMER_LOCALIZED,
+  };
+}
+
+// TradingView-style full chart (trading-control-charts Part B) - a
+// separate, additive surface from getInstrumentCandles above (see
+// types.ts's CHART_INTERVALS comment for why). assertRangeAllowedForInterval
+// throws VALIDATION_FAILED for a combination like interval=1mo/range=1D
+// before ever reaching the cache/vendor.
+export async function getInstrumentChartCandles(symbol: string, params: ChartCandlesParams) {
+  const instrument = await getInstrumentBySymbol(symbol);
+  if (!instrument || !instrument.active) {
+    throw new AppError("NOT_FOUND", "No instrument with this symbol");
+  }
+  assertRangeAllowedForInterval(params.interval, params.range);
+
+  const page = await getCachedChartCandles(instrument.symbol, instrument.exchange, params);
+  return {
+    data: {
+      candles: page.candles.map((c) => ({
+        timestamp: c.timestamp.toISOString(),
+        openPaise: c.openPaise,
+        highPaise: c.highPaise,
+        lowPaise: c.lowPaise,
+        closePaise: c.closePaise,
+        volume: c.volume,
+      })),
+      hasMore: page.hasMore,
+    },
     disclaimer: TRADING_DISCLAIMER,
     disclaimerLocalized: TRADING_DISCLAIMER_LOCALIZED,
   };

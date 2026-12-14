@@ -390,13 +390,15 @@ yet - recorded here so the mobile app's Trade tab work doesn't quietly discover 
   only because the order itself hasn't become marketable yet.
 
 ## Pre-launch checklist
-- [ ] **`trading_unlock_override_user_ids` (settings_kv) must be empty before beta/launch.**
-      watchlist-update (owner-approved, internal/support use only): a list of user ids exempted
-      from `isTradingUnlocked`'s normal world-progress gate (`src/server/worlds/service.ts`),
-      editable at `/admin/settings` (`settings.edit`, super_admin only). Grants trading access
-      with zero XP/quiz/lesson-progress changes - a support/testing escape hatch, never a real
-      product rule. Check `GET /admin/settings` (or query `settings_kv` directly) and clear the
-      list before go-live.
+- [ ] **Review all `force_enabled` users before launch.** trading-control-charts (owner-approved):
+      superseded the old `trading_unlock_override_user_ids` settings_kv list with a proper
+      per-user `user_trading_access` table (`mode`: `default`/`force_enabled`/`force_disabled`,
+      with `reason`/`set_by_staff_id`/`updated_at`, audit-logged on every change). `force_enabled`
+      grants trading access with zero XP/quiz/lesson-progress changes - a support/testing escape
+      hatch, never a real product rule. Check every `force_enabled` row (e.g.
+      `/admin/users/<id>` per learner, or query `user_trading_access` directly) and confirm each
+      one is still intentional before go-live - the founder's own account is expected to stay
+      `force_enabled` permanently.
 - [ ] **Remove the dev-live market-data provider before beta/launch.** market-data-dev
       (owner-approved, internal testing only - founder + a few testers, real NSE prices via Yahoo
       Finance, no vendor key): `src/server/market/providers/yahoo.ts`,

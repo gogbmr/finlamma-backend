@@ -11,6 +11,8 @@ const mockUpdateInstrumentRow = vi.fn();
 const mockSetGlobalHalt = vi.fn();
 const mockSetFeedMode = vi.fn();
 const mockSetInstrumentHalted = vi.fn();
+const mockGetUserTradingAccess = vi.fn();
+const mockUpsertUserTradingAccess = vi.fn();
 vi.mock("./repo", () => ({
   deleteMarketHolidayRow: (id: unknown) => mockDeleteMarketHolidayRow(id),
   getInstrumentById: (id: unknown) => mockGetInstrumentById(id),
@@ -23,6 +25,28 @@ vi.mock("./repo", () => ({
   setGlobalHalt: (halt: unknown) => mockSetGlobalHalt(halt),
   setFeedMode: (mode: unknown) => mockSetFeedMode(mode),
   setInstrumentHalted: (id: unknown, halted: unknown) => mockSetInstrumentHalted(id, halted),
+  getUserTradingAccess: (userId: unknown) => mockGetUserTradingAccess(userId),
+  upsertUserTradingAccess: (...args: unknown[]) => mockUpsertUserTradingAccess(...args),
+}));
+
+const mockCancelAllOpenOrdersForUserTx = vi.fn();
+vi.mock("@/server/orders/repo", () => ({
+  cancelAllOpenOrdersForUserTx: (userId: unknown) => mockCancelAllOpenOrdersForUserTx(userId),
+}));
+
+const mockPauseAllActiveSipPlansForUserTx = vi.fn();
+vi.mock("@/server/fund-orders/sip-repo", () => ({
+  pauseAllActiveSipPlansForUserTx: (userId: unknown) => mockPauseAllActiveSipPlansForUserTx(userId),
+}));
+
+const mockGetUserById = vi.fn();
+vi.mock("@/server/users/repo", () => ({
+  getUserById: (id: unknown) => mockGetUserById(id),
+}));
+
+const mockGetTradingAccessStatus = vi.fn();
+vi.mock("@/server/worlds/service", () => ({
+  getTradingAccessStatus: (userId: unknown) => mockGetTradingAccessStatus(userId),
 }));
 
 const mockLogActivity = vi.fn();
@@ -37,6 +61,8 @@ import {
   getInstrumentEditorData,
   getMarketControls,
   getMarketHolidayEditorData,
+  getUserTradingDetailForAdmin,
+  setUserTradingAccess,
   updateFeedMode,
   updateGlobalHalt,
   updateInstrument,
@@ -280,6 +306,137 @@ describe("updateInstrumentHalted", () => {
 
     expect(mockLogActivity).toHaveBeenCalledWith(
       expect.objectContaining({ action: "ops.symbol_unhalted" }),
+    );
+  });
+});
+
+const USER_ID = "22222222-2222-2222-2222-222222222222";
+
+describe("getUserTradingDetailForAdmin", () => {
+  it("throws NOT_FOUND for an unknown user, without logging a view", async () => {
+    mockGetUserById.mockResolvedValue(null);
+
+    await expect(getUserTradingDetailForAdmin(ACTOR, USER_ID, META)).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    expect(mockLogActivity).not.toHaveBeenCalled();
+  });
+
+  it("combines user identity, the stored override row and the live effective status, and logs the view", async () => {
+    mockGetUserById.mockResolvedValue({
+      id: USER_ID,
+      firstName: "Aarav",
+      lastInitial: "S",
+      email: "aarav@example.com",
+    });
+    mockGetUserTradingAccess.mockResolvedValue({
+      userId: USER_ID,
+      mode: "force_enabled",
+      reason: "founder testing",
+      setByStaffId: "staff_1",
+      updatedAt: new Date("2026-12-01T00:00:00Z"),
+    });
+    mockGetTradingAccessStatus.mockResolvedValue({ unlocked: true, reason: "unlocked", worldsToGo: 0 });
+
+    const result = await getUserTradingDetailForAdmin(ACTOR, USER_ID, META);
+
+    expect(result.user).toEqual({ id: USER_ID, displayName: "Aarav S.", email: "aarav@example.com" });
+    expect(result.access).toEqual({
+      mode: "force_enabled",
+      reason: "founder testing",
+      setByStaffId: "staff_1",
+      updatedAt: new Date("2026-12-01T00:00:00Z"),
+    });
+    expect(result.status).toEqual({ unlocked: true, reason: "unlocked", worldsToGo: 0 });
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorType: "staff",
+        actorId: "staff_1",
+        action: "ops.user_detail_viewed",
+        targetType: "user",
+        targetId: USER_ID,
+      }),
+    );
+  });
+
+  it("reports access: null when no override row exists", async () => {
+    mockGetUserById.mockResolvedValue({ id: USER_ID, firstName: "Aarav", lastInitial: null, email: null });
+    mockGetUserTradingAccess.mockResolvedValue(null);
+    mockGetTradingAccessStatus.mockResolvedValue({ unlocked: false, reason: "locked_by_progress", worldsToGo: 3 });
+
+    const result = await getUserTradingDetailForAdmin(ACTOR, USER_ID, META);
+
+    expect(result.access).toBeNull();
+  });
+});
+
+describe("setUserTradingAccess", () => {
+  it("force_disabled cancels open orders and pauses active SIPs before writing the access row, and logs both counts", async () => {
+    mockGetUserTradingAccess.mockResolvedValue({ mode: "default" });
+    mockCancelAllOpenOrdersForUserTx.mockResolvedValue(2);
+    mockPauseAllActiveSipPlansForUserTx.mockResolvedValue(1);
+    const updated = { userId: USER_ID, mode: "force_disabled", reason: "support escalation" };
+    mockUpsertUserTradingAccess.mockResolvedValue(updated);
+
+    const result = await setUserTradingAccess(
+      ACTOR,
+      USER_ID,
+      { mode: "force_disabled", reason: "support escalation" },
+      META,
+    );
+
+    expect(mockCancelAllOpenOrdersForUserTx).toHaveBeenCalledWith(USER_ID);
+    expect(mockPauseAllActiveSipPlansForUserTx).toHaveBeenCalledWith(USER_ID);
+    expect(mockUpsertUserTradingAccess).toHaveBeenCalledWith(
+      USER_ID,
+      "force_disabled",
+      "support escalation",
+      "staff_1",
+    );
+    expect(result).toEqual({ access: updated, cancelledOrders: 2, pausedSips: 1 });
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "trading_access.mode_changed",
+        targetId: USER_ID,
+        metadata: expect.objectContaining({
+          previousMode: "default",
+          nextMode: "force_disabled",
+          cancelledOrders: 2,
+          pausedSips: 1,
+        }),
+      }),
+    );
+  });
+
+  it("force_enabled never cancels orders or pauses SIPs", async () => {
+    mockGetUserTradingAccess.mockResolvedValue(null);
+    mockUpsertUserTradingAccess.mockResolvedValue({ userId: USER_ID, mode: "force_enabled", reason: "founder" });
+
+    await setUserTradingAccess(ACTOR, USER_ID, { mode: "force_enabled", reason: "founder" }, META);
+
+    expect(mockCancelAllOpenOrdersForUserTx).not.toHaveBeenCalled();
+    expect(mockPauseAllActiveSipPlansForUserTx).not.toHaveBeenCalled();
+  });
+
+  it("mode default never cancels orders or pauses SIPs", async () => {
+    mockGetUserTradingAccess.mockResolvedValue({ mode: "force_disabled" });
+    mockUpsertUserTradingAccess.mockResolvedValue({ userId: USER_ID, mode: "default", reason: null });
+
+    await setUserTradingAccess(ACTOR, USER_ID, { mode: "default" }, META);
+
+    expect(mockCancelAllOpenOrdersForUserTx).not.toHaveBeenCalled();
+    expect(mockPauseAllActiveSipPlansForUserTx).not.toHaveBeenCalled();
+    expect(mockUpsertUserTradingAccess).toHaveBeenCalledWith(USER_ID, "default", null, "staff_1");
+  });
+
+  it("logs previousMode as 'default' when no row existed yet", async () => {
+    mockGetUserTradingAccess.mockResolvedValue(null);
+    mockUpsertUserTradingAccess.mockResolvedValue({ userId: USER_ID, mode: "force_enabled", reason: "x" });
+
+    await setUserTradingAccess(ACTOR, USER_ID, { mode: "force_enabled", reason: "x" }, META);
+
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata: expect.objectContaining({ previousMode: "default" }) }),
     );
   });
 });

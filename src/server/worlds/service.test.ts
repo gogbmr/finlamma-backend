@@ -67,10 +67,13 @@ vi.mock("@/server/quiz-attempts/repo", () => ({
 }));
 
 const mockGetLessonFlowScoringSettings = vi.fn();
-const mockGetTradingUnlockOverrideSettings = vi.fn();
 vi.mock("@/server/settings/service", () => ({
   getLessonFlowScoringSettings: () => mockGetLessonFlowScoringSettings(),
-  getTradingUnlockOverrideSettings: () => mockGetTradingUnlockOverrideSettings(),
+}));
+
+const mockGetUserTradingAccess = vi.fn();
+vi.mock("@/server/trading/repo", () => ({
+  getUserTradingAccess: (userId: unknown) => mockGetUserTradingAccess(userId),
 }));
 
 const mockLogActivity = vi.fn();
@@ -96,6 +99,7 @@ import {
   createWorldDraft,
   deleteWorld,
   getPublicWorlds,
+  getTradingAccessStatus,
   getTradingUnlockProgress,
   getWorldEditorData,
   hotfixWorld,
@@ -164,10 +168,10 @@ beforeEach(() => {
     bossQuizPassMarkPct: 60,
     tradingUnlockAfterWorldPosition: 3,
   });
-  // Empty override list by default (current, un-overridden behavior) -
-  // existing isTradingUnlocked tests below don't need to know about the
-  // override at all.
-  mockGetTradingUnlockOverrideSettings.mockResolvedValue({ userIds: [] });
+  // No trading-access override row by default (current, un-overridden
+  // behavior) - existing isTradingUnlocked tests below don't need to know
+  // about it at all.
+  mockGetUserTradingAccess.mockResolvedValue(null);
   // A boss_quiz lesson already exists by default - existing publishWorld
   // tests below don't need to know about the D24 publish-time gate at all.
   mockHasBossQuizLesson.mockResolvedValue(true);
@@ -1149,13 +1153,12 @@ describe("isTradingUnlocked", () => {
     expect(result).toBe(true);
   });
 
-  // watchlist-update (owner-approved, internal/support use only):
-  // trading_unlock_override_user_ids, checked ahead of the real
-  // world-progress gate.
-  describe("trading_unlock_override_user_ids", () => {
-    it("unlocks a listed user id even with zero worlds cleared", async () => {
-      mockGetTradingUnlockOverrideSettings.mockResolvedValueOnce({ userIds: [USER_ID] });
-      // Deliberately NOT stubbing mockListPublishedWorlds - the override
+  // trading-control-charts (owner-approved): user_trading_access, checked
+  // ahead of the real world-progress gate.
+  describe("per-user trading access override", () => {
+    it("force_enabled unlocks a user even with zero worlds cleared", async () => {
+      mockGetUserTradingAccess.mockResolvedValueOnce({ userId: USER_ID, mode: "force_enabled" });
+      // Deliberately NOT stubbing mockListPublishedWorlds - force_enabled
       // short-circuits before the real gate ever reaches it, and the
       // assertion below confirms that directly.
 
@@ -1165,8 +1168,17 @@ describe("isTradingUnlocked", () => {
       expect(mockListPublishedWorlds).not.toHaveBeenCalled();
     });
 
-    it("leaves an unlisted user's normal gate unchanged (still locked)", async () => {
-      mockGetTradingUnlockOverrideSettings.mockResolvedValueOnce({ userIds: ["some-other-user-id"] });
+    it("force_disabled locks a user even with every world cleared", async () => {
+      mockGetUserTradingAccess.mockResolvedValueOnce({ userId: USER_ID, mode: "force_disabled" });
+
+      const result = await isTradingUnlocked(USER_ID);
+
+      expect(result).toBe(false);
+      expect(mockListPublishedWorlds).not.toHaveBeenCalled();
+    });
+
+    it("mode 'default' is exactly today's behavior - unchanged, still locked by progress", async () => {
+      mockGetUserTradingAccess.mockResolvedValueOnce({ userId: USER_ID, mode: "default" });
       mockListPublishedWorlds.mockResolvedValueOnce([
         worldRow({ id: "world_1", order: 1 }),
         worldRow({ id: "world_2", order: 2 }),
@@ -1177,8 +1189,8 @@ describe("isTradingUnlocked", () => {
       expect(result).toBe(false);
     });
 
-    it("an empty override list is exactly today's behavior - unchanged, still locked", async () => {
-      mockGetTradingUnlockOverrideSettings.mockResolvedValueOnce({ userIds: [] });
+    it("no row at all behaves exactly like mode 'default'", async () => {
+      mockGetUserTradingAccess.mockResolvedValueOnce(null);
       mockListPublishedWorlds.mockResolvedValueOnce([
         worldRow({ id: "world_1", order: 1 }),
         worldRow({ id: "world_2", order: 2 }),
@@ -1188,6 +1200,54 @@ describe("isTradingUnlocked", () => {
 
       expect(result).toBe(false);
     });
+  });
+});
+
+// trading-control-charts: the ONE canonical function both write paths
+// (via isTradingUnlocked) and display paths (GET /trade/market-status)
+// now share - this is what closes the bug where the two disagreed for an
+// overridden user.
+describe("getTradingAccessStatus", () => {
+  it("reports reason: 'disabled_by_admin', worldsToGo: 0, regardless of real progress", async () => {
+    mockGetUserTradingAccess.mockResolvedValueOnce({ userId: USER_ID, mode: "force_disabled" });
+
+    const result = await getTradingAccessStatus(USER_ID);
+
+    expect(result).toEqual({ unlocked: false, reason: "disabled_by_admin", worldsToGo: 0 });
+  });
+
+  it("reports reason: 'unlocked', worldsToGo: 0 for force_enabled, even with real worldsToGo > 0", async () => {
+    mockGetUserTradingAccess.mockResolvedValueOnce({ userId: USER_ID, mode: "force_enabled" });
+
+    const result = await getTradingAccessStatus(USER_ID);
+
+    expect(result).toEqual({ unlocked: true, reason: "unlocked", worldsToGo: 0 });
+    expect(mockListPublishedWorlds).not.toHaveBeenCalled();
+  });
+
+  it("reports reason: 'locked_by_progress' with the real worldsToGo for a default-mode user who hasn't cleared enough worlds", async () => {
+    mockGetUserTradingAccess.mockResolvedValueOnce(null);
+    mockGetLessonFlowScoringSettings.mockResolvedValueOnce({ bossQuizPassMarkPct: 60, tradingUnlockAfterWorldPosition: 2 });
+    mockListPublishedWorlds.mockResolvedValueOnce([
+      worldRow({ id: "world_1", order: 1 }),
+      worldRow({ id: "world_2", order: 2 }),
+    ]);
+    mockGetWorldIdsWithPassedBossQuiz.mockResolvedValueOnce(new Set(["world_1"]));
+
+    const result = await getTradingAccessStatus(USER_ID);
+
+    expect(result).toEqual({ unlocked: false, reason: "locked_by_progress", worldsToGo: 1 });
+  });
+
+  it("reports reason: 'unlocked', worldsToGo: 0 for a default-mode user who has genuinely cleared enough worlds", async () => {
+    mockGetUserTradingAccess.mockResolvedValueOnce(null);
+    mockListPublishedWorlds.mockResolvedValueOnce([worldRow({ id: "world_1", order: 1 })]);
+    mockGetWorldIdsWithPassedBossQuiz.mockResolvedValueOnce(new Set(["world_1"]));
+    mockGetLessonFlowScoringSettings.mockResolvedValueOnce({ bossQuizPassMarkPct: 60, tradingUnlockAfterWorldPosition: 1 });
+
+    const result = await getTradingAccessStatus(USER_ID);
+
+    expect(result).toEqual({ unlocked: true, reason: "unlocked", worldsToGo: 0 });
   });
 });
 

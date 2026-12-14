@@ -248,4 +248,36 @@ describe("updateSipPlanStatus", () => {
     expect(result.status).toBe("cancelled");
     expect(mockLogActivity).toHaveBeenCalledWith(expect.objectContaining({ action: "sip.cancelled" }));
   });
+
+  // trading-control-charts: "resume" is the one action gated on trading
+  // access - it's what re-enables future spend.
+  describe("resume", () => {
+    it("resumes a paused plan and logs sip.resumed when trading is unlocked", async () => {
+      mockGetSipPlanForUser.mockResolvedValueOnce(planRow({ status: "paused" }));
+      mockResumeSipPlan.mockResolvedValueOnce(planRow({ status: "active" }));
+
+      const result = await updateSipPlanStatus(USER, "plan_1", "resume", META, NOW);
+
+      expect(result.status).toBe("active");
+      expect(mockLogActivity).toHaveBeenCalledWith(expect.objectContaining({ action: "sip.resumed" }));
+    });
+
+    it("throws FORBIDDEN when trading is locked, never reaching resumeSipPlan", async () => {
+      mockIsTradingUnlocked.mockResolvedValueOnce(false);
+      mockGetSipPlanForUser.mockResolvedValueOnce(planRow({ status: "paused" }));
+
+      await expect(updateSipPlanStatus(USER, "plan_1", "resume", META, NOW)).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(mockResumeSipPlan).not.toHaveBeenCalled();
+    });
+
+    it("pause and cancel are NEVER gated on trading access, even when it's locked", async () => {
+      mockIsTradingUnlocked.mockResolvedValue(false);
+      mockGetSipPlanForUser.mockResolvedValue(planRow());
+      mockPauseSipPlan.mockResolvedValueOnce(planRow({ status: "paused", pausedAt: NOW }));
+      mockCancelSipPlan.mockResolvedValueOnce(planRow({ status: "cancelled", cancelledAt: NOW }));
+
+      await expect(updateSipPlanStatus(USER, "plan_1", "pause", META, NOW)).resolves.toMatchObject({ status: "paused" });
+      await expect(updateSipPlanStatus(USER, "plan_1", "cancel", META, NOW)).resolves.toMatchObject({ status: "cancelled" });
+    });
+  });
 });

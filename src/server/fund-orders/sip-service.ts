@@ -173,6 +173,16 @@ export async function updateSipPlanStatus(
   const existing = await getSipPlanForUser(sipId, user.id);
   if (!existing) throw new AppError("NOT_FOUND", "No SIP plan with this id");
 
+  // trading-control-charts: only "resume" is gated - it's the one action
+  // that re-enables future spend. pause/cancel only ever REDUCE exposure,
+  // so a force_disabled learner can still do either (in practice there's
+  // nothing active left to pause once force_disabled's own side effect has
+  // already paused every active plan, but cancelling a now-paused plan is
+  // still a legitimate, risk-reducing action to allow).
+  if (action === "resume" && !(await isTradingUnlocked(user.id))) {
+    throw new AppError("FORBIDDEN", "Trading is locked until you clear more worlds");
+  }
+
   const updated =
     action === "pause"
       ? await pauseSipPlan(sipId, user.id, now)

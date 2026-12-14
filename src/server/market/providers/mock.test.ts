@@ -73,3 +73,48 @@ describe("MockMarketDataProvider.getDailyCandles", () => {
     expect(a.map((c) => c.closePaise)).toEqual(b.map((c) => c.closePaise));
   });
 });
+
+// TradingView-style full chart (trading-control-charts Part B).
+describe("MockMarketDataProvider.getChartCandles", () => {
+  it("spans the requested range at the interval's own spacing, oldest first", async () => {
+    const page = await new MockMarketDataProvider().getChartCandles("RELIANCE", "NSE", {
+      interval: "15m",
+      range: "1D",
+    });
+
+    expect(page.candles.length).toBeGreaterThan(0);
+    expect(page.candles[0]!.timestamp.getTime()).toBeLessThan(page.candles.at(-1)!.timestamp.getTime());
+    expect(page.hasMore).toBe(true);
+  });
+
+  it("is deterministic across calls for the same symbol/interval/range", async () => {
+    const provider = new MockMarketDataProvider();
+    const a = await provider.getChartCandles("TCS", "NSE", { interval: "1h", range: "1M" });
+    const b = await provider.getChartCandles("TCS", "NSE", { interval: "1h", range: "1M" });
+
+    expect(a.candles.map((c) => c.closePaise)).toEqual(b.candles.map((c) => c.closePaise));
+  });
+
+  it("every candle has high >= open/close >= low", async () => {
+    const page = await new MockMarketDataProvider().getChartCandles("RELIANCE", "NSE", { interval: "1d", range: "1Y" });
+
+    for (const c of page.candles) {
+      expect(c.highPaise).toBeGreaterThanOrEqual(c.openPaise);
+      expect(c.highPaise).toBeGreaterThanOrEqual(c.closePaise);
+      expect(c.lowPaise).toBeLessThanOrEqual(c.openPaise);
+      expect(c.lowPaise).toBeLessThanOrEqual(c.closePaise);
+    }
+  });
+
+  it("reaches hasMore: false once scrolled back past the deterministic 5-year test boundary", async () => {
+    const sixYearsAgo = new Date(Date.now() - 6 * 365 * 86_400_000);
+
+    const page = await new MockMarketDataProvider().getChartCandles("RELIANCE", "NSE", {
+      interval: "1mo",
+      range: "MAX",
+      before: sixYearsAgo,
+    });
+
+    expect(page.hasMore).toBe(false);
+  });
+});

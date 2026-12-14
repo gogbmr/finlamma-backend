@@ -413,6 +413,24 @@ export async function cancelAllOpenOrdersTx(now: Date = new Date()): Promise<num
   return cancelled.length;
 }
 
+// trading-control-charts: fired once, synchronously, when staff set a
+// user's trading access to force_disabled - every one of their still-OPEN
+// limit orders is cancelled immediately, same "plain bulk UPDATE, no
+// explicit per-row lock" shape as cancelAllOpenOrdersTx above (Postgres's
+// own row-level locking on the UPDATE itself is what actually prevents a
+// corrupt interleave with a concurrent matchOpenLimitOrderTx fill attempt -
+// whichever transaction's lock on a given row commits first wins). Holdings
+// are deliberately untouched - the founder's own decision is view-only, not
+// liquidate-on-disable.
+export async function cancelAllOpenOrdersForUserTx(userId: string, now: Date = new Date()): Promise<number> {
+  const cancelled = await db
+    .update(orders)
+    .set({ status: "cancelled", cancelledAt: now, cancelReason: "admin_disabled" })
+    .where(and(eq(orders.userId, userId), eq(orders.status, "open")))
+    .returning({ id: orders.id });
+  return cancelled.length;
+}
+
 export type CancelOrderResult =
   | { status: "not_found" }
   | { status: "cancelled"; order: OrderRow }

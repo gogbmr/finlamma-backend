@@ -30,7 +30,6 @@ vi.mock("@/server/rank-titles/service", () => ({
 }));
 vi.mock("@/server/settings/service", () => ({
   getLessonFlowScoringSettings: () => Promise.resolve({}),
-  getTradingUnlockOverrideSettings: () => Promise.resolve({ userIds: [] }),
 }));
 vi.mock("@/server/streaks/service", () => ({
   getStreaksSettings: () => Promise.resolve({ streakFreezesPerMonth: 2 }),
@@ -72,7 +71,6 @@ vi.mock("./about-me-chips-editor", () => ({ AboutMeChipsEditor: () => null }));
 vi.mock("./peer-handles-editor", () => ({ PeerHandlesEditor: () => null }));
 vi.mock("./arena-league-settings-editor", () => ({ ArenaLeagueSettingsEditor: () => null }));
 vi.mock("./scoring-settings-editor", () => ({ ScoringSettingsEditor: () => null }));
-vi.mock("./trading-unlock-override-editor", () => ({ TradingUnlockOverrideEditor: () => null }));
 vi.mock("./streaks-settings-editor", () => ({ StreaksSettingsEditor: () => null }));
 vi.mock("./topics-editor", () => ({ TopicsEditor: () => null }));
 
@@ -123,7 +121,6 @@ describe("SettingsPage - economy.edit gates the reward-rules/VM-multiplier edito
     const tree = await SettingsPage();
 
     expect(containsComponentNamed(tree, "ScoringSettingsEditor")).toBe(true);
-    expect(containsComponentNamed(tree, "TradingUnlockOverrideEditor")).toBe(true);
     expect(containsComponentNamed(tree, "StreaksSettingsEditor")).toBe(true);
     expect(containsComponentNamed(tree, "DailyGoalsSettingsEditor")).toBe(true);
     expect(containsComponentNamed(tree, "LevelCurveSettingsEditor")).toBe(true);
