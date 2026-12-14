@@ -2,6 +2,7 @@ import { logInternalError } from "@/lib/http";
 import { inngest } from "@/lib/inngest";
 import { istDateString } from "@/lib/ist-date";
 import { executeSipDueTx, listActiveSipPlansDueOn } from "@/server/fund-orders/repo";
+import { listForceDisabledUserIds } from "@/server/trading/repo";
 
 // Phase 4 Checkpoint 8 (docs/ARCHITECTURE.md D46). Runs once daily -
 // executeSipDueTx's own (sipPlanId, dueDate) idempotency (a database unique
@@ -17,7 +18,18 @@ export const sipExecutionJob = inngest.createFunction(
     const todayIst = istDateString();
     const dayOfMonth = Number(todayIst.slice(8, 10));
 
-    const duePlans = await step.run("list-due-plans", () => listActiveSipPlansDueOn(dayOfMonth));
+    const allDuePlans = await step.run("list-due-plans", () => listActiveSipPlansDueOn(dayOfMonth));
+
+    // trading-control-charts: a force_disabled user's active SIPs are
+    // already paused synchronously the moment they're disabled
+    // (setUserTradingAccess), so this only ever matters for a plan that
+    // somehow stayed "active" (a crash partway through disabling, or a
+    // plan created in the same instant) - belt-and-braces, one query for
+    // the whole run, never per-plan.
+    const disabledUserIdList = await step.run("list-disabled-users", () => listForceDisabledUserIds());
+    const disabledUserIds = new Set(disabledUserIdList);
+    const duePlans = allDuePlans.filter((plan) => !disabledUserIds.has(plan.userId));
+    const skippedDisabled = allDuePlans.length - duePlans.length;
 
     let filled = 0;
     let failed = 0;
@@ -34,6 +46,6 @@ export const sipExecutionJob = inngest.createFunction(
       if (result.status === "failed_recorded") failed += 1;
     }
 
-    return { due: duePlans.length, filled, failed };
+    return { due: duePlans.length, filled, failed, skippedDisabled };
   },
 );

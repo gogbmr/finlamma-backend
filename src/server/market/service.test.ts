@@ -11,9 +11,9 @@ vi.mock("@/server/trading/repo", () => ({
   getOrCreateMarketControls: () => mockGetOrCreateMarketControls(),
 }));
 
-const mockGetTradingUnlockProgress = vi.fn();
+const mockGetTradingAccessStatus = vi.fn();
 vi.mock("@/server/worlds/service", () => ({
-  getTradingUnlockProgress: (userId: unknown) => mockGetTradingUnlockProgress(userId),
+  getTradingAccessStatus: (userId: unknown) => mockGetTradingAccessStatus(userId),
 }));
 
 const mockGetCachedQuote = vi.fn();
@@ -197,14 +197,14 @@ describe("getInstrumentCandles", () => {
 });
 
 describe("getMarketStatus", () => {
-  it("combines market hours, feed controls and this learner's trading-unlock progress", async () => {
+  it("combines market hours, feed controls and this learner's effective trading access status", async () => {
     mockListMarketHolidays.mockResolvedValueOnce([{ date: "2026-10-02", name: "Gandhi Jayanti" }]);
     mockGetOrCreateMarketControls.mockResolvedValueOnce({
       id: "singleton",
       feedMode: "live",
       globalHalt: false,
     });
-    mockGetTradingUnlockProgress.mockResolvedValueOnce({ unlocked: false, worldsToGo: 2 });
+    mockGetTradingAccessStatus.mockResolvedValueOnce({ unlocked: false, reason: "locked_by_progress", worldsToGo: 2 });
     mockIsMarketOpen.mockReturnValueOnce(true);
 
     const result = await getMarketStatus("user_1");
@@ -214,11 +214,27 @@ describe("getMarketStatus", () => {
       feedMode: "live",
       globalHalt: false,
       tradingUnlocked: false,
+      tradingLockReason: "locked_by_progress",
       worldsToGo: 2,
       recommendedPollIntervalMs: 5000,
     });
     expect(mockIsMarketOpen).toHaveBeenCalledWith(expect.any(Date), new Set(["2026-10-02"]));
-    expect(mockGetTradingUnlockProgress).toHaveBeenCalledWith("user_1");
+    expect(mockGetTradingAccessStatus).toHaveBeenCalledWith("user_1");
+  });
+
+  // trading-control-charts: the exact bug this fixes - a force_enabled
+  // user must see tradingUnlocked: true HERE too, not just at the write
+  // paths, since both now derive from the same getTradingAccessStatus call.
+  it("reports unlocked with reason 'disabled_by_admin' for a force_disabled user, regardless of world progress", async () => {
+    mockListMarketHolidays.mockResolvedValueOnce([]);
+    mockGetOrCreateMarketControls.mockResolvedValueOnce({ id: "singleton", feedMode: "live", globalHalt: false });
+    mockGetTradingAccessStatus.mockResolvedValueOnce({ unlocked: false, reason: "disabled_by_admin", worldsToGo: 0 });
+    mockIsMarketOpen.mockReturnValueOnce(true);
+
+    const result = await getMarketStatus("user_1");
+
+    expect(result.tradingUnlocked).toBe(false);
+    expect(result.tradingLockReason).toBe("disabled_by_admin");
   });
 
   it("reflects an Ops console global halt", async () => {
@@ -228,7 +244,7 @@ describe("getMarketStatus", () => {
       feedMode: "paused",
       globalHalt: true,
     });
-    mockGetTradingUnlockProgress.mockResolvedValueOnce({ unlocked: true, worldsToGo: 0 });
+    mockGetTradingAccessStatus.mockResolvedValueOnce({ unlocked: true, reason: "unlocked", worldsToGo: 0 });
     mockIsMarketOpen.mockReturnValueOnce(true);
 
     const result = await getMarketStatus("user_1");

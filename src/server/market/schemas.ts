@@ -136,10 +136,26 @@ const MarketStatusSchema = z.object({
     description: "Ops console global halt - true means the order pad rejects every new order.",
   }),
   tradingUnlocked: z.boolean().openapi({
-    description: "Whether this learner has passed the Boss Quiz at the configured unlock position (D25).",
+    description:
+      "Whether this learner can trade right now - from src/server/worlds/service.ts's " +
+      "getTradingAccessStatus, the one canonical function every write path and this field both " +
+      "derive from (trading-control-charts). See tradingLockReason for why.",
+  }),
+  // trading-control-charts: additive - lets the app show the right message
+  // for WHY tradingUnlocked is false (or confirm it's true and why), instead
+  // of assuming "false" only ever means world progress. worldsToGo is only
+  // ever nonzero when this is "locked_by_progress".
+  tradingLockReason: z.enum(["unlocked", "locked_by_progress", "disabled_by_admin"]).openapi({
+    description:
+      "'unlocked': tradingUnlocked is true. 'locked_by_progress': the normal world-progress " +
+      "gate - see worldsToGo. 'disabled_by_admin': staff set this learner's trading access to " +
+      "force_disabled (Ops console) - worldsToGo is not meaningful here.",
+    example: "locked_by_progress",
   }),
   worldsToGo: z.number().int().nonnegative().openapi({
-    description: "0 once unlocked. Otherwise how many more worlds' Boss Quizzes this learner needs to pass.",
+    description:
+      "0 unless tradingLockReason is 'locked_by_progress', in which case this is how many more " +
+      "worlds' Boss Quizzes this learner needs to pass.",
     example: 2,
   }),
   recommendedPollIntervalMs: z.number().int().positive().openapi({

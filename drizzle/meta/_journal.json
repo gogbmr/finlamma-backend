@@ -484,6 +484,13 @@
       "when": 1797231918316,
       "tag": "0068_natural_slipstream",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1797251596493,
+      "tag": "0069_long_dagger",
+      "breakpoints": true
     }
   ]
 }

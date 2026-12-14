@@ -299,10 +299,21 @@ skill for the full idempotency/reversal design)
   the last real close; nothing ever simulates price movement near a real trade.
 - `orders` (user_id, instrument_id, side, type, qty, limit_price_paise, status, fill_price_paise,
   realized_pnl_paise — SELL fills only, D43, idempotency_key, filled_at, cancelled_at,
-  cancel_reason — nullable, `user_requested`\|`eod_expired`, Phase 4 Trade asks: added to
-  distinguish a learner's own cancel from the EOD auto-cancel job without reversing D41). No
+  cancel_reason — nullable, `user_requested`\|`eod_expired`\|`admin_disabled` — the last value
+  added trading-control-charts, for the cancel a staff `force_disabled` triggers). No
   `reject_reason`/"rejected" status by design (D41) — a rejected order is a thrown error with zero
   DB write, never a persisted row.
+- `user_trading_access` (trading-control-charts, owner-approved; user_id PK, mode
+  `default`\|`force_enabled`\|`force_disabled`, reason — nullable, required at the service layer
+  for either force_* mode, set_by_staff_id — nullable only for the one-off migration script,
+  updated_at). Sparse: no row means `default` (the normal world-progress gate). Replaces the old
+  `settings_kv.trading_unlock_override_user_ids`. The one write path (`setUserTradingAccess`,
+  `src/server/trading/service.ts`) cancels the user's OPEN orders and pauses their ACTIVE SIPs
+  synchronously, before writing the row, when moving to `force_disabled`; holdings are never
+  touched. Every write/read path for "is trading unlocked" derives from one canonical function,
+  `getTradingAccessStatus` (`src/server/worlds/service.ts`), which also returns a reason code
+  (`unlocked`\|`locked_by_progress`\|`disabled_by_admin`) and `worldsToGo`. Admin UI:
+  `/admin/users/<id>` (`ops.edit`). Every change is audit-logged (`trading_access.mode_changed`).
 - `holdings` (user_id, instrument_id, qty, avg_price_paise, position_opened_at — reset on a 0→positive
   re-entry, D43, powers the Trades tab's hold-days stat)
 - `funds` (name — always a fictional Finlamma-branded name, never a real AMC's fund name, D45;

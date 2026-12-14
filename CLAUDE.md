@@ -134,11 +134,16 @@ scripts/openapi-to-markdown.mjs  renders API_ENDPOINTS.md (provided — don't re
 3. **Trading**: never trust a price, balance or timestamp from the client. The execution price
    comes from Redis (written by the market relay). Honour market hours, holidays and halts.
    Every order endpoint requires an `Idempotency-Key` header. See the `trading-rules` skill.
-   **Dev-only exception**: `settings_kv`'s `trading_unlock_override_user_ids` (watchlist-update,
-   owner-approved) lets specific user ids bypass the `isTradingUnlocked` world-progress gate only
-   - never XP, quiz attempts, lesson progress or any reward data - editable at `/admin/settings`
-   (super_admin). Internal/support use only; **must be empty before beta/launch** (see
-   `docs/ROADMAP.md`'s pre-launch checklist).
+   **Per-user override**: `user_trading_access` (trading-control-charts, owner-approved) lets
+   staff set one learner's trading-access `mode` - `default` (normal world-progress gate),
+   `force_enabled` or `force_disabled` (each requires a `reason`, audit-logged) - editable at
+   `/admin/users/<id>` (`ops.edit`). `force_disabled` cancels that learner's OPEN orders and
+   pauses their ACTIVE SIPs immediately (holdings untouched; re-enabling never auto-resumes a
+   SIP). Every write path and the limit-matching/SIP-execution jobs, plus every read-path status
+   field, derive from the one canonical `getTradingAccessStatus` (`src/server/worlds/service.ts`)
+   - never XP, quiz attempts, lesson progress or any reward data. Internal/support use only;
+   **review every `force_enabled` row before beta/launch** (see `docs/ROADMAP.md`'s pre-launch
+   checklist) - the founder's own account is expected to stay `force_enabled` permanently.
 4. **Auth**: Clerk verifies identity; authorization is ours. Staff permissions come from
    `roles/permissions/role_permissions`. Check permissions on the server, never only in the UI.
 5. **Activity logs are append-only.** No update or delete paths, for anyone.

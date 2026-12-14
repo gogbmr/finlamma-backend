@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -77,7 +78,11 @@ export function UserLedgerTable({
           <TableBody>
             {rows.map((row) => (
               <TableRow key={row.userId}>
-                <TableCell className="font-medium">{row.displayName}</TableCell>
+                <TableCell className="font-medium">
+                  <Link href={`/admin/users/${row.userId}`} className="hover:underline">
+                    {row.displayName}
+                  </Link>
+                </TableCell>
                 <TableCell className="text-muted-foreground">
                   {new Date(row.joinedAt).toLocaleDateString("en-IN")}
                 </TableCell>

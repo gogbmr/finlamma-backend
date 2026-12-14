@@ -10,8 +10,11 @@ import {
   text,
   timestamp,
   uniqueIndex,
+  uuid,
 } from "drizzle-orm/pg-core";
 import { idAndTimestamps, type LocalizedText } from "./_helpers";
+import { staffMembers } from "./staff";
+import { users } from "./users";
 
 // Phase 4 (docs/ROADMAP.md) - 12 NSE large caps, admin-editable (PRODUCT_SPEC.md
 // §4). `about`/`tip` are admin-curated static text (docs/FEATURE_MAP.md Gaps ->
@@ -69,6 +72,43 @@ export const marketControls = pgTable("market_controls", {
   id: text("id").primaryKey().default(MARKET_CONTROLS_SINGLETON_ID),
   feedMode: feedModeEnum("feed_mode").notNull().default("live"),
   globalHalt: boolean("global_halt").notNull().default(false),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .defaultNow()
+    .notNull()
+    .$onUpdate(() => new Date()),
+}).enableRLS();
+
+// trading-control-charts (owner-approved): per-user trading-access override,
+// replacing settings_kv's earlier trading_unlock_override_user_ids
+// (watchlist-update) with a real, audited, two-directional control -
+// "default" (the existing world-progress gate decides), "force_enabled"
+// (bypasses world-progress only - requireFullAccess's DOB/consent/legal
+// checks are NEVER bypassed by any mode), or "force_disabled" (locked
+// regardless of progress; every write path and background job must skip
+// these users). No row at all is equivalent to "default" - a row only
+// exists once a staff member has explicitly set this user's mode at least
+// once, same sparse-row convention as watchlist_seed_state
+// (src/db/schema/watchlist.ts). `reason` is required at the service layer
+// for force_enabled/force_disabled (not DB-enforced, since "default" has no
+// reason) - every change is also written to activity_logs via
+// src/server/trading/service.ts's setUserTradingAccess, which is the ONLY
+// place this table is ever written.
+export const tradingAccessModeEnum = pgEnum("trading_access_mode", [
+  "default",
+  "force_enabled",
+  "force_disabled",
+]);
+
+export const userTradingAccess = pgTable("user_trading_access", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  mode: tradingAccessModeEnum("mode").notNull().default("default"),
+  reason: text("reason"),
+  // `set null` (not `cascade`/`restrict`) - the override's audit trail must
+  // survive the acting staff member's own account being deactivated/removed
+  // later; losing who set it would be worse than losing the row entirely.
+  setByStaffId: uuid("set_by_staff_id").references(() => staffMembers.id, { onDelete: "set null" }),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .defaultNow()
     .notNull()

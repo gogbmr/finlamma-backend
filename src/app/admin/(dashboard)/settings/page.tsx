@@ -9,7 +9,7 @@ import { getVmIssuanceMultiplier, listRewardRulesForAdmin } from "@/server/econo
 import { getLevelCurveSettings } from "@/server/leveling/service";
 import { listPeerHandlesForAdmin } from "@/server/peer-handles/service";
 import { listRankTitlesForAdmin } from "@/server/rank-titles/service";
-import { getLessonFlowScoringSettings, getTradingUnlockOverrideSettings } from "@/server/settings/service";
+import { getLessonFlowScoringSettings } from "@/server/settings/service";
 import { roleHasPermission } from "@/server/staff/repo";
 import { getStreaksSettings } from "@/server/streaks/service";
 import { listTopicsForAdmin } from "@/server/topics/service";
@@ -21,7 +21,6 @@ import { AboutMeChipsEditor } from "./about-me-chips-editor";
 import { PeerHandlesEditor } from "./peer-handles-editor";
 import { ArenaLeagueSettingsEditor } from "./arena-league-settings-editor";
 import { ScoringSettingsEditor } from "./scoring-settings-editor";
-import { TradingUnlockOverrideEditor } from "./trading-unlock-override-editor";
 import { StreaksSettingsEditor } from "./streaks-settings-editor";
 import { TopicsEditor } from "./topics-editor";
 
@@ -44,7 +43,6 @@ export default async function SettingsPage() {
   const canManageEconomy = await roleHasPermission(staff.roleId, "economy.edit");
 
   const scoring = await getLessonFlowScoringSettings();
-  const tradingUnlockOverride = await getTradingUnlockOverrideSettings();
   const streaksSettings = await getStreaksSettings();
   const levelCurveSettings = await getLevelCurveSettings();
   const rankTitles = await listRankTitlesForAdmin();
@@ -64,7 +62,6 @@ export default async function SettingsPage() {
         </div>
 
         <ScoringSettingsEditor scoring={scoring} />
-        <TradingUnlockOverrideEditor override={tradingUnlockOverride} />
         {canManageEconomy && <EconomyManagedSettings />}
         <StreaksSettingsEditor settings={streaksSettings} />
         <DailyGoalsSettingsEditor settings={dailyGoalsSettings} />

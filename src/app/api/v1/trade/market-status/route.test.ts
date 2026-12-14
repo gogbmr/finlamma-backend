@@ -53,6 +53,7 @@ describe("GET /api/v1/trade/market-status", () => {
       feedMode: "live",
       globalHalt: false,
       tradingUnlocked: false,
+      tradingLockReason: "locked_by_progress",
       worldsToGo: 2,
     });
 
@@ -62,5 +63,6 @@ describe("GET /api/v1/trade/market-status", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.data.worldsToGo).toBe(2);
+    expect(body.data.tradingLockReason).toBe("locked_by_progress");
   });
 });

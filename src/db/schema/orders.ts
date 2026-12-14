@@ -18,9 +18,15 @@ export const orderStatusEnum = pgEnum("order_status", ["open", "filled", "cancel
 // "no rejected status" as-is, cover "expired" by splitting cancelled's
 // reason instead of inventing a new status). "user_requested" is the
 // learner's own POST .../cancel; "eod_expired" is cancelAllOpenOrdersTx's
-// end-of-day job. Nullable because every order cancelled before this
-// column existed has neither.
-export const orderCancelReasonEnum = pgEnum("order_cancel_reason", ["user_requested", "eod_expired"]);
+// end-of-day job; "admin_disabled" (trading-control-charts) is
+// cancelAllOpenOrdersForUserTx, fired once when staff set a user's trading
+// access to force_disabled. Nullable because every order cancelled before
+// this column existed has neither.
+export const orderCancelReasonEnum = pgEnum("order_cancel_reason", [
+  "user_requested",
+  "eod_expired",
+  "admin_disabled",
+]);
 
 // Phase 4 Checkpoint 5 (docs/ARCHITECTURE.md D41, trading-rules skill).
 // `idempotencyKey` is required on every order placement (CLAUDE.md rule 3)

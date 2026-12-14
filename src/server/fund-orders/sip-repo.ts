@@ -61,6 +61,23 @@ export async function pauseSipPlan(id: string, userId: string, now: Date = new D
   return row ?? null;
 }
 
+// trading-control-charts: fired once, synchronously, when staff set a
+// user's trading access to force_disabled - every one of their ACTIVE SIPs
+// is paused immediately, same bulk shape as pauseSipPlan above but scoped
+// to the user rather than one plan id. Deliberately NOT auto-resumed on
+// re-enable (the founder's own decision) - the learner resumes each plan
+// themselves via the normal pause/resume action, same `pausedAt` field
+// either way, so there's no way to tell from the plan row alone whether a
+// pause was self- or admin-initiated (activity_logs is the record of that).
+export async function pauseAllActiveSipPlansForUserTx(userId: string, now: Date = new Date()): Promise<number> {
+  const paused = await db
+    .update(sipPlans)
+    .set({ status: "paused", pausedAt: now })
+    .where(and(eq(sipPlans.userId, userId), eq(sipPlans.status, "active")))
+    .returning({ id: sipPlans.id });
+  return paused.length;
+}
+
 export async function resumeSipPlan(id: string, userId: string) {
   const [row] = await db
     .update(sipPlans)

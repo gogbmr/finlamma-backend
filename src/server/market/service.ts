@@ -5,7 +5,7 @@ import {
   listActiveInstruments,
   getInstrumentBySymbol,
 } from "@/server/trading/repo";
-import { getTradingUnlockProgress } from "@/server/worlds/service";
+import { getTradingAccessStatus } from "@/server/worlds/service";
 import { getCachedCandles, getCachedQuote } from "./cache";
 import { isMarketOpen } from "./hours";
 import { TRADING_DISCLAIMER, TRADING_DISCLAIMER_LOCALIZED } from "./schemas";
@@ -137,10 +137,14 @@ export function computeRecommendedPollIntervalMs(
 // other IST-sensitive check in this codebase - D30) and the admin-editable
 // market_holidays calendar.
 export async function getMarketStatus(userId: string) {
-  const [holidays, controls, progress] = await Promise.all([
+  // promise-all-db-concurrency-ok: 3 branches, each holding at most ONE
+  // Postgres connection at a time (getTradingAccessStatus's own internal
+  // calls are sequential, never concurrent with each other) - peak
+  // simultaneous connections stays at 3, under the pool's max: 4.
+  const [holidays, controls, status] = await Promise.all([
     listMarketHolidays(),
     getOrCreateMarketControls(),
-    getTradingUnlockProgress(userId),
+    getTradingAccessStatus(userId),
   ]);
   const holidayDates: Set<string> = new Set(holidays.map((h) => h.date));
   const marketOpen = isMarketOpen(new Date(), holidayDates);
@@ -149,8 +153,9 @@ export async function getMarketStatus(userId: string) {
     marketOpen,
     feedMode: controls.feedMode,
     globalHalt: controls.globalHalt,
-    tradingUnlocked: progress.unlocked,
-    worldsToGo: progress.worldsToGo,
+    tradingUnlocked: status.unlocked,
+    tradingLockReason: status.reason,
+    worldsToGo: status.worldsToGo,
     recommendedPollIntervalMs: computeRecommendedPollIntervalMs(marketOpen, controls.feedMode),
   };
 }

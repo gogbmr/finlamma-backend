@@ -6,6 +6,8 @@ import {
   marketHolidays,
   marketControls,
   MARKET_CONTROLS_SINGLETON_ID,
+  userTradingAccess,
+  type tradingAccessModeEnum,
 } from "@/db/schema";
 import type {
   CreateInstrumentInput,
@@ -144,4 +146,60 @@ export async function setFeedMode(mode: FeedMode) {
     .where(eq(marketControls.id, current.id))
     .returning();
   return row!;
+}
+
+// --- Per-user trading access (trading-control-charts) ---
+
+export type TradingAccessMode = (typeof tradingAccessModeEnum.enumValues)[number];
+
+// null means "no row" - equivalent to mode "default" (see userTradingAccess's
+// own schema comment) - the caller decides that fallback, this function
+// just reports what's actually stored.
+export async function getUserTradingAccess(userId: string, txDb: DbOrTx = db) {
+  const [row] = await txDb.select().from(userTradingAccess).where(eq(userTradingAccess.userId, userId)).limit(1);
+  return row ?? null;
+}
+
+// The ONLY write path for this table - src/server/trading/service.ts's
+// setUserTradingAccess calls this after validating the reason requirement
+// and (for force_disabled) cancelling orders/pausing SIPs. Upserts rather
+// than insert-only: a user can move between modes repeatedly (e.g.
+// force_disabled -> default -> force_enabled), and this table always holds
+// the CURRENT mode, not a history (activity_logs is the history).
+// setByStaffId is nullable ONLY for the one-off scripts/oneoff migration
+// that moved settings_kv's old trading_unlock_override_user_ids list into
+// this table with no acting staff member (a system migration, not a staff
+// action) - every real call through setUserTradingAccess always has one.
+export async function upsertUserTradingAccess(
+  userId: string,
+  mode: TradingAccessMode,
+  reason: string | null,
+  setByStaffId: string | null,
+  txDb: DbOrTx = db,
+) {
+  const [row] = await txDb
+    .insert(userTradingAccess)
+    .values({ userId, mode, reason, setByStaffId })
+    .onConflictDoUpdate({
+      target: userTradingAccess.userId,
+      set: { mode, reason, setByStaffId },
+    })
+    .returning();
+  return row!;
+}
+
+// For the limit-order-matching and sip-execution jobs (trading-control-
+// charts) - one query per job run, never per-order/per-plan (rule 15's
+// spirit applies to job-level fan-out too, not just a literal Promise.all).
+// A plain array, not a Set - both call sites wrap this in an Inngest
+// step.run(), whose return value Inngest serializes to JSON for replay;
+// JSON.stringify(new Set()) silently produces "{}" (a Set has no own
+// enumerable properties), losing every id. Each call site builds its own
+// Set from this array AFTER the step resolves.
+export async function listForceDisabledUserIds(txDb: DbOrTx = db): Promise<string[]> {
+  const rows = await txDb
+    .select({ userId: userTradingAccess.userId })
+    .from(userTradingAccess)
+    .where(eq(userTradingAccess.mode, "force_disabled"));
+  return rows.map((r) => r.userId);
 }

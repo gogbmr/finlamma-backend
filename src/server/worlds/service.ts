@@ -25,9 +25,10 @@ import {
 } from "@/server/lessons/repo";
 import { countCompletedLessonsByWorldIdForUser } from "@/server/lesson-progress/repo";
 import { getWorldIdsWithPassedBossQuiz } from "@/server/quiz-attempts/repo";
-import { getLessonFlowScoringSettings, getTradingUnlockOverrideSettings } from "@/server/settings/service";
+import { getLessonFlowScoringSettings } from "@/server/settings/service";
 import type { LocalizedText } from "@/server/shared/schemas";
 import { roleHasPermission } from "@/server/staff/repo";
+import { getUserTradingAccess } from "@/server/trading/repo";
 import {
   deleteWorldRow,
   getWorldById,
@@ -666,20 +667,51 @@ export async function deleteWorld(
 // exist than the configured position, trading stays locked for everyone -
 // see GET /api/v1/health's tradingUnlockWorldMissing warning for the
 // content-completeness side of this.
-// watchlist-update (owner-approved, internal/support use only): checked
-// FIRST, ahead of the real world-progress gate below - settings_kv's
-// trading_unlock_override_user_ids (src/server/settings/schemas.ts) lists
-// specific user ids (e.g. a tester account) who trade without first
-// clearing worlds. Touches ONLY this boolean - never XP, quiz attempts or
-// lesson progress, and has zero effect on any user not explicitly listed.
-// Must be empty before beta/launch (docs/ROADMAP.md's pre-launch
-// checklist).
-export async function isTradingUnlocked(userId: string): Promise<boolean> {
-  const override = await getTradingUnlockOverrideSettings();
-  if (override.userIds.includes(userId)) return true;
+// trading-control-charts (owner-approved): the ONE function every write
+// path AND every display path must call for trading-lock status -
+// src/server/orders/service.ts, fund-orders/service.ts, sip-service.ts,
+// competitions/service.ts (monthly entry + contest entry) and
+// src/server/market/service.ts's getMarketStatus all derive from this
+// single source. This closes a real bug: isTradingUnlocked already checked
+// settings_kv's override (watchlist-update) but getTradingUnlockProgress -
+// which getMarketStatus called DIRECTLY, bypassing isTradingUnlocked
+// entirely - never did, so an overridden user's write paths correctly
+// unlocked while the app's own display (GET /trade/market-status's
+// tradingUnlocked/worldsToGo) kept showing locked. Never again have two
+// call paths compute this independently - everything goes through here.
+//
+// Checked in order: (1) user_trading_access.mode === "force_disabled" ->
+// always locked, regardless of world progress; (2) "force_enabled" ->
+// always unlocked, regardless of world progress; (3) "default", or no row
+// at all (the common case - see userTradingAccess's own schema comment) ->
+// the real world-progress gate below decides. requireFullAccess (DOB,
+// parental consent, legal acceptance) is a SEPARATE check, called
+// independently by every route handler - no mode here ever bypasses it.
+//
+// worldsToGo is only ever nonzero when reason is "locked_by_progress" -
+// deliberately 0 for both "unlocked" and "disabled_by_admin", so the app
+// can treat "worldsToGo > 0" and "reason === locked_by_progress" as the
+// same fact, never a contradiction to reconcile.
+export type TradingAccessReason = "unlocked" | "locked_by_progress" | "disabled_by_admin";
+export type TradingAccessStatus = { unlocked: boolean; reason: TradingAccessReason; worldsToGo: number };
+
+export async function getTradingAccessStatus(userId: string): Promise<TradingAccessStatus> {
+  const access = await getUserTradingAccess(userId);
+
+  if (access?.mode === "force_disabled") {
+    return { unlocked: false, reason: "disabled_by_admin", worldsToGo: 0 };
+  }
+  if (access?.mode === "force_enabled") {
+    return { unlocked: true, reason: "unlocked", worldsToGo: 0 };
+  }
 
   const progress = await getTradingUnlockProgress(userId);
-  return progress.unlocked;
+  if (progress.unlocked) return { unlocked: true, reason: "unlocked", worldsToGo: 0 };
+  return { unlocked: false, reason: "locked_by_progress", worldsToGo: progress.worldsToGo };
+}
+
+export async function isTradingUnlocked(userId: string): Promise<boolean> {
+  return (await getTradingAccessStatus(userId)).unlocked;
 }
 
 // Shared by any position-based "N worlds cleared in a row" gate - trading

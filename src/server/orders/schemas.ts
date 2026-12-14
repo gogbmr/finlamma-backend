@@ -47,12 +47,13 @@ const OrderPublicSchema = z.object({
   createdAt: z.string().datetime(),
   filledAt: z.string().datetime().nullable(),
   cancelledAt: z.string().datetime().nullable(),
-  cancelReason: z.enum(["user_requested", "eod_expired"]).nullable().openapi({
+  cancelReason: z.enum(["user_requested", "eod_expired", "admin_disabled"]).nullable().openapi({
     description:
-      "Why a cancelled order was cancelled - the learner's own cancel, or the end-of-day " +
-      "auto-cancel job. null for any order that isn't cancelled, and for orders cancelled " +
-      "before this field existed. No 'rejected' status exists (docs/ARCHITECTURE.md D41) - a " +
-      "rejection is a thrown error at request time, never a row in this list.",
+      "Why a cancelled order was cancelled - the learner's own cancel, the end-of-day " +
+      "auto-cancel job, or staff setting this learner's trading access to force_disabled " +
+      "(trading-control-charts). null for any order that isn't cancelled, and for orders " +
+      "cancelled before this field existed. No 'rejected' status exists (docs/ARCHITECTURE.md " +
+      "D41) - a rejection is a thrown error at request time, never a row in this list.",
     example: null,
   }),
 });
