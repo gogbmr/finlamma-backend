@@ -8,6 +8,7 @@ import { env } from "@/lib/env";
 import {
   checkAppUrl,
   checkClerkKeysNotSwapped,
+  checkDevLiveProvider,
   checkLegalDocuments,
   checkMarketDataProvider,
   checkMigrationsApplied,
@@ -96,9 +97,31 @@ const HealthDetailsDataSchema = z.object({
     example: "ok",
     description: "'active' means market_controls.global_halt is currently on - the order pad rejects every order.",
   }),
-  market: z.enum(["configured", "mock", "unconfigured"]).openapi({
+  market: z.enum(["configured", "mock", "dev-live", "unconfigured"]).openapi({
     example: "mock",
-    description: "'configured' means a real market-data vendor is in effect; 'mock' means fixture prices; 'unconfigured' is a real misconfiguration.",
+    description:
+      "'configured' means a real market-data vendor (Twelve Data) is in effect; 'mock' means fixture prices; " +
+      "'dev-live' means the temporary Yahoo Finance provider (market-data-dev, internal testing only - never " +
+      "beta/launch) is active; 'unconfigured' is a real misconfiguration.",
+  }),
+  devLiveProvider: z.object({
+    active: z.boolean().openapi({
+      example: false,
+      description: "True only when MARKET_DATA_PROVIDER=dev-live - same condition as `market` being 'dev-live'.",
+    }),
+    lastFetchAt: z.string().datetime().nullable().openapi({
+      example: null,
+      description:
+        "When the dev-live price sweep (src/inngest/functions/dev-live-price-sweep.ts) last successfully fetched " +
+        "and wrote prices. Null when inactive, or active but the sweep hasn't run yet/recently (its own status " +
+        "key expires after 5 minutes, so a genuinely stopped sweep reports null again rather than a stale time).",
+    }),
+    source: z.enum(["yahoo"]).nullable().openapi({
+      example: null,
+      description: "Which source served the last successful fetch. Always 'yahoo' today - kept as an enum for a possible future source.",
+    }),
+  }).openapi({
+    description: "market-data-dev (owner-approved, internal testing only): whether the temporary Yahoo provider's price sweep is actually running.",
   }),
   push: z.enum(["configured", "mock", "unconfigured"]).openapi({
     example: "mock",
@@ -192,6 +215,7 @@ export const GET = withErrors(async () => {
   const tradingHalt = await checkTradingHalt();
   const redis = await checkRedisReachable();
   const relayPriceFreshness = await checkRelayPriceFreshness();
+  const devLiveProvider = await checkDevLiveProvider();
   // Matches src/lib/inngest.ts's own isDev logic: only a real Vercel
   // deployment (VERCEL_ENV set) is ever in Cloud mode and actually needs a
   // signing key - local dev is unconditionally fine.
@@ -208,6 +232,7 @@ export const GET = withErrors(async () => {
     storage: checkStorageConfigured(),
     relaySecret: env.RELAY_SHARED_SECRET ? ("ok" as const) : ("missing" as const),
     market: checkMarketDataProvider(),
+    devLiveProvider,
     push: checkPushProvider(),
     redis,
     relayPriceFreshness,

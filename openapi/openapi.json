@@ -203,10 +203,48 @@
                 "enum": [
                   "configured",
                   "mock",
+                  "dev-live",
                   "unconfigured"
                 ],
                 "example": "mock",
-                "description": "'configured' means a real market-data vendor is in effect; 'mock' means fixture prices; 'unconfigured' is a real misconfiguration."
+                "description": "'configured' means a real market-data vendor (Twelve Data) is in effect; 'mock' means fixture prices; 'dev-live' means the temporary Yahoo Finance provider (market-data-dev, internal testing only - never beta/launch) is active; 'unconfigured' is a real misconfiguration."
+              },
+              "devLiveProvider": {
+                "type": "object",
+                "properties": {
+                  "active": {
+                    "type": "boolean",
+                    "example": false,
+                    "description": "True only when MARKET_DATA_PROVIDER=dev-live - same condition as `market` being 'dev-live'."
+                  },
+                  "lastFetchAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time",
+                    "example": null,
+                    "description": "When the dev-live price sweep (src/inngest/functions/dev-live-price-sweep.ts) last successfully fetched and wrote prices. Null when inactive, or active but the sweep hasn't run yet/recently (its own status key expires after 5 minutes, so a genuinely stopped sweep reports null again rather than a stale time)."
+                  },
+                  "source": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "yahoo",
+                      null
+                    ],
+                    "example": null,
+                    "description": "Which source served the last successful fetch. Always 'yahoo' today - kept as an enum for a possible future source."
+                  }
+                },
+                "required": [
+                  "active",
+                  "lastFetchAt",
+                  "source"
+                ],
+                "description": "market-data-dev (owner-approved, internal testing only): whether the temporary Yahoo provider's price sweep is actually running."
               },
               "push": {
                 "type": "string",
@@ -290,6 +328,7 @@
               "tradingUnlockWorldMissing",
               "tradingHalt",
               "market",
+              "devLiveProvider",
               "push",
               "relayPriceFreshness",
               "appUrl",

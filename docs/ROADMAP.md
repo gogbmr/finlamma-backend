@@ -390,6 +390,16 @@ yet - recorded here so the mobile app's Trade tab work doesn't quietly discover 
   only because the order itself hasn't become marketable yet.
 
 ## Pre-launch checklist
+- [ ] **Remove the dev-live market-data provider before beta/launch.** market-data-dev
+      (owner-approved, internal testing only - founder + a few testers, real NSE prices via Yahoo
+      Finance, no vendor key): `src/server/market/providers/yahoo.ts`,
+      `src/inngest/functions/dev-live-price-sweep.ts`, `src/server/market/dev-live-status.ts`, the
+      `"dev-live"` value of `MARKET_DATA_PROVIDER` (`src/lib/env.ts`), and the `devLiveProvider`/
+      `"dev-live"` fields on `GET /api/v1/health/details` all need to go, replaced by
+      `MARKET_SERVICE_URL` (`docs/MARKET_SERVICE_CONTRACT.md`) once that service actually exists.
+      `MARKET_DATA_PROVIDER` must never be set to `dev-live` in a beta or production Vercel
+      environment - it's internal-testing-only by design (unofficial/unauthenticated vendor
+      scraping, no SLA), never a real launch price source.
 - [ ] **Define a retention policy for IP addresses and user-agent strings** - founder decision,
       deferred (`docs/STATUS.md`'s 2026-10-11 phase audit completeness report; no code yet).
       `consent_records.actor_ip`/`actor_user_agent`, `legal_reapproval_requests.actor_ip`/

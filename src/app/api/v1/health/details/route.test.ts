@@ -27,7 +27,7 @@ const mockEnv = vi.hoisted(() => ({
   INNGEST_SIGNING_KEY: undefined as string | undefined,
   VERCEL_ENV: undefined as string | undefined,
   TWELVEDATA_API_KEY: undefined as string | undefined,
-  MARKET_DATA_PROVIDER: undefined as "mock" | "twelvedata" | undefined,
+  MARKET_DATA_PROVIDER: undefined as "mock" | "twelvedata" | "dev-live" | undefined,
   APP_URL: "https://finlamma-backend-rho.vercel.app",
   VERCEL_URL: undefined as string | undefined,
   VERCEL_PROJECT_PRODUCTION_URL: undefined as string | undefined,
@@ -73,6 +73,11 @@ vi.mock("@/server/trading/repo", () => ({
 const mockGetRelayPrice = vi.fn();
 vi.mock("@/server/trading/relay-price", () => ({
   getRelayPrice: (symbol: unknown, exchange: unknown) => mockGetRelayPrice(symbol, exchange),
+}));
+
+const mockGetDevLiveProviderStatus = vi.fn();
+vi.mock("@/server/market/dev-live-status", () => ({
+  getDevLiveProviderStatus: () => mockGetDevLiveProviderStatus(),
 }));
 
 import { db } from "@/db/client";
@@ -131,6 +136,10 @@ beforeEach(() => {
   // know about the relayPriceFreshness field at all.
   mockListActiveInstruments.mockReset().mockResolvedValue([]);
   mockGetRelayPrice.mockReset();
+  // Unset by default too - existing tests below don't need to know about
+  // the devLiveProvider field at all (market isn't "dev-live", so this is
+  // never even called).
+  mockGetDevLiveProviderStatus.mockReset().mockResolvedValue(null);
   // A real, non-localhost URL by default - existing tests below don't need
   // to know about the appUrl warning field at all.
   mockEnv.APP_URL = "https://finlamma-backend-rho.vercel.app";
@@ -376,6 +385,57 @@ describe("GET /api/v1/health/details", () => {
 
       expect(res.status).toBe(200); // non-fatal, never a 503
       expect((await res.json()).data.market).toBe("unconfigured");
+    });
+
+    it("reports 'dev-live' when MARKET_DATA_PROVIDER=dev-live is set (market-data-dev, internal testing only)", async () => {
+      mockEnv.MARKET_DATA_PROVIDER = "dev-live";
+
+      const res = await GET();
+
+      expect(res.status).toBe(200);
+      expect((await res.json()).data.market).toBe("dev-live");
+    });
+  });
+
+  // market-data-dev (owner-approved, internal testing only).
+  describe("devLiveProvider", () => {
+    it("reports inactive with null fields when the provider isn't dev-live", async () => {
+      const res = await GET();
+
+      expect((await res.json()).data.devLiveProvider).toEqual({ active: false, lastFetchAt: null, source: null });
+      expect(mockGetDevLiveProviderStatus).not.toHaveBeenCalled();
+    });
+
+    it("reports active with null lastFetchAt/source when dev-live is selected but the sweep hasn't fetched yet", async () => {
+      mockEnv.MARKET_DATA_PROVIDER = "dev-live";
+      mockGetDevLiveProviderStatus.mockResolvedValue(null);
+
+      const res = await GET();
+
+      expect((await res.json()).data.devLiveProvider).toEqual({ active: true, lastFetchAt: null, source: null });
+    });
+
+    it("reports the sweep's last fetch time and source when available", async () => {
+      mockEnv.MARKET_DATA_PROVIDER = "dev-live";
+      mockGetDevLiveProviderStatus.mockResolvedValue({ lastFetchAt: "2026-12-13T10:00:00.000Z", source: "yahoo" });
+
+      const res = await GET();
+
+      expect((await res.json()).data.devLiveProvider).toEqual({
+        active: true,
+        lastFetchAt: "2026-12-13T10:00:00.000Z",
+        source: "yahoo",
+      });
+    });
+
+    it("degrades to active:true with null fields (not a 503) if the status check itself throws", async () => {
+      mockEnv.MARKET_DATA_PROVIDER = "dev-live";
+      mockGetDevLiveProviderStatus.mockRejectedValue(new Error("boom"));
+
+      const res = await GET();
+
+      expect(res.status).toBe(200);
+      expect((await res.json()).data.devLiveProvider).toEqual({ active: true, lastFetchAt: null, source: null });
     });
   });
 

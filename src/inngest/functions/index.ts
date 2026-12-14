@@ -5,6 +5,7 @@ import { arenaLeagueSettlementJob } from "./arena-league-settlement";
 import { arenaWorldXpRollupJob } from "./arena-world-xp-rollup";
 import { competitionSettlementJob } from "./competition-settlement";
 import { contestSettlementJob } from "./contest-settlement";
+import { devLivePriceSweepJob } from "./dev-live-price-sweep";
 import { legalReapprovalEmailsJob } from "./legal-reapproval-emails";
 import { limitOrderEodCancelJob } from "./limit-order-eod-cancel";
 import { limitOrderMatchingJob } from "./limit-order-matching";
@@ -26,6 +27,7 @@ export const functions = [
   legalReapprovalEmailsJob,
   limitOrderMatchingJob,
   limitOrderEodCancelJob,
+  devLivePriceSweepJob,
   amfiNavIngestJob,
   sipExecutionJob,
   newsDailyEditionJob,

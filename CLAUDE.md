@@ -27,7 +27,12 @@ on Supabase Postgres · Clerk (`@clerk/nextjs`, `@clerk/backend`, `svix` for web
 · Inngest · Upstash Redis + ratelimit · `decimal.js` · `expo-server-sdk` · `@anthropic-ai/sdk`
 · Resend + react-email · Tailwind + shadcn/ui + TanStack Table + Recharts + react-hook-form (admin)
 · PostHog (`posthog-node`) · Sentry (`@sentry/nextjs`) · Vitest + Playwright.
-External data: Twelve Data (market), Finnhub + India news source, AMFI NAVs.
+External data: Twelve Data (market), Finnhub + India news source, AMFI NAVs. **Dev-only, internal
+testing exception**: `MARKET_DATA_PROVIDER=dev-live` selects `YahooProvider`
+(`src/server/market/providers/yahoo.ts`, plain `fetch`, no package) - real NSE prices with no
+vendor key, for the founder + a few testers only. Never set this in a beta/launch environment;
+remove it before then (`docs/ROADMAP.md`'s pre-launch checklist has the full removal list),
+replaced by `MARKET_SERVICE_URL` (`docs/MARKET_SERVICE_CONTRACT.md`) once that service exists.
 
 For current library APIs, use the **context7** MCP server; for Clerk code, the **clerk** MCP.
 Do not rely on memory for fast-moving APIs (Next.js, Clerk, Drizzle, Inngest).

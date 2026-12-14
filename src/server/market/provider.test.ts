@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const mockEnv: { TWELVEDATA_API_KEY?: string; MARKET_DATA_PROVIDER?: "mock" | "twelvedata" } = {};
+const mockEnv: { TWELVEDATA_API_KEY?: string; MARKET_DATA_PROVIDER?: "mock" | "twelvedata" | "dev-live" } = {};
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
 
 const { getMarketDataProvider, getMarketDataProviderKind } = await import("./provider");
 const { MockMarketDataProvider } = await import("./providers/mock");
 const { TwelveDataProvider } = await import("./providers/twelvedata");
+const { YahooProvider } = await import("./providers/yahoo");
 
 afterEach(() => {
   delete mockEnv.TWELVEDATA_API_KEY;
@@ -32,6 +33,18 @@ describe("getMarketDataProviderKind", () => {
     mockEnv.MARKET_DATA_PROVIDER = "twelvedata";
     expect(getMarketDataProviderKind()).toBe("twelvedata");
   });
+
+  it("dev-live is NEVER auto-selected - only an explicit override picks it", () => {
+    expect(getMarketDataProviderKind()).not.toBe("dev-live");
+    mockEnv.TWELVEDATA_API_KEY = "a-real-key";
+    expect(getMarketDataProviderKind()).not.toBe("dev-live");
+  });
+
+  it("an explicit override to dev-live wins even with a key configured", () => {
+    mockEnv.TWELVEDATA_API_KEY = "a-real-key";
+    mockEnv.MARKET_DATA_PROVIDER = "dev-live";
+    expect(getMarketDataProviderKind()).toBe("dev-live");
+  });
 });
 
 describe("getMarketDataProvider", () => {
@@ -42,5 +55,10 @@ describe("getMarketDataProvider", () => {
   it("returns a TwelveDataProvider instance when twelvedata is selected", () => {
     mockEnv.TWELVEDATA_API_KEY = "a-real-key";
     expect(getMarketDataProvider()).toBeInstanceOf(TwelveDataProvider);
+  });
+
+  it("returns a YahooProvider instance when dev-live is selected", () => {
+    mockEnv.MARKET_DATA_PROVIDER = "dev-live";
+    expect(getMarketDataProvider()).toBeInstanceOf(YahooProvider);
   });
 });

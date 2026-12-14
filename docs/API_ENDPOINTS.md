@@ -226,6 +226,11 @@ Everything GET /api/v1/health used to return publicly - service config, mock/ven
     "tradingUnlockWorldMissing": false,
     "tradingHalt": "ok",
     "market": "mock",
+    "devLiveProvider": {
+      "active": false,
+      "lastFetchAt": null,
+      "source": null
+    },
     "push": "mock",
     "relayPriceFreshness": [
       {
