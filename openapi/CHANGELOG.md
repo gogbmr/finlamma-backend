@@ -2,6 +2,22 @@
 
 Plain-English record of what changed in `openapi/openapi.json`, published via `/publish-contract`.
 
+## 2026-12-14 — v2.16.2
+
+Staff visibility into the temporary internal-testing market-data provider (market-data-dev,
+owner-approved - founder + a few testers, real NSE prices via Yahoo Finance, no vendor key, never
+beta/launch). Patch bump: one new field (`devLiveProvider`) plus a widened enum on one
+already-shipped field (`market`) - no endpoints added or removed, no existing field's type or
+required-ness changed. Branch `market-data-dev`.
+
+**`GET /api/v1/health/details`** (staff-only diagnostic payload):
+- `market` can now also report `"dev-live"` (previously `configured`/`mock`/`unconfigured` only) -
+  whether the temporary Yahoo provider is the active one.
+- **New**: `devLiveProvider` (`active`, `lastFetchAt`, `source`) - whether the dev-live price sweep
+  (`src/inngest/functions/dev-live-price-sweep.ts`) is actually running right now, not just
+  configured. `active: false` with null `lastFetchAt`/`source` whenever the provider isn't
+  `dev-live`.
+
 ## 2026-12-13 — v2.16.1
 
 Player lists capped at top 10; own position always returned. Patch bump: one new field
