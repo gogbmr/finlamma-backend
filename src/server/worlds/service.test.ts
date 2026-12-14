@@ -67,8 +67,10 @@ vi.mock("@/server/quiz-attempts/repo", () => ({
 }));
 
 const mockGetLessonFlowScoringSettings = vi.fn();
+const mockGetTradingUnlockOverrideSettings = vi.fn();
 vi.mock("@/server/settings/service", () => ({
   getLessonFlowScoringSettings: () => mockGetLessonFlowScoringSettings(),
+  getTradingUnlockOverrideSettings: () => mockGetTradingUnlockOverrideSettings(),
 }));
 
 const mockLogActivity = vi.fn();
@@ -162,6 +164,10 @@ beforeEach(() => {
     bossQuizPassMarkPct: 60,
     tradingUnlockAfterWorldPosition: 3,
   });
+  // Empty override list by default (current, un-overridden behavior) -
+  // existing isTradingUnlocked tests below don't need to know about the
+  // override at all.
+  mockGetTradingUnlockOverrideSettings.mockResolvedValue({ userIds: [] });
   // A boss_quiz lesson already exists by default - existing publishWorld
   // tests below don't need to know about the D24 publish-time gate at all.
   mockHasBossQuizLesson.mockResolvedValue(true);
@@ -1141,6 +1147,47 @@ describe("isTradingUnlocked", () => {
     const result = await isTradingUnlocked(USER_ID);
 
     expect(result).toBe(true);
+  });
+
+  // watchlist-update (owner-approved, internal/support use only):
+  // trading_unlock_override_user_ids, checked ahead of the real
+  // world-progress gate.
+  describe("trading_unlock_override_user_ids", () => {
+    it("unlocks a listed user id even with zero worlds cleared", async () => {
+      mockGetTradingUnlockOverrideSettings.mockResolvedValueOnce({ userIds: [USER_ID] });
+      // Deliberately NOT stubbing mockListPublishedWorlds - the override
+      // short-circuits before the real gate ever reaches it, and the
+      // assertion below confirms that directly.
+
+      const result = await isTradingUnlocked(USER_ID);
+
+      expect(result).toBe(true);
+      expect(mockListPublishedWorlds).not.toHaveBeenCalled();
+    });
+
+    it("leaves an unlisted user's normal gate unchanged (still locked)", async () => {
+      mockGetTradingUnlockOverrideSettings.mockResolvedValueOnce({ userIds: ["some-other-user-id"] });
+      mockListPublishedWorlds.mockResolvedValueOnce([
+        worldRow({ id: "world_1", order: 1 }),
+        worldRow({ id: "world_2", order: 2 }),
+      ]);
+
+      const result = await isTradingUnlocked(USER_ID);
+
+      expect(result).toBe(false);
+    });
+
+    it("an empty override list is exactly today's behavior - unchanged, still locked", async () => {
+      mockGetTradingUnlockOverrideSettings.mockResolvedValueOnce({ userIds: [] });
+      mockListPublishedWorlds.mockResolvedValueOnce([
+        worldRow({ id: "world_1", order: 1 }),
+        worldRow({ id: "world_2", order: 2 }),
+      ]);
+
+      const result = await isTradingUnlocked(USER_ID);
+
+      expect(result).toBe(false);
+    });
   });
 });
 

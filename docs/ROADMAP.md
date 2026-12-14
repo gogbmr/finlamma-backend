@@ -390,6 +390,13 @@ yet - recorded here so the mobile app's Trade tab work doesn't quietly discover 
   only because the order itself hasn't become marketable yet.
 
 ## Pre-launch checklist
+- [ ] **`trading_unlock_override_user_ids` (settings_kv) must be empty before beta/launch.**
+      watchlist-update (owner-approved, internal/support use only): a list of user ids exempted
+      from `isTradingUnlocked`'s normal world-progress gate (`src/server/worlds/service.ts`),
+      editable at `/admin/settings` (`settings.edit`, super_admin only). Grants trading access
+      with zero XP/quiz/lesson-progress changes - a support/testing escape hatch, never a real
+      product rule. Check `GET /admin/settings` (or query `settings_kv` directly) and clear the
+      list before go-live.
 - [ ] **Remove the dev-live market-data provider before beta/launch.** market-data-dev
       (owner-approved, internal testing only - founder + a few testers, real NSE prices via Yahoo
       Finance, no vendor key): `src/server/market/providers/yahoo.ts`,

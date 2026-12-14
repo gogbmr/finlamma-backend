@@ -32,8 +32,8 @@ import {
   updateRankTitleForAdmin,
 } from "@/server/rank-titles/service";
 import { RankTitleInputSchema } from "@/server/rank-titles/schemas";
-import { LessonFlowScoringSchema } from "@/server/settings/schemas";
-import { updateLessonFlowScoringSettings } from "@/server/settings/service";
+import { LessonFlowScoringSchema, TradingUnlockOverrideSchema } from "@/server/settings/schemas";
+import { updateLessonFlowScoringSettings, updateTradingUnlockOverrideSettings } from "@/server/settings/service";
 import { StreaksSettingsSchema } from "@/server/streaks/schemas";
 import { updateStreaksSettings } from "@/server/streaks/service";
 import { createTopicForAdmin, updateTopicForAdmin } from "@/server/topics/service";
@@ -99,6 +99,15 @@ export async function updateLessonFlowScoringAction(input: unknown): Promise<Act
     const actor = await requireStaff("settings.edit");
     const parsed = LessonFlowScoringSchema.parse(input);
     await updateLessonFlowScoringSettings(actor, parsed, requestMeta(await headers()));
+    revalidatePath("/admin/settings");
+  });
+}
+
+export async function updateTradingUnlockOverrideAction(input: unknown): Promise<ActionResult> {
+  return runAction(async () => {
+    const actor = await requireStaff("settings.edit");
+    const parsed = TradingUnlockOverrideSchema.parse(input);
+    await updateTradingUnlockOverrideSettings(actor, parsed, requestMeta(await headers()));
     revalidatePath("/admin/settings");
   });
 }

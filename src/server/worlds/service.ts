@@ -25,7 +25,7 @@ import {
 } from "@/server/lessons/repo";
 import { countCompletedLessonsByWorldIdForUser } from "@/server/lesson-progress/repo";
 import { getWorldIdsWithPassedBossQuiz } from "@/server/quiz-attempts/repo";
-import { getLessonFlowScoringSettings } from "@/server/settings/service";
+import { getLessonFlowScoringSettings, getTradingUnlockOverrideSettings } from "@/server/settings/service";
 import type { LocalizedText } from "@/server/shared/schemas";
 import { roleHasPermission } from "@/server/staff/repo";
 import {
@@ -666,7 +666,18 @@ export async function deleteWorld(
 // exist than the configured position, trading stays locked for everyone -
 // see GET /api/v1/health's tradingUnlockWorldMissing warning for the
 // content-completeness side of this.
+// watchlist-update (owner-approved, internal/support use only): checked
+// FIRST, ahead of the real world-progress gate below - settings_kv's
+// trading_unlock_override_user_ids (src/server/settings/schemas.ts) lists
+// specific user ids (e.g. a tester account) who trade without first
+// clearing worlds. Touches ONLY this boolean - never XP, quiz attempts or
+// lesson progress, and has zero effect on any user not explicitly listed.
+// Must be empty before beta/launch (docs/ROADMAP.md's pre-launch
+// checklist).
 export async function isTradingUnlocked(userId: string): Promise<boolean> {
+  const override = await getTradingUnlockOverrideSettings();
+  if (override.userIds.includes(userId)) return true;
+
   const progress = await getTradingUnlockProgress(userId);
   return progress.unlocked;
 }
