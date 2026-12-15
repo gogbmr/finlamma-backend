@@ -1,6 +1,6 @@
 # Finlamma API — Endpoint Reference
 
-> Generated from `openapi/openapi.json` (version 2.18.0) on 2026-12-14.
+> Generated from `openapi/openapi.json` (version 2.18.0) on 2026-12-15.
 > Do not edit by hand. Regenerate with the contract script.
 
 REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints.
@@ -64,6 +64,7 @@ REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endp
 **Trade**
 
 - `GET /api/v1/trade/instruments` — List tradeable instruments with live quotes (Explore mode, TR-02/08)
+- `GET /api/v1/trade/instruments/search` — Search the full NSE equity catalog by symbol or name (stock-catalog)
 - `GET /api/v1/trade/instruments/{symbol}` — Get one instrument's detail with a live quote (TR-15/17/19/20)
 - `GET /api/v1/trade/instruments/{symbol}/candles` — Get candlestick history for an instrument (TR-05/16)
 - `GET /api/v1/trade/instruments/{symbol}/chart-candles` — Get candlestick history for the full TradingView-style chart (trading-control-charts Part B)
@@ -2905,6 +2906,7 @@ Every active instrument with its live quote merged in. Visible regardless of the
       ],
       "lotSize": 1,
       "halted": true,
+      "logoUrl": "https://assets.parqet.com/logos/symbol/RELIANCE.NS",
       "quote": {
         "pricePaise": 284510,
         "changePaise": 1250,
@@ -2930,6 +2932,107 @@ Every active instrument with its live quote merged in. Visible regardless of the
     "en": "Prices and charts are real NSE market data, used for virtual practice only. Trades here use V Money, never real rupees. Nothing on this screen is investment advice.",
     "hi": "कीमतें और चार्ट असली NSE बाज़ार डेटा हैं, सिर्फ़ वर्चुअल अभ्यास के लिए इस्तेमाल होते हैं। यहाँ ट्रेड V Money से होते हैं, असली रुपयों से नहीं। इस स्क्रीन पर कुछ भी निवेश सलाह नहीं है।",
     "hx": "Prices aur charts real NSE market data hain, sirf virtual practice ke liye. Yahaan trades V Money se hote hain, real rupees se nahi. Is screen par kuch bhi investment advice nahi hai."
+  }
+}
+```
+
+- **401** — Not signed in
+
+```json
+{
+  "error": {
+    "code": "UNAUTHENTICATED",
+    "message": "Sign-in required"
+  }
+}
+```
+
+- **403** — Onboarding, parental consent or legal acceptance is incomplete
+
+```json
+{
+  "error": {
+    "code": "FORBIDDEN",
+    "message": "Complete onboarding before using this feature"
+  }
+}
+```
+
+
+---
+
+### `GET /api/v1/trade/instruments/search`
+
+**Search the full NSE equity catalog by symbol or name (stock-catalog)**
+
+Unlike GET /trade/instruments (which only ever returns the curated/featured list), this searches every active instrument - including the ~2000+ auto-imported NSE stocks - by symbol or company name, case-insensitive. Results are ranked with a symbol-prefix match (e.g. 'RELI' -> RELIANCE) ahead of a mid-string or name-only match, then alphabetically. Quote-enriched (and sparkline-enriched) only for this page's own rows, never the whole matching set, so this endpoint's cost never scales with catalog size the way returning every match with a live quote would. `about`/`tip`/`sector`/`logoUrl` are null for most auto-imported stocks (no staff-written copy or sector classification exists yet) - the app should fall back to initials for a null `logoUrl` and simply omit an empty About/Tip section.
+
+**Auth:** bearerAuth
+
+**Parameters**
+
+| Name | In | Type | Required | Description |
+|---|---|---|---|---|
+| `q` | query | string | yes | Symbol or company name, case-insensitive. |
+| `cursor` | query | string | no | Opaque pagination cursor from a previous page's nextCursor. |
+| `limit` | query | integer | no | Page size, max 20. |
+
+**Responses**
+
+- **200** — A page of matching instruments with their live quotes
+
+```json
+{
+  "data": [
+    {
+      "symbol": "RELIANCE",
+      "exchange": "NSE",
+      "name": "Reliance Industries Ltd",
+      "sector": "Oil, Gas & Conglomerate",
+      "tags": [
+        "NIFTY 50",
+        "Large cap"
+      ],
+      "lotSize": 1,
+      "halted": true,
+      "logoUrl": "https://assets.parqet.com/logos/symbol/RELIANCE.NS",
+      "quote": {
+        "pricePaise": 284510,
+        "changePaise": 1250,
+        "changePercent": 0.44,
+        "openPaise": 283000,
+        "highPaise": 285200,
+        "lowPaise": 282500,
+        "previousClosePaise": 283260,
+        "volume": 5231400,
+        "asOf": "2026-01-01T00:00:00.000Z"
+      },
+      "sparkline": [
+        283000,
+        283400,
+        284100,
+        283800,
+        284510
+      ]
+    }
+  ],
+  "nextCursor": "string",
+  "disclaimer": "Prices and charts are real NSE market data, used for virtual practice only. Trades here use V Money, never real rupees. Nothing on this screen is investment advice.",
+  "disclaimerLocalized": {
+    "en": "Prices and charts are real NSE market data, used for virtual practice only. Trades here use V Money, never real rupees. Nothing on this screen is investment advice.",
+    "hi": "कीमतें और चार्ट असली NSE बाज़ार डेटा हैं, सिर्फ़ वर्चुअल अभ्यास के लिए इस्तेमाल होते हैं। यहाँ ट्रेड V Money से होते हैं, असली रुपयों से नहीं। इस स्क्रीन पर कुछ भी निवेश सलाह नहीं है।",
+    "hx": "Prices aur charts real NSE market data hain, sirf virtual practice ke liye. Yahaan trades V Money se hote hain, real rupees se nahi. Is screen par kuch bhi investment advice nahi hai."
+  }
+}
+```
+
+- **400** — q shorter than 2 characters, or an invalid cursor/limit
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_FAILED",
+    "message": "Request validation failed"
   }
 }
 ```
@@ -2990,6 +3093,7 @@ Instrument fundamentals (sector, about, tip, market cap, P/E), a live quote, and
     ],
     "lotSize": 1,
     "halted": true,
+    "logoUrl": "https://assets.parqet.com/logos/symbol/RELIANCE.NS",
     "quote": {
       "pricePaise": 284510,
       "changePaise": 1250,
@@ -3264,6 +3368,7 @@ The caller's own saved instrument list, oldest-added first, in the same per-item
       ],
       "lotSize": 1,
       "halted": true,
+      "logoUrl": "https://assets.parqet.com/logos/symbol/RELIANCE.NS",
       "quote": {
         "pricePaise": 284510,
         "changePaise": 1250,
@@ -3357,6 +3462,7 @@ Idempotent - adding a symbol already in the watchlist returns the current list w
         ],
         "lotSize": 1,
         "halted": true,
+        "logoUrl": "https://assets.parqet.com/logos/symbol/RELIANCE.NS",
         "quote": {
           "pricePaise": 284510,
           "changePaise": 1250,
@@ -3479,6 +3585,7 @@ Idempotent - removing a symbol that isn't currently in the watchlist (or was nev
         ],
         "lotSize": 1,
         "halted": true,
+        "logoUrl": "https://assets.parqet.com/logos/symbol/RELIANCE.NS",
         "quote": {
           "pricePaise": 284510,
           "changePaise": 1250,
