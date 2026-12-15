@@ -87,6 +87,7 @@ import "../src/app/api/v1/arena/cheers/route";
 import "../src/app/api/v1/me/arena/cheers/route";
 import "../src/app/api/v1/arena/chips/route";
 import "../src/app/api/v1/me/arena/chips/route";
+import "../src/app/api/v1/me/arena/contests/route";
 import "../src/app/api/v1/users/[userId]/public-profile/route";
 import "../src/app/api/v1/arena/competitions/current/route";
 import "../src/app/api/v1/arena/competitions/current/enter/route";
@@ -117,7 +118,7 @@ const document = generator.generateDocument({
   openapi: "3.1.0",
   info: {
     title: "Finlamma API",
-    version: "2.19.0",
+    version: "2.20.0",
     description:
       "REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints.",
   },

@@ -2,6 +2,24 @@
 
 Plain-English record of what changed in `openapi/openapi.json`, published via `/publish-contract`.
 
+## 2026-12-15 — v2.20.0
+
+Learner profile's joined-contests list (profile-contests, owner-approved). Minor bump: 1 new
+endpoint, no fields changed on any existing endpoint, no endpoint removed. Branch
+`profile-contests`.
+
+**New: `GET /api/v1/me/arena/contests`** - every Trade-tab contest (`GET /arena/competitions`)
+the caller has joined, newest-joined first, cursor-paginated (max 20/page). Legacy sandbox
+competitions are never included. Per row: contest id/name, instrument (symbol, name, logoUrl),
+criterion, window start/end, status (`active`/`upcoming`/`ended`), participants count, the
+caller's own rank (live for an active contest, the final settled rank for an ended one - null
+until that entry qualifies), `qualified`, the caller's own metric value (same units as the
+contest's leaderboard), and, once the contest is settled, the caller's own prize (VM, XP,
+badge) if any - `null` before settlement, and `null` after settlement if no prize band was
+reached. Reuses the exact same ranking path `GET /arena/competitions/{id}/me` already uses (60s
+live cache for an active contest, the permanent settlement snapshot for an ended one) - no new
+ranking or money logic.
+
 ## 2026-12-15 — v2.19.0
 
 Full NSE equity catalog import + search, plus a hot-symbol fix to how prices get priced for

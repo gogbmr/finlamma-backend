@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { encodeCursor } from "@/lib/http";
 import {
@@ -599,6 +599,55 @@ export async function markContestSettledWithClosingPrice(
     .where(and(eq(competitions.id, competitionId), isNull(competitions.settledAt)))
     .returning();
   return row ?? null;
+}
+
+// profile-contests: GET /me/arena/contests - every 'trade_tab' contest the
+// caller has actually JOINED (joinedAt set), newest-joined first. Scoped to
+// published trade_tab rows only - the join's own FK guarantees the entry's
+// competition still exists, and the model/status filters keep a legacy
+// 'sandbox' entry (which never sets joinedAt anyway, so isNotNull already
+// excludes it) or a since-unpublished row out, same as every other contest
+// read in this file. Same limit+1/cursor-on-(joinedAt,id) idiom as
+// listCompetitionTradesForEntryPage above.
+export type JoinedContestCursor = { joinedAt: string; entryId: string };
+
+export async function listJoinedContestsForUserPage(
+  userId: string,
+  opts: { limit: number; cursor: JoinedContestCursor | null },
+): Promise<{ data: Array<{ competition: CompetitionRow; entry: CompetitionEntryRow }>; nextCursor: string | null }> {
+  const conditions = [
+    eq(competitionEntries.userId, userId),
+    eq(competitions.model, "trade_tab"),
+    eq(competitions.status, "published"),
+    isNotNull(competitionEntries.joinedAt),
+  ];
+  if (opts.cursor) {
+    const cursorJoinedAt = new Date(opts.cursor.joinedAt);
+    conditions.push(
+      or(
+        lt(competitionEntries.joinedAt, cursorJoinedAt),
+        and(eq(competitionEntries.joinedAt, cursorJoinedAt), lt(competitionEntries.id, opts.cursor.entryId)),
+      )!,
+    );
+  }
+
+  const rows = await db
+    .select({ competition: competitions, entry: competitionEntries })
+    .from(competitionEntries)
+    .innerJoin(competitions, eq(competitions.id, competitionEntries.competitionId))
+    .where(and(...conditions))
+    .orderBy(desc(competitionEntries.joinedAt), desc(competitionEntries.id))
+    .limit(opts.limit + 1);
+
+  const hasMore = rows.length > opts.limit;
+  const page = hasMore ? rows.slice(0, opts.limit) : rows;
+  const last = page[page.length - 1];
+  const nextCursor =
+    hasMore && last?.entry.joinedAt
+      ? encodeCursor({ joinedAt: last.entry.joinedAt.toISOString(), entryId: last.entry.id } satisfies JoinedContestCursor)
+      : null;
+
+  return { data: page, nextCursor };
 }
 
 // arena-contests Phase 2 fix: the admin Contests page's "why is this still
