@@ -1,14 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockGetInstrumentBySymbol = vi.fn();
-const mockListActiveInstruments = vi.fn();
+const mockListFeaturedActiveInstruments = vi.fn();
 const mockListMarketHolidays = vi.fn();
 const mockGetOrCreateMarketControls = vi.fn();
+const mockSearchInstrumentsPage = vi.fn();
 vi.mock("@/server/trading/repo", () => ({
   getInstrumentBySymbol: (symbol: unknown) => mockGetInstrumentBySymbol(symbol),
-  listActiveInstruments: () => mockListActiveInstruments(),
+  listFeaturedActiveInstruments: () => mockListFeaturedActiveInstruments(),
   listMarketHolidays: () => mockListMarketHolidays(),
   getOrCreateMarketControls: () => mockGetOrCreateMarketControls(),
+  searchInstrumentsPage: (query: unknown, opts: unknown) => mockSearchInstrumentsPage(query, opts),
 }));
 
 const mockGetTradingAccessStatus = vi.fn();
@@ -40,6 +42,7 @@ const {
   getMarketStatus,
   getPublicInstrumentBySymbol,
   listPublicInstruments,
+  searchPublicInstruments,
 } = await import("./service");
 
 beforeEach(() => {
@@ -85,7 +88,7 @@ function quote(overrides: Partial<Record<string, unknown>> = {}) {
 
 describe("listPublicInstruments", () => {
   it("merges each active instrument with its own live quote", async () => {
-    mockListActiveInstruments.mockResolvedValueOnce([instrumentRow()]);
+    mockListFeaturedActiveInstruments.mockResolvedValueOnce([instrumentRow()]);
     mockGetCachedQuote.mockResolvedValueOnce(quote());
 
     const result = await listPublicInstruments();
@@ -99,7 +102,7 @@ describe("listPublicInstruments", () => {
   });
 
   it("never lets one symbol's failed quote fetch break the whole list", async () => {
-    mockListActiveInstruments.mockResolvedValueOnce([
+    mockListFeaturedActiveInstruments.mockResolvedValueOnce([
       instrumentRow({ symbol: "RELIANCE" }),
       instrumentRow({ symbol: "TCS", id: "inst_2" }),
     ]);
@@ -114,7 +117,7 @@ describe("listPublicInstruments", () => {
   });
 
   it("shows quote: null (never a synthetic price) when the vendor has no data", async () => {
-    mockListActiveInstruments.mockResolvedValueOnce([instrumentRow()]);
+    mockListFeaturedActiveInstruments.mockResolvedValueOnce([instrumentRow()]);
     mockGetCachedQuote.mockResolvedValueOnce(null);
 
     const result = await listPublicInstruments();
@@ -123,7 +126,7 @@ describe("listPublicInstruments", () => {
   });
 
   it("includes a 1D-candle sparkline per instrument (app ask A4)", async () => {
-    mockListActiveInstruments.mockResolvedValueOnce([instrumentRow()]);
+    mockListFeaturedActiveInstruments.mockResolvedValueOnce([instrumentRow()]);
     mockGetCachedQuote.mockResolvedValueOnce(quote());
     mockGetCachedCandles.mockResolvedValueOnce([
       { timestamp: new Date(), openPaise: 100, highPaise: 110, lowPaise: 90, closePaise: 283000, volume: 1 },
@@ -137,13 +140,52 @@ describe("listPublicInstruments", () => {
   });
 
   it("gives an empty sparkline (never throwing) when the candle fetch fails", async () => {
-    mockListActiveInstruments.mockResolvedValueOnce([instrumentRow()]);
+    mockListFeaturedActiveInstruments.mockResolvedValueOnce([instrumentRow()]);
     mockGetCachedQuote.mockResolvedValueOnce(quote());
     mockGetCachedCandles.mockRejectedValueOnce(new Error("vendor down"));
 
     const result = await listPublicInstruments();
 
     expect(result.data[0]!.sparkline).toEqual([]);
+  });
+});
+
+describe("searchPublicInstruments", () => {
+  it("quote-enriches only the matched page's rows and encodes nextCursor", async () => {
+    mockSearchInstrumentsPage.mockResolvedValueOnce({
+      data: [instrumentRow({ symbol: "RELIANCE" })],
+      nextCursor: { rank: 0, symbol: "RELIANCE" },
+    });
+    mockGetCachedQuote.mockResolvedValueOnce(quote());
+
+    const result = await searchPublicInstruments("RELI", { limit: 20, cursor: null });
+
+    expect(mockSearchInstrumentsPage).toHaveBeenCalledWith("RELI", { limit: 20, cursor: null });
+    expect(result.data).toHaveLength(1);
+    expect(result.data[0]).toMatchObject({ symbol: "RELIANCE", quote: { pricePaise: 284510 } });
+    expect(typeof result.nextCursor).toBe("string");
+    expect(result.disclaimer).toMatch(/investment advice/i);
+  });
+
+  it("returns a null nextCursor (never a string) when there's no next page", async () => {
+    mockSearchInstrumentsPage.mockResolvedValueOnce({ data: [], nextCursor: null });
+
+    const result = await searchPublicInstruments("ZZZNOPE", { limit: 20, cursor: null });
+
+    expect(result.data).toEqual([]);
+    expect(result.nextCursor).toBeNull();
+  });
+
+  it("decodes an incoming cursor string before passing it to the repo", async () => {
+    mockSearchInstrumentsPage.mockResolvedValueOnce({ data: [], nextCursor: null });
+    const cursor = Buffer.from(JSON.stringify({ rank: 1, symbol: "TCS" })).toString("base64url");
+
+    await searchPublicInstruments("TCS", { limit: 20, cursor });
+
+    expect(mockSearchInstrumentsPage).toHaveBeenCalledWith("TCS", {
+      limit: 20,
+      cursor: { rank: 1, symbol: "TCS" },
+    });
   });
 });
 

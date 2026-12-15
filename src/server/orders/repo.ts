@@ -11,8 +11,12 @@ import { clampFillPrice, isLimitMarketable } from "./pricing";
 import type { PlaceOrderInput } from "./schemas";
 
 // trading-rules skill: "If the price is older than 60s during market hours
-// -> reject with PRICE_STALE."
-const PRICE_STALE_MS = 60_000;
+// -> reject with PRICE_STALE." Exported so
+// src/server/orders/ensure-fresh-price.ts's on-demand pre-fetch (stock-
+// catalog) judges "does this symbol already have a fresh enough price"
+// against the exact same threshold placeOrderTx itself re-checks a moment
+// later - one constant, never two numbers that could drift apart.
+export const PRICE_STALE_MS = 60_000;
 
 export type OrderRow = typeof orders.$inferSelect;
 

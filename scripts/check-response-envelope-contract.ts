@@ -19,12 +19,12 @@
 // response bodies, so they're out of scope here.
 //
 // Classification is by which response-sending call appears in a handler's
-// return statement: ok()/okList()/okWithDisclaimer()/created() (src/lib/
-// http.ts) always wrap in { data: ... } (+ nextCursor/disclaimer for the
-// list/disclaimer variants) at runtime; a bare NextResponse.json(x) does
-// not. If a handler uses some other pattern entirely, this reports it as
-// UNKNOWN rather than guessing - that needs a human look, not a silent
-// pass.
+// return statement: ok()/okList()/okWithDisclaimer()/okListWithDisclaimer()/
+// created() (src/lib/http.ts) always wrap in { data: ... } (+ nextCursor/
+// disclaimer for the list/disclaimer variants) at runtime; a bare
+// NextResponse.json(x) does not. If a handler uses some other pattern
+// entirely, this reports it as UNKNOWN rather than guessing - that needs a
+// human look, not a silent pass.
 //
 // Suppress a specific false positive with a same-line or line-above
 // comment: // response-envelope-contract-ok: <reason>
@@ -127,7 +127,7 @@ function extractHandlerBlocks(text: string): Map<string, string> {
 }
 
 function classifyHandler(block: string): Classification {
-  const wrapped = /return\s+(ok|okList|okWithDisclaimer|created)\s*\(/.test(block);
+  const wrapped = /return\s+(ok|okList|okWithDisclaimer|okListWithDisclaimer|created)\s*\(/.test(block);
   const flat = /return\s+NextResponse\.json\s*\(/.test(block);
   if (wrapped && !flat) return "WRAPPED";
   if (flat && !wrapped) return "FLAT";
@@ -213,7 +213,7 @@ export function findEnvelopeContractFindings(): Finding[] {
           method,
           path: p,
           reason:
-            "could not classify the handler's response as wrapped (ok/okList/okWithDisclaimer/created) " +
+            "could not classify the handler's response as wrapped (ok/okList/okWithDisclaimer/okListWithDisclaimer/created) " +
             "or flat (NextResponse.json) - uses some other pattern, or mixes both across early returns",
         });
       } else if (hasData && classification === "FLAT") {

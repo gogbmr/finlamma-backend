@@ -1,9 +1,12 @@
+import { decodeCursor, encodeCursor } from "@/lib/http";
 import { AppError } from "@/lib/errors";
 import {
   listMarketHolidays,
   getOrCreateMarketControls,
-  listActiveInstruments,
+  listFeaturedActiveInstruments,
   getInstrumentBySymbol,
+  searchInstrumentsPage,
+  type InstrumentSearchCursor,
 } from "@/server/trading/repo";
 import { getTradingAccessStatus } from "@/server/worlds/service";
 import { assertRangeAllowedForInterval } from "./chart-candles";
@@ -31,10 +34,11 @@ type EnrichableInstrument = {
   symbol: string;
   exchange: string;
   name: string;
-  sector: string;
+  sector: string | null;
   tags: string[];
   lotSize: number;
   halted: boolean;
+  logoUrl: string | null;
 };
 
 // Shared by listPublicInstruments below and watchlist-update's
@@ -69,6 +73,7 @@ export async function enrichInstrumentsWithQuotes(instruments: EnrichableInstrum
       tags: instrument.tags,
       lotSize: instrument.lotSize,
       halted: instrument.halted,
+      logoUrl: instrument.logoUrl,
       quote: quoteResult?.status === "fulfilled" ? shapeQuote(quoteResult.value) : null,
       sparkline:
         candleResult?.status === "fulfilled" ? candleResult.value.map((c) => c.closePaise) : [],
@@ -76,12 +81,30 @@ export async function enrichInstrumentsWithQuotes(instruments: EnrichableInstrum
   });
 }
 
-// TR-02/08 (Explore mode) - every active instrument with its live quote
-// merged in.
+// TR-02/08 (Explore mode) - every active, FEATURED instrument with its live
+// quote merged in (stock-catalog: no longer every active instrument - the
+// full imported catalog can be ~2000 rows, and this list must never grow to
+// that size; GET /trade/instruments/search covers the rest).
 export async function listPublicInstruments() {
-  const instruments = await listActiveInstruments();
+  const instruments = await listFeaturedActiveInstruments();
   return {
     data: await enrichInstrumentsWithQuotes(instruments),
+    disclaimer: TRADING_DISCLAIMER,
+    disclaimerLocalized: TRADING_DISCLAIMER_LOCALIZED,
+  };
+}
+
+// GET /trade/instruments/search (stock-catalog) - searches the full
+// imported catalog by symbol or name, quote-enriched only for this page's
+// own rows (never the whole matching set) - the same per-row shape as
+// listPublicInstruments above, just for a search result page instead of
+// the featured list.
+export async function searchPublicInstruments(query: string, opts: { limit: number; cursor: string | null }) {
+  const decodedCursor = decodeCursor<InstrumentSearchCursor>(opts.cursor);
+  const { data, nextCursor } = await searchInstrumentsPage(query, { limit: opts.limit, cursor: decodedCursor });
+  return {
+    data: await enrichInstrumentsWithQuotes(data),
+    nextCursor: nextCursor ? encodeCursor(nextCursor) : null,
     disclaimer: TRADING_DISCLAIMER,
     disclaimerLocalized: TRADING_DISCLAIMER_LOCALIZED,
   };
@@ -107,6 +130,7 @@ export async function getPublicInstrumentBySymbol(symbol: string) {
       tags: instrument.tags,
       lotSize: instrument.lotSize,
       halted: instrument.halted,
+      logoUrl: instrument.logoUrl,
       about: instrument.about,
       tip: instrument.tip,
       mcap: instrument.mcap,

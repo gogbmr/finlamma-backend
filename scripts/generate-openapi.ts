@@ -46,6 +46,7 @@ import "../src/app/api/v1/me/wallet/route";
 import "../src/app/api/v1/me/wallet/history/route";
 import "../src/app/api/v1/me/report-card/route";
 import "../src/app/api/v1/trade/instruments/route";
+import "../src/app/api/v1/trade/instruments/search/route";
 import "../src/app/api/v1/trade/instruments/[symbol]/route";
 import "../src/app/api/v1/trade/instruments/[symbol]/candles/route";
 import "../src/app/api/v1/trade/instruments/[symbol]/chart-candles/route";
@@ -116,7 +117,7 @@ const document = generator.generateDocument({
   openapi: "3.1.0",
   info: {
     title: "Finlamma API",
-    version: "2.18.0",
+    version: "2.19.0",
     description:
       "REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints.",
   },

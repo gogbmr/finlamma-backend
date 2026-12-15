@@ -2,6 +2,37 @@
 
 Plain-English record of what changed in `openapi/openapi.json`, published via `/publish-contract`.
 
+## 2026-12-15 — v2.19.0
+
+Full NSE equity catalog import + search, plus a hot-symbol fix to how prices get priced for
+cold symbols (stock-catalog, founder-approved). Minor bump: 1 new endpoint, 1 new response
+field, and 3 existing fields widened to nullable - no endpoint removed, no field made more
+restrictive. Branch `stock-catalog`.
+
+**New: `GET /api/v1/trade/instruments/search`** - searches the full ~2444-symbol imported NSE
+catalog by symbol or company name (min 2 characters), case-insensitive, ranked so a
+symbol-prefix match sorts ahead of a name-only match, then alphabetically. Cursor-paginated,
+max 20 results/page, quote-enriched only for that page's own rows. Same auth as `GET
+/trade/instruments` (signed in, onboarding/legal complete).
+
+**`GET /api/v1/trade/instruments` is unchanged in scope** - it still returns only the
+curated/featured ~50-stock list, same as before this release; it will never grow with the
+catalog. The new search endpoint is what surfaces the other ~2400 auto-imported stocks.
+
+**New field `logoUrl`** (nullable string) on every instrument-shaped response - `GET
+/trade/instruments`, `GET /trade/instruments/{symbol}`, `GET /trade/instruments/search`, `GET
+/trade/watchlist`. Null for a stock with no logo found (currently ~58% of the catalog, mostly
+small caps, plus 3 of the 50 curated stocks) - the app should fall back to initials, never
+assume this is always present.
+
+**Existing fields widened to nullable - please null-check these**: `sector` (on `GET
+/trade/instruments` and `GET /trade/instruments/{symbol}`) and `about`/`tip` (on `GET
+/trade/instruments/{symbol}`) are now `string | null` / `object | null` instead of always a
+value. This is null for most auto-imported stocks (NSE's own public catalog carries no sector
+field at all, and no staff-written about/tip copy exists for them) - never null for any of the
+original curated 50. The app should treat null as "this section doesn't apply to this stock,"
+not a loading or error state.
+
 ## 2026-12-14 — v2.18.0
 
 Per-user trading-access control (admin) plus a TradingView-style full chart (trading-control-

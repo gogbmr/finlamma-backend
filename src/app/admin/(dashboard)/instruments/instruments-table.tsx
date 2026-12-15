@@ -44,7 +44,8 @@ export type InstrumentTableRow = {
   id: string;
   symbol: string;
   name: string;
-  sector: string;
+  // stock-catalog: nullable - an auto-imported stock has no sector.
+  sector: string | null;
   active: boolean;
   halted: boolean;
 };

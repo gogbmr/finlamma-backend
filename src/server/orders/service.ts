@@ -5,6 +5,7 @@ import { decodeCursor, type requestMeta } from "@/lib/http";
 import { checkRateLimit, TRADE_ORDER_RATE_LIMIT } from "@/lib/redis";
 import { getInstrumentById, getInstrumentBySymbol } from "@/server/trading/repo";
 import { isTradingUnlocked } from "@/server/worlds/service";
+import { ensureFreshRelayPrice } from "./ensure-fresh-price";
 import {
   cancelOrderTx,
   listOrdersForUserPage,
@@ -142,7 +143,16 @@ export async function placeOrder(
     throw new AppError("FORBIDDEN", "Trading is locked until you clear more worlds");
   }
 
-  const result = await placeOrderTx(user.id, instrument, input, idempotencyKey);
+  // stock-catalog: a symbol outside the "hot" set (not watchlisted, held,
+  // open-ordered, contest-linked or featured) has no relay price kept warm
+  // - this backfills one, outside the transaction below, before
+  // placeOrderTx re-reads Redis and applies its own unchanged 60s
+  // staleness check. A no-op for an already-hot/already-fresh symbol, or
+  // outside market hours - see ensure-fresh-price.ts's own comment.
+  const now = new Date();
+  await ensureFreshRelayPrice(instrument.symbol, instrument.exchange, now);
+
+  const result = await placeOrderTx(user.id, instrument, input, idempotencyKey, now);
 
   switch (result.status) {
     case "idempotency_conflict":

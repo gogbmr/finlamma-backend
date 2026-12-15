@@ -233,6 +233,7 @@ async function seed() {
         about: inst.about,
         tip: inst.tip,
         tags: inst.tags,
+        featured: true,
       })
       .onConflictDoNothing({ target: instruments.symbol });
   }

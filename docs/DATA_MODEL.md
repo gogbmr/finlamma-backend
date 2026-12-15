@@ -277,6 +277,18 @@ skill for the full idempotency/reversal design)
   Phase 4's trading domain to call; quotes/charts/instrument list stay visible to everyone
   regardless ("explore mode"); no starting balance or unlock grant is ever issued (see
   `docs/ECONOMY.md`). Orders are whole-share only.
+  **SUPERSEDED 15 Dec 2026 (stock-catalog, founder-approved): the line above describing
+  `sector`/`about`/`tip` as always-present no longer fully holds.** `instruments` gained
+  `featured` (boolean, default false) and a nullable `logo_url`; `sector`/`about`/`tip` are now
+  nullable. The table holds the full NSE EQ-series universe (~2444 symbols,
+  `scripts/import-nse-equities.ts`, verified against Yahoo .NS quotes), not just the original 50
+  curated large caps - `featured = true` marks that curated 50 (plus any staff later hand-curate),
+  which is the only set `GET /trade/instruments` (Explore mode's home list) returns; a new `GET
+  /trade/instruments/search` covers the rest. An auto-imported row has `sector`/`about`/`tip: null`
+  (NSE's own public list carries no sector field, and no staff copy exists) and `logo_url` either a
+  best-effort hotlinked logo or `null` (app shows initials) - see `docs/ARCHITECTURE.md` D85 and
+  `docs/ROADMAP.md`'s pre-launch checklist (logo hotlinking is dev-only, must be cached into our
+  own storage before launch).
   **SUPERSEDED 14 Dec 2026 (watchlist-update, owner-approved - see `docs/FEATURE_MAP.md` Trade +
   Ops console item 10): the line below no longer holds** - ~~No per-user watchlist table —
   "Watchlist" in the app is simply the full active `instruments` list (matches the prototype,

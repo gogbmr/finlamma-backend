@@ -30,6 +30,15 @@ vi.mock("./repo", () => ({
   cancelOrderTx: (userId: unknown, orderId: unknown) => mockCancelOrderTx(userId, orderId),
 }));
 
+// stock-catalog: placeOrder's pre-placeOrderTx on-demand price backfill -
+// tested on its own in ensure-fresh-price.test.ts, mocked here as a no-op
+// so this file stays about placeOrder's own status-to-AppError mapping.
+const mockEnsureFreshRelayPrice = vi.fn();
+vi.mock("./ensure-fresh-price", () => ({
+  ensureFreshRelayPrice: (symbol: unknown, exchange: unknown, now: unknown) =>
+    mockEnsureFreshRelayPrice(symbol, exchange, now),
+}));
+
 const mockLogActivity = vi.fn();
 vi.mock("@/lib/activity-log", () => ({
   logActivity: (input: unknown) => mockLogActivity(input),

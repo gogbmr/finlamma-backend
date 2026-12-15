@@ -5,7 +5,7 @@ import { recordDevLiveProviderFetch } from "@/server/market/dev-live-status";
 import { isMarketOpen } from "@/server/market/hours";
 import { getMarketDataProvider, getMarketDataProviderKind } from "@/server/market/provider";
 import type { RelayPrice } from "@/server/trading/relay-price";
-import { listActiveInstruments, listMarketHolidays } from "@/server/trading/repo";
+import { listHotInstruments, listMarketHolidays } from "@/server/trading/repo";
 
 // D40's own TTL recommendation for the relay's writes (EX 120, double the
 // 60s PRICE_STALE window) - unchanged, this job follows the exact same
@@ -22,8 +22,17 @@ function relayPriceKey(symbol: string, exchange: string): string {
 // so the actual logic lives in this plain, independently testable
 // function, same as how matchOpenLimitOrderTx/isMarketOpen are each tested
 // on their own rather than through limitOrderMatchingJob's cron wrapper.
+// stock-catalog: sweeps only the "hot" symbol set (listHotInstruments -
+// watchlists ∪ open holdings ∪ open limit orders ∪ live/upcoming contest
+// instruments ∪ featured), never every active instrument - the imported
+// NSE catalog can be ~2000 rows, and sweeping all of them every tick would
+// both overrun Yahoo's unofficial endpoint and defeat the point of "dev-
+// only, founder + a few testers" scale. A non-hot symbol still gets a
+// fresh price at order time via placeOrderTx's own on-demand fetch
+// (src/server/orders/service.ts) - this job is purely a pre-warm for the
+// symbols likely to be traded imminently, not the only price source.
 export async function fetchAndWriteOneTick(): Promise<{ written: number; failed: number }> {
-  const instruments = await listActiveInstruments();
+  const instruments = await listHotInstruments();
   const provider = getMarketDataProvider();
 
   // Concurrent HTTP calls to Yahoo + Redis writes, zero DB queries inside

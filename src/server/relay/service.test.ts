@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-const mockListActiveInstruments = vi.fn();
+const mockListHotInstruments = vi.fn();
 const mockGetOrCreateMarketControls = vi.fn();
 const mockListMarketHolidays = vi.fn();
 vi.mock("@/server/trading/repo", () => ({
-  listActiveInstruments: () => mockListActiveInstruments(),
+  listHotInstruments: () => mockListHotInstruments(),
   getOrCreateMarketControls: () => mockGetOrCreateMarketControls(),
   listMarketHolidays: () => mockListMarketHolidays(),
 }));
@@ -13,7 +13,7 @@ const { getRelayConfig } = await import("./service");
 
 describe("getRelayConfig", () => {
   it("shapes instruments, feed mode, halt state and holidays for the relay", async () => {
-    mockListActiveInstruments.mockResolvedValueOnce([
+    mockListHotInstruments.mockResolvedValueOnce([
       { symbol: "RELIANCE", exchange: "NSE", halted: false, name: "Reliance", about: {}, tip: {} },
       { symbol: "SBIN", exchange: "NSE", halted: true, name: "SBI", about: {}, tip: {} },
     ]);
@@ -38,7 +38,7 @@ describe("getRelayConfig", () => {
   });
 
   it("never leaks internal instrument fields (about/tip/mcap/pe/id) to the relay", async () => {
-    mockListActiveInstruments.mockResolvedValueOnce([
+    mockListHotInstruments.mockResolvedValueOnce([
       {
         symbol: "RELIANCE",
         exchange: "NSE",

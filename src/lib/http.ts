@@ -33,6 +33,22 @@ export function okWithDisclaimer<T>(
   );
 }
 
+// stock-catalog: the cursor-paginated counterpart to okWithDisclaimer
+// above, for a list endpoint that also carries real prices (GET
+// /trade/instruments/search) - same disclaimer fields, `data`/`nextCursor`
+// shaped exactly like okList.
+export function okListWithDisclaimer<T>(
+  data: T[],
+  nextCursor: string | null,
+  disclaimer: string,
+  disclaimerLocalized?: { en: string; hi: string; hx: string },
+) {
+  return NextResponse.json(
+    { data, nextCursor, disclaimer, ...(disclaimerLocalized ? { disclaimerLocalized } : {}) },
+    { status: 200 },
+  );
+}
+
 export function fail(error: AppError) {
   return NextResponse.json(
     {
