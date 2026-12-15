@@ -22,7 +22,9 @@ import { cn } from "@/lib/cn";
 import { MAX_HALT_REASON_LENGTH } from "@/server/trading/schemas";
 import { setSymbolHaltedAction } from "./actions";
 
-type SymbolRow = { id: string; symbol: string; sector: string; halted: boolean };
+// stock-catalog: sector is nullable - an auto-imported stock has none
+// (NSE's own catalog carries no sector/industry field).
+type SymbolRow = { id: string; symbol: string; sector: string | null; halted: boolean };
 
 export function SymbolMasterTable({ rows }: { rows: SymbolRow[] }) {
   const [isPending, startTransition] = useTransition();

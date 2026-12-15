@@ -498,6 +498,13 @@
       "when": 1797312872438,
       "tag": "0070_amazing_sunspot",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1797314644239,
+      "tag": "0071_volatile_sunspot",
+      "breakpoints": true
     }
   ]
 }

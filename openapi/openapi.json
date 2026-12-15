@@ -10650,7 +10650,10 @@
                             "example": "Reliance Industries Ltd"
                           },
                           "sector": {
-                            "type": "string",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "example": "Oil, Gas & Conglomerate"
                           },
                           "tags": {
@@ -10669,6 +10672,14 @@
                           },
                           "halted": {
                             "type": "boolean"
+                          },
+                          "logoUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "uri",
+                            "example": "https://assets.parqet.com/logos/symbol/RELIANCE.NS"
                           },
                           "quote": {
                             "type": [
@@ -10751,6 +10762,7 @@
                           "tags",
                           "lotSize",
                           "halted",
+                          "logoUrl",
                           "quote",
                           "sparkline"
                         ]
@@ -10876,7 +10888,10 @@
                           "example": "Reliance Industries Ltd"
                         },
                         "sector": {
-                          "type": "string",
+                          "type": [
+                            "string",
+                            "null"
+                          ],
                           "example": "Oil, Gas & Conglomerate"
                         },
                         "tags": {
@@ -10895,6 +10910,14 @@
                         },
                         "halted": {
                           "type": "boolean"
+                        },
+                        "logoUrl": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "uri",
+                          "example": "https://assets.parqet.com/logos/symbol/RELIANCE.NS"
                         },
                         "quote": {
                           "type": [
@@ -10955,7 +10978,10 @@
                           ]
                         },
                         "about": {
-                          "type": "object",
+                          "type": [
+                            "object",
+                            "null"
+                          ],
                           "properties": {
                             "en": {
                               "type": "string"
@@ -10974,7 +11000,10 @@
                           ]
                         },
                         "tip": {
-                          "type": "object",
+                          "type": [
+                            "object",
+                            "null"
+                          ],
                           "properties": {
                             "en": {
                               "type": "string"
@@ -11016,6 +11045,7 @@
                         "tags",
                         "lotSize",
                         "halted",
+                        "logoUrl",
                         "quote",
                         "about",
                         "tip",
@@ -11581,7 +11611,10 @@
                             "example": "Reliance Industries Ltd"
                           },
                           "sector": {
-                            "type": "string",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "example": "Oil, Gas & Conglomerate"
                           },
                           "tags": {
@@ -11600,6 +11633,14 @@
                           },
                           "halted": {
                             "type": "boolean"
+                          },
+                          "logoUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "uri",
+                            "example": "https://assets.parqet.com/logos/symbol/RELIANCE.NS"
                           },
                           "quote": {
                             "type": [
@@ -11682,6 +11723,7 @@
                           "tags",
                           "lotSize",
                           "halted",
+                          "logoUrl",
                           "quote",
                           "sparkline"
                         ]
@@ -11822,7 +11864,10 @@
                                 "example": "Reliance Industries Ltd"
                               },
                               "sector": {
-                                "type": "string",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
                                 "example": "Oil, Gas & Conglomerate"
                               },
                               "tags": {
@@ -11841,6 +11886,14 @@
                               },
                               "halted": {
                                 "type": "boolean"
+                              },
+                              "logoUrl": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "uri",
+                                "example": "https://assets.parqet.com/logos/symbol/RELIANCE.NS"
                               },
                               "quote": {
                                 "type": [
@@ -11923,6 +11976,7 @@
                               "tags",
                               "lotSize",
                               "halted",
+                              "logoUrl",
                               "quote",
                               "sparkline"
                             ]
@@ -12112,7 +12166,10 @@
                                 "example": "Reliance Industries Ltd"
                               },
                               "sector": {
-                                "type": "string",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
                                 "example": "Oil, Gas & Conglomerate"
                               },
                               "tags": {
@@ -12131,6 +12188,14 @@
                               },
                               "halted": {
                                 "type": "boolean"
+                              },
+                              "logoUrl": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "uri",
+                                "example": "https://assets.parqet.com/logos/symbol/RELIANCE.NS"
                               },
                               "quote": {
                                 "type": [
@@ -12213,6 +12278,7 @@
                               "tags",
                               "lotSize",
                               "halted",
+                              "logoUrl",
                               "quote",
                               "sparkline"
                             ]

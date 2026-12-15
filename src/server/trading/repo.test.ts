@@ -80,7 +80,7 @@ describe("updateInstrumentRow", () => {
       id: created.id,
       exchange: created.exchange,
       name: "Updated Name",
-      sector: created.sector,
+      sector: created.sector!,
       about: created.about!,
       tip: created.tip!,
       tags: created.tags,

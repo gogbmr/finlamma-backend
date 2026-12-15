@@ -56,10 +56,18 @@ const InstrumentPublicSchema = z.object({
   symbol: z.string().openapi({ example: "RELIANCE" }),
   exchange: z.string().openapi({ example: "NSE" }),
   name: z.string().openapi({ example: "Reliance Industries Ltd" }),
-  sector: z.string().openapi({ example: "Oil, Gas & Conglomerate" }),
+  // stock-catalog: null for an auto-imported stock - NSE's own public
+  // EQUITY_L.csv carries no sector/industry field at all (see
+  // scripts/import-nse-equities.ts), unlike the curated set's admin-entered
+  // sector.
+  sector: z.string().nullable().openapi({ example: "Oil, Gas & Conglomerate" }),
   tags: z.array(z.string()).openapi({ example: ["NIFTY 50", "Large cap"] }),
   lotSize: z.number().int().openapi({ example: 1 }),
   halted: z.boolean(),
+  // stock-catalog: null when no logo was found at import time (or storage
+  // isn't configured) - the app shows initials. See import script's own
+  // comment for the source and its hit-rate caveat.
+  logoUrl: z.string().url().nullable().openapi({ example: "https://assets.parqet.com/logos/symbol/RELIANCE.NS" }),
   quote: QuoteSchema.nullable(),
 });
 
@@ -99,8 +107,11 @@ export const InstrumentListResponseSchema = z.object({
 });
 
 const InstrumentDetailSchema = InstrumentPublicSchema.extend({
-  about: LocalizedTextSchema,
-  tip: LocalizedTextSchema,
+  // stock-catalog: both null for an auto-imported stock with no
+  // staff-written copy - the app should simply omit the About/Tip sections
+  // rather than show an empty state.
+  about: LocalizedTextSchema.nullable(),
+  tip: LocalizedTextSchema.nullable(),
   mcap: z.number().int().nullable().openapi({ description: "Whole rupees.", example: 1925000000000 }),
   pe: z.number().nullable().openapi({ example: 24.3 }),
 });

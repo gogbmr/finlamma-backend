@@ -22,7 +22,12 @@ const InstrumentFieldsSchema = z.object({
   symbol: InstrumentSymbolSchema,
   exchange: z.string().min(1).default("NSE"),
   name: z.string().min(1),
-  sector: z.string().min(1),
+  // stock-catalog: no longer min(1) - an auto-imported stock has no sector
+  // (NSE's own catalog carries none), and the admin edit form defaults a
+  // null sector to "" the same way it already does for about/tip, so
+  // saving other fields on an imported stock without filling this in must
+  // not fail validation.
+  sector: z.string(),
   about: LocalizedTextSchema,
   tip: LocalizedTextSchema,
   tags: z.array(z.string().min(1)).default([]),

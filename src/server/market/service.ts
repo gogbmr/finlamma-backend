@@ -31,10 +31,11 @@ type EnrichableInstrument = {
   symbol: string;
   exchange: string;
   name: string;
-  sector: string;
+  sector: string | null;
   tags: string[];
   lotSize: number;
   halted: boolean;
+  logoUrl: string | null;
 };
 
 // Shared by listPublicInstruments below and watchlist-update's
@@ -69,6 +70,7 @@ export async function enrichInstrumentsWithQuotes(instruments: EnrichableInstrum
       tags: instrument.tags,
       lotSize: instrument.lotSize,
       halted: instrument.halted,
+      logoUrl: instrument.logoUrl,
       quote: quoteResult?.status === "fulfilled" ? shapeQuote(quoteResult.value) : null,
       sparkline:
         candleResult?.status === "fulfilled" ? candleResult.value.map((c) => c.closePaise) : [],
@@ -109,6 +111,7 @@ export async function getPublicInstrumentBySymbol(symbol: string) {
       tags: instrument.tags,
       lotSize: instrument.lotSize,
       halted: instrument.halted,
+      logoUrl: instrument.logoUrl,
       about: instrument.about,
       tip: instrument.tip,
       mcap: instrument.mcap,

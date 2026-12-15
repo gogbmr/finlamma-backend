@@ -20,7 +20,9 @@ type InstrumentRow = {
   symbol: string;
   exchange: string;
   name: string;
-  sector: string;
+  // stock-catalog: nullable - NSE's own public equity list carries no
+  // sector/industry field, so an auto-imported stock has none.
+  sector: string | null;
   // stock-catalog: nullable now - an auto-imported (never staff-curated)
   // stock has neither. The edit form below defaults a null value to
   // EMPTY_LOCALIZED, same as the New Instrument form's own baseline - a
@@ -314,7 +316,7 @@ function InstrumentForm({
 }) {
   const [isPending, startTransition] = useTransition();
   const [name, setName] = useState(instrument.name);
-  const [sector, setSector] = useState(instrument.sector);
+  const [sector, setSector] = useState(instrument.sector ?? "");
   const [tags, setTags] = useState(instrument.tags.join(", "));
   const [lotSize, setLotSize] = useState(String(instrument.lotSize));
   const [mcap, setMcap] = useState(instrument.mcap === null ? "" : String(instrument.mcap));
