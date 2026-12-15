@@ -2,7 +2,7 @@ import { AppError } from "@/lib/errors";
 import {
   listMarketHolidays,
   getOrCreateMarketControls,
-  listActiveInstruments,
+  listFeaturedActiveInstruments,
   getInstrumentBySymbol,
 } from "@/server/trading/repo";
 import { getTradingAccessStatus } from "@/server/worlds/service";
@@ -76,10 +76,12 @@ export async function enrichInstrumentsWithQuotes(instruments: EnrichableInstrum
   });
 }
 
-// TR-02/08 (Explore mode) - every active instrument with its live quote
-// merged in.
+// TR-02/08 (Explore mode) - every active, FEATURED instrument with its live
+// quote merged in (stock-catalog: no longer every active instrument - the
+// full imported catalog can be ~2000 rows, and this list must never grow to
+// that size; GET /trade/instruments/search covers the rest).
 export async function listPublicInstruments() {
-  const instruments = await listActiveInstruments();
+  const instruments = await listFeaturedActiveInstruments();
   return {
     data: await enrichInstrumentsWithQuotes(instruments),
     disclaimer: TRADING_DISCLAIMER,

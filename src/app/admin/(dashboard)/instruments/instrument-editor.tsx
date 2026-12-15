@@ -21,8 +21,13 @@ type InstrumentRow = {
   exchange: string;
   name: string;
   sector: string;
-  about: LocalizedText;
-  tip: LocalizedText;
+  // stock-catalog: nullable now - an auto-imported (never staff-curated)
+  // stock has neither. The edit form below defaults a null value to
+  // EMPTY_LOCALIZED, same as the New Instrument form's own baseline - a
+  // staff member can "promote" an imported stock to curated simply by
+  // filling these in and saving.
+  about: LocalizedText | null;
+  tip: LocalizedText | null;
   tags: string[];
   mcap: number | null;
   pe: number | null;
@@ -315,8 +320,8 @@ function InstrumentForm({
   const [mcap, setMcap] = useState(instrument.mcap === null ? "" : String(instrument.mcap));
   const [pe, setPe] = useState(instrument.pe === null ? "" : String(instrument.pe));
   const [active, setActive] = useState(instrument.active);
-  const [about, setAbout] = useState<LocalizedText>(instrument.about);
-  const [tip, setTip] = useState<LocalizedText>(instrument.tip);
+  const [about, setAbout] = useState<LocalizedText>(instrument.about ?? EMPTY_LOCALIZED);
+  const [tip, setTip] = useState<LocalizedText>(instrument.tip ?? EMPTY_LOCALIZED);
 
   // Unlike the New*Form create flows, a successful save here never resets
   // these fields (they keep the just-saved values) - safe to just mark

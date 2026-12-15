@@ -1,12 +1,16 @@
-import { asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, or } from "drizzle-orm";
 import { db } from "@/db/client";
 import {
+  competitions,
   feedModeEnum,
+  holdings,
   instruments,
   marketHolidays,
   marketControls,
   MARKET_CONTROLS_SINGLETON_ID,
+  orders,
   userTradingAccess,
+  watchlistItems,
   type tradingAccessModeEnum,
 } from "@/db/schema";
 import type {
@@ -34,6 +38,71 @@ export async function listAllInstruments() {
 
 export async function listActiveInstruments() {
   return db.select().from(instruments).where(eq(instruments.active, true)).orderBy(asc(instruments.symbol));
+}
+
+// stock-catalog: GET /trade/instruments (home Explore-mode list) now shows
+// only the curated/featured set, never the full ~2000-symbol imported
+// catalog - `GET /trade/instruments/search` is what surfaces the rest.
+export async function listFeaturedActiveInstruments() {
+  return db
+    .select()
+    .from(instruments)
+    .where(and(eq(instruments.active, true), eq(instruments.featured, true)))
+    .orderBy(asc(instruments.symbol));
+}
+
+// stock-catalog: the set of instrument ids worth a live price feed - union
+// of every user's watchlist, every open holding, every open limit order,
+// every published contest instrument whose window hasn't ended, and the
+// curated/featured set. Backs listHotInstruments below (the dev-live price
+// sweep's and the relay config's symbol list) - this is what keeps that
+// list from growing to the full imported catalog's size as the catalog
+// grows, per docs/ARCHITECTURE.md D40's relay-config contract and the
+// dev-live sweep's own scaling limit. Five sequential queries (never a bare
+// Promise.all - rule 15), since this runs on a cron/config path, not a
+// per-request one, so there's no latency reason to parallelize it.
+async function listHotInstrumentIds(): Promise<Set<string>> {
+  const ids = new Set<string>();
+
+  const watchlistRows = await db.selectDistinct({ instrumentId: watchlistItems.instrumentId }).from(watchlistItems);
+  for (const row of watchlistRows) ids.add(row.instrumentId);
+
+  const holdingRows = await db
+    .selectDistinct({ instrumentId: holdings.instrumentId })
+    .from(holdings)
+    .where(gt(holdings.qty, 0));
+  for (const row of holdingRows) ids.add(row.instrumentId);
+
+  const orderRows = await db
+    .selectDistinct({ instrumentId: orders.instrumentId })
+    .from(orders)
+    .where(eq(orders.status, "open"));
+  for (const row of orderRows) ids.add(row.instrumentId);
+
+  const contestRows = await db
+    .selectDistinct({ instrumentId: competitions.instrumentId })
+    .from(competitions)
+    .where(and(eq(competitions.status, "published"), gte(competitions.windowEnd, new Date())));
+  for (const row of contestRows) ids.add(row.instrumentId);
+
+  return ids;
+}
+
+export async function listHotInstruments() {
+  const hotIds = await listHotInstrumentIds();
+  const hotIdsArray = [...hotIds];
+
+  if (hotIdsArray.length === 0) {
+    return listFeaturedActiveInstruments();
+  }
+
+  return db
+    .select()
+    .from(instruments)
+    .where(
+      and(eq(instruments.active, true), or(eq(instruments.featured, true), inArray(instruments.id, hotIdsArray))),
+    )
+    .orderBy(asc(instruments.symbol));
 }
 
 export async function getInstrumentById(id: string, txDb: DbOrTx = db) {

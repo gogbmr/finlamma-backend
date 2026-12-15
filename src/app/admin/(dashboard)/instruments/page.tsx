@@ -21,9 +21,13 @@ const INSTRUMENT_SORT_COMPARATORS: Record<string, (a: InstrumentRow, b: Instrume
 };
 
 // Searches every language of the localized about/tip fields too, not just
-// symbol/name/sector/tags.
+// symbol/name/sector/tags - about/tip are null for an auto-imported
+// (stock-catalog) stock with no staff-written copy, so this falls back to
+// "" per language rather than crashing on a null field.
 function instrumentSearchText(i: InstrumentRow): string {
-  return `${i.symbol} ${i.name} ${i.sector} ${i.tags.join(" ")} ${i.about.en} ${i.about.hi} ${i.about.hx} ${i.tip.en} ${i.tip.hi} ${i.tip.hx}`;
+  const about = i.about ?? { en: "", hi: "", hx: "" };
+  const tip = i.tip ?? { en: "", hi: "", hx: "" };
+  return `${i.symbol} ${i.name} ${i.sector} ${i.tags.join(" ")} ${about.en} ${about.hi} ${about.hx} ${tip.en} ${tip.hi} ${tip.hx}`;
 }
 
 type ActiveFilter = "active" | "inactive" | null;

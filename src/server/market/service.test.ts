@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockGetInstrumentBySymbol = vi.fn();
-const mockListActiveInstruments = vi.fn();
+const mockListFeaturedActiveInstruments = vi.fn();
 const mockListMarketHolidays = vi.fn();
 const mockGetOrCreateMarketControls = vi.fn();
 vi.mock("@/server/trading/repo", () => ({
   getInstrumentBySymbol: (symbol: unknown) => mockGetInstrumentBySymbol(symbol),
-  listActiveInstruments: () => mockListActiveInstruments(),
+  listFeaturedActiveInstruments: () => mockListFeaturedActiveInstruments(),
   listMarketHolidays: () => mockListMarketHolidays(),
   getOrCreateMarketControls: () => mockGetOrCreateMarketControls(),
 }));
@@ -85,7 +85,7 @@ function quote(overrides: Partial<Record<string, unknown>> = {}) {
 
 describe("listPublicInstruments", () => {
   it("merges each active instrument with its own live quote", async () => {
-    mockListActiveInstruments.mockResolvedValueOnce([instrumentRow()]);
+    mockListFeaturedActiveInstruments.mockResolvedValueOnce([instrumentRow()]);
     mockGetCachedQuote.mockResolvedValueOnce(quote());
 
     const result = await listPublicInstruments();
@@ -99,7 +99,7 @@ describe("listPublicInstruments", () => {
   });
 
   it("never lets one symbol's failed quote fetch break the whole list", async () => {
-    mockListActiveInstruments.mockResolvedValueOnce([
+    mockListFeaturedActiveInstruments.mockResolvedValueOnce([
       instrumentRow({ symbol: "RELIANCE" }),
       instrumentRow({ symbol: "TCS", id: "inst_2" }),
     ]);
@@ -114,7 +114,7 @@ describe("listPublicInstruments", () => {
   });
 
   it("shows quote: null (never a synthetic price) when the vendor has no data", async () => {
-    mockListActiveInstruments.mockResolvedValueOnce([instrumentRow()]);
+    mockListFeaturedActiveInstruments.mockResolvedValueOnce([instrumentRow()]);
     mockGetCachedQuote.mockResolvedValueOnce(null);
 
     const result = await listPublicInstruments();
@@ -123,7 +123,7 @@ describe("listPublicInstruments", () => {
   });
 
   it("includes a 1D-candle sparkline per instrument (app ask A4)", async () => {
-    mockListActiveInstruments.mockResolvedValueOnce([instrumentRow()]);
+    mockListFeaturedActiveInstruments.mockResolvedValueOnce([instrumentRow()]);
     mockGetCachedQuote.mockResolvedValueOnce(quote());
     mockGetCachedCandles.mockResolvedValueOnce([
       { timestamp: new Date(), openPaise: 100, highPaise: 110, lowPaise: 90, closePaise: 283000, volume: 1 },
@@ -137,7 +137,7 @@ describe("listPublicInstruments", () => {
   });
 
   it("gives an empty sparkline (never throwing) when the candle fetch fails", async () => {
-    mockListActiveInstruments.mockResolvedValueOnce([instrumentRow()]);
+    mockListFeaturedActiveInstruments.mockResolvedValueOnce([instrumentRow()]);
     mockGetCachedQuote.mockResolvedValueOnce(quote());
     mockGetCachedCandles.mockRejectedValueOnce(new Error("vendor down"));
 

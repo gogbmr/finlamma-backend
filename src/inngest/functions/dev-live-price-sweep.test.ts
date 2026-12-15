@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mockListActiveInstruments = vi.fn();
+const mockListHotInstruments = vi.fn();
 vi.mock("@/server/trading/repo", () => ({
-  listActiveInstruments: () => mockListActiveInstruments(),
+  listHotInstruments: () => mockListHotInstruments(),
   listMarketHolidays: vi.fn(),
 }));
 
@@ -27,14 +27,14 @@ vi.mock("@/lib/inngest", () => ({ inngest: { createFunction: () => ({}) } }));
 const { fetchAndWriteOneTick } = await import("./dev-live-price-sweep");
 
 beforeEach(() => {
-  mockListActiveInstruments.mockReset();
+  mockListHotInstruments.mockReset();
   mockGetQuote.mockReset();
   mockSetRedisJsonValue.mockReset();
 });
 
 describe("fetchAndWriteOneTick", () => {
   it("writes px:<SYMBOL>:NSE with the quote's price/asOf, EX 120 (D40's TTL), for every instrument with a quote", async () => {
-    mockListActiveInstruments.mockResolvedValue([{ symbol: "RELIANCE", exchange: "NSE" }]);
+    mockListHotInstruments.mockResolvedValue([{ symbol: "RELIANCE", exchange: "NSE" }]);
     const asOf = new Date("2026-12-13T09:20:00.000Z");
     mockGetQuote.mockResolvedValue({ pricePaise: 284510, asOf });
 
@@ -45,7 +45,7 @@ describe("fetchAndWriteOneTick", () => {
   });
 
   it("skips writing (not a 0 price) when the provider returns null for an instrument", async () => {
-    mockListActiveInstruments.mockResolvedValue([{ symbol: "NOPE", exchange: "NSE" }]);
+    mockListHotInstruments.mockResolvedValue([{ symbol: "NOPE", exchange: "NSE" }]);
     mockGetQuote.mockResolvedValue(null);
 
     const result = await fetchAndWriteOneTick();
@@ -55,7 +55,7 @@ describe("fetchAndWriteOneTick", () => {
   });
 
   it("counts a thrown fetch as failed, never blocking the rest of the batch", async () => {
-    mockListActiveInstruments.mockResolvedValue([
+    mockListHotInstruments.mockResolvedValue([
       { symbol: "A", exchange: "NSE" },
       { symbol: "B", exchange: "NSE" },
     ]);
@@ -67,7 +67,7 @@ describe("fetchAndWriteOneTick", () => {
   });
 
   it("reports written: 0, failed: 0 for an empty instrument list", async () => {
-    mockListActiveInstruments.mockResolvedValue([]);
+    mockListHotInstruments.mockResolvedValue([]);
 
     const result = await fetchAndWriteOneTick();
 

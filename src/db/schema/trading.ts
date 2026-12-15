@@ -16,32 +16,46 @@ import { idAndTimestamps, type LocalizedText } from "./_helpers";
 import { staffMembers } from "./staff";
 import { users } from "./users";
 
-// Phase 4 (docs/ROADMAP.md) - 12 NSE large caps, admin-editable (PRODUCT_SPEC.md
-// §4). `about`/`tip` are admin-curated static text (docs/FEATURE_MAP.md Gaps ->
-// Trade #5/#8) - never pulled live from a data provider, and `tip` must stay
-// purely educational (what the company does / a finance concept it
-// illustrates), never phrased as a buy/sell signal - CLAUDE.md's "never
-// investment advice" line. `mcap`/`pe` are the same: admin-curated display
-// stats, not live-fetched - live OHLC/volume/LTP come from Twelve Data at
-// request time (Checkpoint 2), never stored here. `mcap` is a rough display
-// figure in whole rupees (not paise - market cap doesn't need paisa
-// precision and isn't used in any transactional arithmetic); `pe` is a
-// dimensionless ratio, so doublePrecision, same reasoning as
-// vmoney_ledger.multiplierApplied being a non-money ratio.
+// Phase 4 (docs/ROADMAP.md) - started as 12 NSE large caps, admin-editable
+// (PRODUCT_SPEC.md §4). `about`/`tip` are admin-curated static text
+// (docs/FEATURE_MAP.md Gaps -> Trade #5/#8) - never pulled live from a data
+// provider, and `tip` must stay purely educational (what the company does /
+// a finance concept it illustrates), never phrased as a buy/sell signal -
+// CLAUDE.md's "never investment advice" line. `mcap`/`pe` are the same:
+// admin-curated display stats, not live-fetched - live OHLC/volume/LTP come
+// from Twelve Data at request time (Checkpoint 2), never stored here.
+// `mcap` is a rough display figure in whole rupees (not paise - market cap
+// doesn't need paisa precision and isn't used in any transactional
+// arithmetic); `pe` is a dimensionless ratio, so doublePrecision, same
+// reasoning as vmoney_ledger.multiplierApplied being a non-money ratio.
+//
+// stock-catalog (2026-12-15): `about`/`tip` made NULLABLE - the full NSE
+// equity catalog (~2000 EQ-series symbols, scripts/import-nse-equities.ts)
+// is imported with no staff-written copy, unlike the curated set below.
+// `featured` distinguishes that curated set (the original 12 + the NIFTY 50
+// expansion + any stock staff later hand-curate) from every auto-imported
+// row - `GET /trade/instruments` (the home Explore-mode list) filters on
+// `featured = true`, same as it always filtered on `active = true`; the new
+// `GET /trade/instruments/search` is what surfaces the full catalog,
+// including non-featured rows. `logoUrl` is nullable for the same reason as
+// `about`/`tip` - not every imported stock has one (see import script's own
+// comment for the hit-rate caveat); null means the app shows initials.
 export const instruments = pgTable("instruments", {
   ...idAndTimestamps(),
   symbol: text("symbol").notNull().unique(),
   exchange: text("exchange").notNull().default("NSE"),
   name: text("name").notNull(),
   sector: text("sector").notNull(),
-  about: jsonb("about").$type<LocalizedText>().notNull(),
-  tip: jsonb("tip").$type<LocalizedText>().notNull(),
+  about: jsonb("about").$type<LocalizedText>(),
+  tip: jsonb("tip").$type<LocalizedText>(),
   tags: text("tags").array().notNull().default([]),
   mcap: bigint("mcap", { mode: "number" }),
   pe: doublePrecision("pe"),
   lotSize: integer("lot_size").notNull().default(1),
   active: boolean("active").default(true).notNull(),
   halted: boolean("halted").default(false).notNull(),
+  featured: boolean("featured").default(false).notNull(),
+  logoUrl: text("logo_url"),
 }).enableRLS();
 
 // NSE trading holidays (docs/DATA_MODEL.md) - admin-editable, drives the
