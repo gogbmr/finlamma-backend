@@ -127,6 +127,7 @@ REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endp
 - `GET /api/v1/arena/chips` — List the active about-me chip catalog (AR-20)
 - `GET /api/v1/me/arena/chips` — Get my selected about-me chips (AR-20)
 - `PUT /api/v1/me/arena/chips` — Set my selected about-me chips (AR-20)
+- `GET /api/v1/me/arena/contests` — List my joined Trade-tab contests (profile-contests)
 - `GET /api/v1/users/{userId}/public-profile` — Get a learner's public Arena profile (AR-20)
 - `GET /api/v1/arena/competitions/current` — Get the current Monthly Competition (AR-14)
 - `POST /api/v1/arena/competitions/current/enter` — Enter the current Monthly Competition (AR-14)
@@ -6892,6 +6893,104 @@ Replaces the caller's whole chip selection - at most 3, and every id must be an 
   "error": {
     "code": "VALIDATION_FAILED",
     "message": "Pick at most 3 chips"
+  }
+}
+```
+
+- **401** — Not signed in
+
+```json
+{
+  "error": {
+    "code": "UNAUTHENTICATED",
+    "message": "Sign-in required"
+  }
+}
+```
+
+- **403** — Onboarding, parental consent or legal acceptance is incomplete
+
+```json
+{
+  "error": {
+    "code": "FORBIDDEN",
+    "message": "Complete onboarding before using this feature"
+  }
+}
+```
+
+
+---
+
+### `GET /api/v1/me/arena/contests`
+
+**List my joined Trade-tab contests (profile-contests)**
+
+Every 'trade_tab' contest the caller has joined, newest-joined first, cursor-paginated (max 20). Legacy 'sandbox' competitions are never included. `myRank`/`qualified`/`myMetricValue` come from the exact same live-cached (active) or permanent-snapshot (ended) ranking GET /arena/competitions/{id}/me already uses - no separate ranking is computed here. `myPrize` is null until the contest is settled, and null even then if no prize band was reached.
+
+**Auth:** bearerAuth
+
+**Parameters**
+
+| Name | In | Type | Required | Description |
+|---|---|---|---|---|
+| `cursor` | query | string | no | Opaque pagination cursor from a previous page's nextCursor. |
+| `limit` | query | integer | no | Defaults to and caps at 20. |
+
+**Responses**
+
+- **200** — A page of the caller's joined contests
+
+```json
+{
+  "data": [
+    {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "name": {
+        "en": "string",
+        "hi": "string",
+        "hx": "string"
+      },
+      "instrument": {
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "name": "Reliance Industries Ltd",
+        "logoUrl": "https://assets.parqet.com/logos/symbol/RELIANCE.NS"
+      },
+      "criterion": "roi_pct",
+      "windowStart": "2026-01-01T00:00:00.000Z",
+      "windowEnd": "2026-01-01T00:00:00.000Z",
+      "status": "active",
+      "participantsCount": 128,
+      "myRank": 0,
+      "qualified": true,
+      "myMetricValue": 0,
+      "myPrize": {
+        "vmAwarded": 5000,
+        "xpAwarded": 500,
+        "badge": {
+          "id": "00000000-0000-0000-0000-000000000000",
+          "name": {
+            "en": "string",
+            "hi": "string",
+            "hx": "string"
+          },
+          "iconUrl": "https://example.com"
+        }
+      }
+    }
+  ],
+  "nextCursor": "string"
+}
+```
+
+- **400** — Invalid limit or cursor
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_FAILED",
+    "message": "Invalid cursor"
   }
 }
 ```

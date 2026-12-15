@@ -18922,6 +18922,313 @@
         }
       }
     },
+    "/api/v1/me/arena/contests": {
+      "get": {
+        "summary": "List my joined Trade-tab contests (profile-contests)",
+        "description": "Every 'trade_tab' contest the caller has joined, newest-joined first, cursor-paginated (max 20). Legacy 'sandbox' competitions are never included. `myRank`/`qualified`/`myMetricValue` come from the exact same live-cached (active) or permanent-snapshot (ended) ranking GET /arena/competitions/{id}/me already uses - no separate ranking is computed here. `myPrize` is null until the contest is settled, and null even then if no prize band was reached.",
+        "tags": [
+          "Arena"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque pagination cursor from a previous page's nextCursor."
+            },
+            "required": false,
+            "description": "Opaque pagination cursor from a previous page's nextCursor.",
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 20,
+              "example": 20,
+              "description": "Defaults to and caps at 20."
+            },
+            "required": false,
+            "description": "Defaults to and caps at 20.",
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the caller's joined contests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "name": {
+                            "type": "object",
+                            "properties": {
+                              "en": {
+                                "type": "string"
+                              },
+                              "hi": {
+                                "type": "string"
+                              },
+                              "hx": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "en",
+                              "hi",
+                              "hx"
+                            ]
+                          },
+                          "instrument": {
+                            "type": "object",
+                            "properties": {
+                              "symbol": {
+                                "type": "string",
+                                "example": "RELIANCE",
+                                "description": "Pass this to GET /trade/instruments/{symbol} to fetch a live quote for this competition's instrument."
+                              },
+                              "exchange": {
+                                "type": "string",
+                                "example": "NSE"
+                              },
+                              "name": {
+                                "type": "string",
+                                "example": "Reliance Industries Ltd",
+                                "description": "Display name."
+                              },
+                              "logoUrl": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "uri",
+                                "example": "https://assets.parqet.com/logos/symbol/RELIANCE.NS"
+                              }
+                            },
+                            "required": [
+                              "symbol",
+                              "exchange",
+                              "name",
+                              "logoUrl"
+                            ]
+                          },
+                          "criterion": {
+                            "type": "string",
+                            "enum": [
+                              "roi_pct",
+                              "win_rate_pct",
+                              "total_realized_profit"
+                            ],
+                            "description": "roi_pct: total P&L / total qualifying buy cost, in basis points (buy-cost-weighted - gameable by a learner who risks very little on a lucky trade; flagged to admins as a caveat, never enforced server-side). win_rate_pct: share of FIFO-matched sells that were profitable, x100. total_realized_profit: realized P&L only, in paise (ignores any still-open position at window end)."
+                          },
+                          "windowStart": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "windowEnd": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "active",
+                              "upcoming",
+                              "ended"
+                            ]
+                          },
+                          "participantsCount": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "example": 128,
+                            "description": "Total entries (joined), regardless of qualification."
+                          },
+                          "myRank": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "exclusiveMinimum": 0,
+                            "description": "Live rank for an active contest, the final settled rank for an ended one - same source as GET /arena/competitions/{id}/me. Null until this entry qualifies (minQualifyingTrades/minInvestedVm)."
+                          },
+                          "qualified": {
+                            "type": "boolean"
+                          },
+                          "myMetricValue": {
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "description": "Scaled per this contest's own criterion (see ContestCriterionSchema) - same units as the leaderboard. Null until qualified."
+                          },
+                          "myPrize": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "vmAwarded": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "example": 5000,
+                                "description": "V Money, already scaled by the issuance multiplier."
+                              },
+                              "xpAwarded": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "example": 500
+                              },
+                              "badge": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "format": "uuid"
+                                  },
+                                  "name": {
+                                    "type": "object",
+                                    "properties": {
+                                      "en": {
+                                        "type": "string"
+                                      },
+                                      "hi": {
+                                        "type": "string"
+                                      },
+                                      "hx": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "en",
+                                      "hi",
+                                      "hx"
+                                    ]
+                                  },
+                                  "iconUrl": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ],
+                                    "format": "uri",
+                                    "description": "Short-lived signed URL, or null if no icon image was uploaded."
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name",
+                                  "iconUrl"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "vmAwarded",
+                              "xpAwarded",
+                              "badge"
+                            ],
+                            "description": "Null until this contest is settled, or settled with no prize band reached."
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "instrument",
+                          "criterion",
+                          "windowStart",
+                          "windowEnd",
+                          "status",
+                          "participantsCount",
+                          "myRank",
+                          "qualified",
+                          "myMetricValue",
+                          "myPrize"
+                        ]
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid limit or cursor",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "Invalid cursor"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "Sign-in required"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Onboarding, parental consent or legal acceptance is incomplete",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Complete onboarding before using this feature"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/users/{userId}/public-profile": {
       "get": {
         "summary": "Get a learner's public Arena profile (AR-20)",

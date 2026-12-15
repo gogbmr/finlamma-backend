@@ -30,6 +30,7 @@ const mockGetContestLeaderboardSnapshot = vi.fn();
 const mockInsertContestLeaderboardSnapshotIfNew = vi.fn();
 const mockMarkContestSettledWithClosingPrice = vi.fn();
 const mockListPublishedContestsPastWindowEnd = vi.fn();
+const mockListJoinedContestsForUserPage = vi.fn();
 vi.mock("./repo", () => ({
   getCurrentCompetition: (now: unknown) => mockGetCurrentCompetition(now),
   getCompetitionById: (id: unknown) => mockGetCompetitionById(id),
@@ -80,6 +81,7 @@ vi.mock("./repo", () => ({
   markContestSettledWithClosingPrice: (tx: unknown, competitionId: unknown, price: unknown, now: unknown) =>
     mockMarkContestSettledWithClosingPrice(tx, competitionId, price, now),
   listPublishedContestsPastWindowEnd: (now: unknown) => mockListPublishedContestsPastWindowEnd(now),
+  listJoinedContestsForUserPage: (userId: unknown, opts: unknown) => mockListJoinedContestsForUserPage(userId, opts),
 }));
 
 const mockDbTransaction = vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({}));
@@ -105,9 +107,16 @@ vi.mock("@/server/economy/repo", () => ({
 }));
 
 const mockInsertUserBadgeIfAbsent = vi.fn();
+const mockGetBadgeById = vi.fn();
 vi.mock("@/server/badges/repo", () => ({
   insertUserBadgeIfAbsent: (userId: unknown, badgeId: unknown, tx: unknown) =>
     mockInsertUserBadgeIfAbsent(userId, badgeId, tx),
+  getBadgeById: (id: unknown) => mockGetBadgeById(id),
+}));
+
+const mockGetSignedDownloadUrl = vi.fn();
+vi.mock("@/lib/s3", () => ({
+  getSignedDownloadUrl: (key: unknown) => mockGetSignedDownloadUrl(key),
 }));
 
 const mockGetInstrumentById = vi.fn();
@@ -205,6 +214,7 @@ const {
   buildContestPrizeAwards,
   settleDueContests,
   forceSettleContest,
+  getMyJoinedContests,
 } = await import("./service");
 
 const USER = { id: "user_1" };
@@ -1836,5 +1846,146 @@ describe("forceSettleContest", () => {
       expect.anything(),
       expect.objectContaining({ userId: USER.id, amountPaise: 5000 * 100 }),
     );
+  });
+});
+
+describe("getMyJoinedContests", () => {
+  const instrument = { id: "inst_1", symbol: "RELI", exchange: "NSE", name: "Reliance", logoUrl: "https://logo/reli.png" };
+
+  it("returns an empty page when the caller hasn't joined any contest", async () => {
+    mockListJoinedContestsForUserPage.mockResolvedValue({ data: [], nextCursor: null });
+
+    const result = await getMyJoinedContests(USER, { limit: 20, cursor: null }, NOW);
+
+    expect(result).toEqual({ data: [], nextCursor: null });
+  });
+
+  it("clamps the limit to MY_CONTESTS_MAX_LIMIT before calling the repo", async () => {
+    mockListJoinedContestsForUserPage.mockResolvedValue({ data: [], nextCursor: null });
+
+    await getMyJoinedContests(USER, { limit: 500, cursor: null }, NOW);
+
+    expect(mockListJoinedContestsForUserPage).toHaveBeenCalledWith(USER.id, { limit: 20, cursor: null });
+  });
+
+  it("builds an active contest's row via getMyContestStatus's own live ranking, with no prize (not settled)", async () => {
+    const contest = contestRow(); // active: windowStart 10-01, windowEnd 10-31, NOW is 10-15
+    const entry = contestEntryRow();
+    mockListJoinedContestsForUserPage.mockResolvedValue({ data: [{ competition: contest, entry }], nextCursor: "next_cursor" });
+    mockGetInstrumentById.mockResolvedValue(instrument);
+    mockCountEntriesForCompetition.mockResolvedValue(42);
+    // getMyContestStatus's own inner path (live ranking, not settled).
+    mockGetPublishedContestById.mockResolvedValue(contest);
+    mockGetEntry.mockResolvedValue(entry);
+    mockListEntriesForCompetition.mockResolvedValue([entry]);
+    mockListQualifyingOrdersForEntry.mockResolvedValue(qualifyingOrders());
+    mockGetCachedQuote.mockResolvedValue({ pricePaise: 15_000 });
+
+    const result = await getMyJoinedContests(USER, { limit: 20, cursor: null }, NOW);
+
+    expect(result.nextCursor).toBe("next_cursor");
+    expect(result.data).toEqual([
+      {
+        id: "contest_1",
+        name: contest.name,
+        instrument: { symbol: "RELI", exchange: "NSE", name: "Reliance", logoUrl: "https://logo/reli.png" },
+        criterion: "total_realized_profit",
+        windowStart: contest.windowStart.toISOString(),
+        windowEnd: contest.windowEnd.toISOString(),
+        status: "active",
+        participantsCount: 42,
+        myRank: 1,
+        qualified: true,
+        myMetricValue: 20_000,
+        myPrize: null,
+      },
+    ]);
+    // Never a separate ranking computation - the exact same function GET
+    // /arena/competitions/{id}/me uses is called with this contest's own id.
+    expect(mockGetPublishedContestById).toHaveBeenCalledWith("contest_1");
+  });
+
+  it("skips a joined contest row if the entry is unqualified, reporting null rank/metric", async () => {
+    const contest = contestRow({ minQualifyingTrades: 10 }); // this entry's 2 trades won't clear it
+    const entry = contestEntryRow();
+    mockListJoinedContestsForUserPage.mockResolvedValue({ data: [{ competition: contest, entry }], nextCursor: null });
+    mockGetInstrumentById.mockResolvedValue(instrument);
+    mockCountEntriesForCompetition.mockResolvedValue(5);
+    mockGetPublishedContestById.mockResolvedValue(contest);
+    mockGetEntry.mockResolvedValue(entry);
+    mockListEntriesForCompetition.mockResolvedValue([entry]);
+    mockListQualifyingOrdersForEntry.mockResolvedValue(qualifyingOrders());
+    mockGetCachedQuote.mockResolvedValue({ pricePaise: 15_000 });
+
+    const result = await getMyJoinedContests(USER, { limit: 20, cursor: null }, NOW);
+
+    expect(result.data).toHaveLength(1);
+    expect(result.data[0]).toMatchObject({ myRank: null, qualified: false, myMetricValue: null, myPrize: null });
+  });
+
+  it("includes my prize (VM, XP, badge) for a settled contest, reading its permanent snapshot", async () => {
+    const contest = contestRow({ windowEnd: new Date("2026-10-10T00:00:00.000Z"), settledAt: new Date("2026-10-11T00:00:00.000Z") });
+    const entry = contestEntryRow();
+    mockListJoinedContestsForUserPage.mockResolvedValue({ data: [{ competition: contest, entry }], nextCursor: null });
+    mockGetInstrumentById.mockResolvedValue(instrument);
+    mockCountEntriesForCompetition.mockResolvedValue(10);
+    mockGetPublishedContestById.mockResolvedValue(contest);
+    mockGetEntry.mockResolvedValue(entry);
+    mockGetContestLeaderboardSnapshot.mockResolvedValue({
+      rankings: [
+        { userId: USER.id, rank: 1, criterionValueScaled: 2000, tradesCount: 2, avgBuyPricePaise: 10000, bestTradePct: 20, winRatePct: 100, avgHoldHours: 24 },
+      ],
+    });
+    mockGetPrizeForUser.mockResolvedValue({
+      id: "prize_1",
+      competitionId: "contest_1",
+      userId: USER.id,
+      rank: 1,
+      endingValuePaise: null,
+      roiPctBasisPoints: null,
+      vmAwarded: 5000,
+      xpAwarded: 500,
+      badgeId: "badge_champion",
+      criterionValueScaled: 2000,
+    });
+    mockGetBadgeById.mockResolvedValue({
+      id: "badge_champion",
+      name: { en: "Champion", hi: "Champion", hx: "Champion" },
+      iconImageKey: "icon_key_1",
+    });
+    mockGetSignedDownloadUrl.mockResolvedValue("https://signed/icon.png");
+
+    const result = await getMyJoinedContests(USER, { limit: 20, cursor: null }, NOW);
+
+    expect(result.data[0]).toMatchObject({
+      status: "ended",
+      myRank: 1,
+      qualified: true,
+      myMetricValue: 2000,
+      myPrize: {
+        vmAwarded: 5000,
+        xpAwarded: 500,
+        badge: { id: "badge_champion", name: { en: "Champion", hi: "Champion", hx: "Champion" }, iconUrl: "https://signed/icon.png" },
+      },
+    });
+    expect(mockGetPrizeForUser).toHaveBeenCalledWith("contest_1", USER.id);
+  });
+
+  it("reports myPrize: null for an ended-but-unsettled contest, never querying for a prize", async () => {
+    const contest = contestRow({ windowEnd: new Date("2026-10-10T00:00:00.000Z"), settledAt: null });
+    const entry = contestEntryRow();
+    mockListJoinedContestsForUserPage.mockResolvedValue({ data: [{ competition: contest, entry }], nextCursor: null });
+    mockGetInstrumentById.mockResolvedValue(instrument);
+    mockCountEntriesForCompetition.mockResolvedValue(10);
+    mockGetPublishedContestById.mockResolvedValue(contest);
+    mockGetEntry.mockResolvedValue(entry);
+    mockListEntriesForCompetition.mockResolvedValue([entry]);
+    mockListQualifyingOrdersForEntry.mockResolvedValue(qualifyingOrders());
+    mockGetCachedQuote.mockResolvedValue({ pricePaise: 15_000 });
+
+    const result = await getMyJoinedContests(USER, { limit: 20, cursor: null }, NOW);
+
+    expect(result.data[0]).toMatchObject({ status: "ended", myPrize: null });
+    expect(mockGetPrizeForUser).not.toHaveBeenCalled();
   });
 });

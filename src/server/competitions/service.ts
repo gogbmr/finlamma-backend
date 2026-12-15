@@ -12,7 +12,8 @@ import { getHandlesForUserIds } from "@/server/peer-handles/service";
 import { insertVmoneyLedgerEntryIfNew, insertXpEventIfNew } from "@/server/economy/repo";
 import { VM_TO_LEDGER_PAISE } from "@/server/economy/schemas";
 import { getVmIssuanceMultiplier } from "@/server/economy/service";
-import { insertUserBadgeIfAbsent } from "@/server/badges/repo";
+import { getBadgeById, insertUserBadgeIfAbsent } from "@/server/badges/repo";
+import { getSignedDownloadUrl } from "@/lib/s3";
 import { ARENA_TOP_N } from "@/server/arena/constants";
 import { getCachedQuote } from "@/server/market/cache";
 import { getMarketServiceClosingPrice } from "@/server/market/market-service-client";
@@ -40,6 +41,7 @@ import {
   listCompetitionsForAdmin,
   listCompetitionTradesForEntryPage,
   listEntriesForCompetition,
+  listJoinedContestsForUserPage,
   listPublishedCompetitionsPastWindowEnd,
   listPublishedContests,
   listPublishedContestsPastWindowEnd,
@@ -59,6 +61,7 @@ import {
   type CompetitionTradeListCursor,
   type CompetitionTradeRow,
   type ContestLeaderboardSnapshotRanking,
+  type JoinedContestCursor,
   type QualifyingOrderRow,
 } from "./repo";
 
@@ -1932,4 +1935,108 @@ export async function getUnsettledContestReasons(contestIds: string[]): Promise<
     result.set(id, (latest?.reason as ContestUnsettledReason | undefined) ?? "pending");
   }
   return result;
+}
+
+// ============================================================================
+// --- My contests (profile-contests): GET /me/arena/contests ---
+//
+// Every 'trade_tab' contest the caller has JOINED, newest-joined first.
+// Deliberately reuses getMyContestStatus (this file, above) for rank/
+// qualifies/criterionValue - the SAME live-cached/settled-snapshot ranking
+// path GET /arena/competitions/{id}/me already uses, so a learner's profile
+// list can never show a different rank than the contest's own detail screen
+// would. No new ranking or money logic lives here at all.
+// ============================================================================
+
+export type MyContestPrize = {
+  vmAwarded: number;
+  xpAwarded: number;
+  badge: { id: string; name: LocalizedText; iconUrl: string | null } | null;
+};
+
+export type MyContestRow = {
+  id: string;
+  name: LocalizedText;
+  instrument: CompetitionInstrumentSummary & { logoUrl: string | null };
+  criterion: ContestCriterion;
+  windowStart: string;
+  windowEnd: string;
+  status: ContestStatus;
+  participantsCount: number;
+  myRank: number | null;
+  qualified: boolean;
+  myMetricValue: number | null;
+  myPrize: MyContestPrize | null;
+};
+
+async function buildMyContestPrize(competitionId: string, userId: string): Promise<MyContestPrize | null> {
+  const prizeRow = await getPrizeForUser(competitionId, userId);
+  if (!prizeRow) return null;
+
+  let badge: MyContestPrize["badge"] = null;
+  if (prizeRow.badgeId) {
+    const badgeRow = await getBadgeById(prizeRow.badgeId);
+    if (badgeRow) {
+      badge = {
+        id: badgeRow.id,
+        name: badgeRow.name,
+        iconUrl: badgeRow.iconImageKey ? await getSignedDownloadUrl(badgeRow.iconImageKey) : null,
+      };
+    }
+  }
+  return { vmAwarded: prizeRow.vmAwarded, xpAwarded: prizeRow.xpAwarded ?? 0, badge };
+}
+
+async function buildMyContestRow(
+  competition: CompetitionRow,
+  user: { id: string },
+  now: Date,
+): Promise<MyContestRow | null> {
+  const [instrument, participantsCount, status] = await runWithConcurrencyLimit(
+    [
+      () => getInstrumentById(competition.instrumentId),
+      () => countEntriesForCompetition(competition.id),
+      () => getMyContestStatus(competition.id, user),
+    ],
+    DB_CONCURRENCY_LIMIT,
+  );
+  if (!instrument || !status || !status.joined) return null; // shouldn't happen - defensive
+
+  const contestStatus = contestStatusFor(competition, now);
+  const myPrize =
+    contestStatus === "ended" && competition.settledAt ? await buildMyContestPrize(competition.id, user.id) : null;
+
+  return {
+    id: competition.id,
+    name: competition.name,
+    instrument: { symbol: instrument.symbol, exchange: instrument.exchange, name: instrument.name, logoUrl: instrument.logoUrl },
+    criterion: competition.criterion as ContestCriterion,
+    windowStart: competition.windowStart.toISOString(),
+    windowEnd: competition.windowEnd.toISOString(),
+    status: contestStatus,
+    participantsCount,
+    myRank: status.rank,
+    qualified: status.qualifies,
+    myMetricValue: status.criterionValue,
+    myPrize,
+  };
+}
+
+export const MY_CONTESTS_MAX_LIMIT = 20;
+
+export async function getMyJoinedContests(
+  user: { id: string },
+  opts: { limit: number; cursor: string | null },
+  now: Date = new Date(),
+): Promise<{ data: MyContestRow[]; nextCursor: string | null }> {
+  const limit = Math.min(opts.limit, MY_CONTESTS_MAX_LIMIT);
+  const decodedCursor = decodeCursor<JoinedContestCursor>(opts.cursor);
+  const { data: joined, nextCursor } = await listJoinedContestsForUserPage(user.id, { limit, cursor: decodedCursor });
+
+  const rows: MyContestRow[] = [];
+  for (const { competition } of joined) {
+    const row = await buildMyContestRow(competition, user, now);
+    if (row) rows.push(row);
+  }
+  return { data: rows, nextCursor };
 }

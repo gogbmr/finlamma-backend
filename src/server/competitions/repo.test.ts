@@ -52,6 +52,7 @@ const {
   listPublishedContestsPastWindowEnd,
   markContestSettledWithClosingPrice,
   getLatestContestSettlementSkipReason,
+  listJoinedContestsForUserPage,
 } = await import("./repo");
 const { db } = (await import("@/db/client")) as unknown as { db: TestDb };
 
@@ -908,6 +909,70 @@ describe("getLatestContestSettlementSkipReason", () => {
     await logSkip(otherId, "mock_provider_in_production", new Date());
 
     expect(await getLatestContestSettlementSkipReason(competitionId)).toBeNull();
+  });
+});
+
+// profile-contests: GET /me/arena/contests.
+describe("listJoinedContestsForUserPage", () => {
+  it("returns only the contests this user actually joined, newest-joined first", async () => {
+    const instrument = await makeInstrument();
+    const user = await makeUser();
+    const contestA = await makeContestCompetition(instrument.id);
+    const contestB = await makeContestCompetition(instrument.id);
+    await insertContestEntryIfNew(contestA.id, user.id, new Date("2026-10-02T00:00:00.000Z"));
+    await insertContestEntryIfNew(contestB.id, user.id, new Date("2026-10-05T00:00:00.000Z"));
+
+    const { data, nextCursor } = await listJoinedContestsForUserPage(user.id, { limit: 20, cursor: null });
+
+    expect(data.map((r) => r.competition.id)).toEqual([contestB.id, contestA.id]); // newest joinedAt first
+    expect(nextCursor).toBeNull();
+  });
+
+  it("excludes a legacy sandbox competition entry (never sets joinedAt)", async () => {
+    const instrument = await makeInstrument();
+    const user = await makeUser();
+    const sandbox = await makeDraftCompetition(instrument.id);
+    const staff = await makeStaffMember();
+    const publishedSandbox = await publishCompetitionRow(sandbox.id, staff.id);
+    await insertEntryIfNew(publishedSandbox!.id, user.id, publishedSandbox!.virtualCapitalPaise);
+
+    const { data } = await listJoinedContestsForUserPage(user.id, { limit: 20, cursor: null });
+
+    expect(data).toEqual([]);
+  });
+
+  it("excludes another user's joined contests", async () => {
+    const instrument = await makeInstrument();
+    const user = await makeUser();
+    const otherUser = await makeUser();
+    const contest = await makeContestCompetition(instrument.id);
+    await insertContestEntryIfNew(contest.id, otherUser.id, new Date("2026-10-02T00:00:00.000Z"));
+
+    const { data } = await listJoinedContestsForUserPage(user.id, { limit: 20, cursor: null });
+
+    expect(data).toEqual([]);
+  });
+
+  it("paginates with a cursor, newest-joined first, with no overlap or gap across pages", async () => {
+    const instrument = await makeInstrument();
+    const user = await makeUser();
+    const contests = [];
+    for (let i = 0; i < 3; i++) {
+      const contest = await makeContestCompetition(instrument.id);
+      await insertContestEntryIfNew(contest.id, user.id, new Date(2026, 9, 2 + i));
+      contests.push(contest);
+    }
+
+    const page1 = await listJoinedContestsForUserPage(user.id, { limit: 2, cursor: null });
+    expect(page1.data).toHaveLength(2);
+    expect(page1.nextCursor).not.toBeNull();
+
+    const { decodeCursor } = await import("@/lib/http");
+    const page2 = await listJoinedContestsForUserPage(user.id, { limit: 2, cursor: decodeCursor(page1.nextCursor) });
+
+    const allIds = [...page1.data, ...page2.data].map((r) => r.competition.id);
+    expect(allIds).toEqual([contests[2]!.id, contests[1]!.id, contests[0]!.id]); // newest-joined first, no dup/gap
+    expect(page2.nextCursor).toBeNull();
   });
 });
 

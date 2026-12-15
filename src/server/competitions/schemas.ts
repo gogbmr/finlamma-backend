@@ -453,3 +453,62 @@ export const JoinContestResponseSchema = z.object({
     joinedAt: z.string().datetime().openapi({ description: "The canonical join instant - only orders placed at or after this count toward ranking." }),
   }),
 });
+
+// --- My contests (profile-contests): GET /me/arena/contests ---
+
+export const MY_CONTESTS_MAX_LIMIT = 20;
+
+export const MyContestsQuerySchema = z.object({
+  cursor: z.string().optional().openapi({ description: "Opaque pagination cursor from a previous page's nextCursor." }),
+  limit: z.coerce
+    .number()
+    .int()
+    .positive()
+    .max(MY_CONTESTS_MAX_LIMIT)
+    .optional()
+    .openapi({ example: 20, description: `Defaults to and caps at ${MY_CONTESTS_MAX_LIMIT}.` }),
+});
+
+const MyContestInstrumentSchema = CompetitionInstrumentSummarySchema.extend({
+  logoUrl: z.url().nullable().openapi({ example: "https://assets.parqet.com/logos/symbol/RELIANCE.NS" }),
+});
+
+const MyContestPrizeBadgeSchema = z.object({
+  id: z.uuid(),
+  name: LocalizedTextSchema,
+  iconUrl: z.url().nullable().openapi({ description: "Short-lived signed URL, or null if no icon image was uploaded." }),
+});
+
+const MyContestPrizeSchema = z.object({
+  vmAwarded: z.number().int().nonnegative().openapi({ example: 5000, description: "V Money, already scaled by the issuance multiplier." }),
+  xpAwarded: z.number().int().nonnegative().openapi({ example: 500 }),
+  badge: MyContestPrizeBadgeSchema.nullable(),
+});
+
+const MyContestRowSchema = z.object({
+  id: z.uuid(),
+  name: LocalizedTextSchema,
+  instrument: MyContestInstrumentSchema,
+  criterion: ContestCriterionSchema,
+  windowStart: z.string().datetime(),
+  windowEnd: z.string().datetime(),
+  status: ContestStatusSchema,
+  participantsCount: z.number().int().nonnegative().openapi({ example: 128, description: "Total entries (joined), regardless of qualification." }),
+  myRank: z.number().int().positive().nullable().openapi({
+    description:
+      "Live rank for an active contest, the final settled rank for an ended one - same source as GET " +
+      "/arena/competitions/{id}/me. Null until this entry qualifies (minQualifyingTrades/minInvestedVm).",
+  }),
+  qualified: z.boolean(),
+  myMetricValue: z.number().int().nullable().openapi({
+    description: "Scaled per this contest's own criterion (see ContestCriterionSchema) - same units as the leaderboard. Null until qualified.",
+  }),
+  myPrize: MyContestPrizeSchema.nullable().openapi({
+    description: "Null until this contest is settled, or settled with no prize band reached.",
+  }),
+});
+
+export const MyContestsResponseSchema = z.object({
+  data: z.array(MyContestRowSchema),
+  nextCursor: z.string().nullable(),
+});
