@@ -106,10 +106,16 @@ Bottom tabs: **Home (World map) · Arena · Trade · News · Profile**. Settings
   ("N worlds to go"). If fewer published worlds exist than the configured position, trading
   stays locked for everyone (`GET /api/v1/health` warns). No grant on unlock: trading capital is
   whatever V Money the learner has already earned (see §2), carried over automatically.
-- NSE large caps (list is admin-editable; started with 12, expanded to the NIFTY 50 constituents
-  on 14 Dec 2026, watchlist-update): RELIANCE, TCS, HDFCBANK, INFY, ICICIBANK, SBIN, ITC, TMPV
-  (renamed from TATAMOTORS in the 2025 Tata Motors demerger), BHARTIARTL, HINDUNILVR, LT,
-  ASIANPAINT, plus the rest of NIFTY 50 - see `docs/DATA_MODEL.md`'s instruments entry.
+- Home Explore-mode list is the curated large-cap set (list is admin-editable; started with 12,
+  expanded to the NIFTY 50 constituents on 14 Dec 2026, watchlist-update): RELIANCE, TCS,
+  HDFCBANK, INFY, ICICIBANK, SBIN, ITC, TMPV (renamed from TATAMOTORS in the 2025 Tata Motors
+  demerger), BHARTIARTL, HINDUNILVR, LT, ASIANPAINT, plus the rest of NIFTY 50 - see
+  `docs/DATA_MODEL.md`'s instruments entry. **Any NSE EQ-series stock is tradeable** (stock-catalog,
+  15 Dec 2026): the full ~2444-symbol NSE equity universe is imported (`scripts/import-nse-
+  equities.ts`) and searchable via `GET /trade/instruments/search` (symbol or name) - the curated
+  set above is just what the home list shows by default; a searched-and-added stock trades
+  identically (same order pad, holdings, candles). Most non-curated stocks have no sector/about/
+  tip copy and no logo (app shows initials) - see `docs/ARCHITECTURE.md` D85.
 - Stock detail: candlestick chart (timeframes), sector, about text, market cap, P/E, volume.
   Full-screen "zoom" view is a TradingView-style chart (trading-control-charts Part B,
   2026-12-14): 11 interval chips (1m/5m/15m/30m/45m/1h/2h/4h/1d/1w/1mo), scroll-back to load

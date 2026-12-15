@@ -409,6 +409,17 @@ yet - recorded here so the mobile app's Trade tab work doesn't quietly discover 
       `MARKET_DATA_PROVIDER` must never be set to `dev-live` in a beta or production Vercel
       environment - it's internal-testing-only by design (unofficial/unauthenticated vendor
       scraping, no SLA), never a real launch price source.
+- [ ] **Cache instrument logos in our own storage before launch - no third-party hotlinking for
+      real users.** stock-catalog (2026-12-15): `instruments.logoUrl` is currently filled, for
+      ~42% of the imported catalog, with a direct hotlink to Parqet's public, keyless,
+      ticker-based asset endpoint (`assets.parqet.com/logos/symbol/<SYMBOL>.NS`,
+      `scripts/import-nse-equities.ts`) - unofficial and undocumented, with no published terms for
+      third-party/commercial use, same category as the dev-live Yahoo integration above. Before
+      beta/launch: fetch each symbol's logo once, store it in our own Supabase Storage bucket
+      (new bucket - logos are non-sensitive, so a public-read bucket is simpler than the private
+      + presigned-URL pattern `src/lib/s3.ts` uses for user content), and point `logoUrl` at that
+      instead. A symbol with no logo found (the majority of small caps) stays `null` either way -
+      the app already falls back to initials.
 - [ ] **Define a retention policy for IP addresses and user-agent strings** - founder decision,
       deferred (`docs/STATUS.md`'s 2026-10-11 phase audit completeness report; no code yet).
       `consent_records.actor_ip`/`actor_user_agent`, `legal_reapproval_requests.actor_ip`/
