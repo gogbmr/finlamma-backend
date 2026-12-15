@@ -1244,9 +1244,17 @@ async function main() {
   }
 }
 
-main()
-  .then(() => process.exit(0))
-  .catch((err) => {
-    console.error(err);
-    process.exit(1);
-  });
+// Guarded so this file can be imported for its exported helpers (as
+// scripts/oneoff/seed-week-xp.ts now does) without its OWN main() also
+// firing on import - confirmed the hard way: an unguarded top-level call
+// here ran THIS file's full contest-seeding main() concurrently with the
+// importing script's own main(), crashed on an already-existing contest,
+// and process.exit(1)'d the whole process mid-write.
+if (require.main === module) {
+  main()
+    .then(() => process.exit(0))
+    .catch((err) => {
+      console.error(err);
+      process.exit(1);
+    });
+}
