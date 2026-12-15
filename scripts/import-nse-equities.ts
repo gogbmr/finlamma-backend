@@ -108,7 +108,10 @@ async function hasYahooQuote(symbol: string): Promise<boolean> {
   }
 }
 
-async function fetchLogoUrl(symbol: string): Promise<string | null> {
+// Exported for scripts/oneoff/backfill-featured-logos.ts - the same
+// Parqet lookup, reused rather than duplicated, for the one-off backfill
+// of the curated 50's logoUrl.
+export async function fetchLogoUrl(symbol: string): Promise<string | null> {
   if (SKIP_LOGOS) return null;
   const url = `${LOGO_BASE_URL}/${encodeURIComponent(symbol)}.NS`;
   try {
@@ -223,9 +226,19 @@ async function main() {
   console.log(`\nDone. ${verified.length} tradeable instrument(s) upserted, ${skipped.length} skipped.`);
 }
 
-main()
-  .then(() => process.exit(0))
-  .catch((err) => {
-    console.error(err);
-    process.exit(1);
-  });
+// Guard, same idiom as scripts/check-promise-all-db-concurrency.ts and
+// scripts/check-response-envelope-contract.ts - this file is also now a
+// module other scripts import from (fetchLogoUrl, upsertVerifiedInstruments,
+// parseCsv - scripts/oneoff/backfill-featured-logos.ts,
+// import-nse-equities.test.ts). Without this guard, importing it for just
+// one function would ALSO fire the full CLI run (fetch NSE's entire equity
+// list, verify ~2444 symbols against Yahoo, upsert them all) as a side
+// effect of the import - a real bug this would otherwise reintroduce.
+if (require.main === module) {
+  main()
+    .then(() => process.exit(0))
+    .catch((err) => {
+      console.error(err);
+      process.exit(1);
+    });
+}
