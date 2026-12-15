@@ -1,9 +1,12 @@
+import { decodeCursor, encodeCursor } from "@/lib/http";
 import { AppError } from "@/lib/errors";
 import {
   listMarketHolidays,
   getOrCreateMarketControls,
   listFeaturedActiveInstruments,
   getInstrumentBySymbol,
+  searchInstrumentsPage,
+  type InstrumentSearchCursor,
 } from "@/server/trading/repo";
 import { getTradingAccessStatus } from "@/server/worlds/service";
 import { assertRangeAllowedForInterval } from "./chart-candles";
@@ -86,6 +89,22 @@ export async function listPublicInstruments() {
   const instruments = await listFeaturedActiveInstruments();
   return {
     data: await enrichInstrumentsWithQuotes(instruments),
+    disclaimer: TRADING_DISCLAIMER,
+    disclaimerLocalized: TRADING_DISCLAIMER_LOCALIZED,
+  };
+}
+
+// GET /trade/instruments/search (stock-catalog) - searches the full
+// imported catalog by symbol or name, quote-enriched only for this page's
+// own rows (never the whole matching set) - the same per-row shape as
+// listPublicInstruments above, just for a search result page instead of
+// the featured list.
+export async function searchPublicInstruments(query: string, opts: { limit: number; cursor: string | null }) {
+  const decodedCursor = decodeCursor<InstrumentSearchCursor>(opts.cursor);
+  const { data, nextCursor } = await searchInstrumentsPage(query, { limit: opts.limit, cursor: decodedCursor });
+  return {
+    data: await enrichInstrumentsWithQuotes(data),
+    nextCursor: nextCursor ? encodeCursor(nextCursor) : null,
     disclaimer: TRADING_DISCLAIMER,
     disclaimerLocalized: TRADING_DISCLAIMER_LOCALIZED,
   };

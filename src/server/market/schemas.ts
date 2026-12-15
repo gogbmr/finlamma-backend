@@ -106,6 +106,43 @@ export const InstrumentListResponseSchema = z.object({
   ...DISCLAIMER_LOCALIZED_SHAPE,
 });
 
+// stock-catalog: GET /trade/instruments/search - searches the FULL
+// imported catalog (not just the featured list GET /trade/instruments
+// returns), by symbol or name. min(2) keeps a single-character query from
+// matching a huge fraction of ~2000+ symbols.
+export const MIN_INSTRUMENT_SEARCH_QUERY_LENGTH = 2;
+export const MAX_INSTRUMENT_SEARCH_QUERY_LENGTH = 100;
+export const DEFAULT_INSTRUMENT_SEARCH_LIMIT = 20;
+export const MAX_INSTRUMENT_SEARCH_LIMIT = 20;
+
+export const InstrumentSearchQuerySchema = z.object({
+  q: z
+    .string()
+    .trim()
+    .min(MIN_INSTRUMENT_SEARCH_QUERY_LENGTH, `q must be at least ${MIN_INSTRUMENT_SEARCH_QUERY_LENGTH} characters`)
+    .max(MAX_INSTRUMENT_SEARCH_QUERY_LENGTH)
+    .openapi({ description: "Symbol or company name, case-insensitive.", example: "RELI" }),
+  cursor: z.string().optional().openapi({ description: "Opaque pagination cursor from a previous page's nextCursor." }),
+  limit: z.coerce
+    .number()
+    .int()
+    .positive()
+    .max(MAX_INSTRUMENT_SEARCH_LIMIT)
+    .optional()
+    .openapi({ description: `Page size, max ${MAX_INSTRUMENT_SEARCH_LIMIT}.`, example: 20 }),
+});
+export type InstrumentSearchQueryInput = z.infer<typeof InstrumentSearchQuerySchema>;
+
+// Same per-instrument shape as GET /trade/instruments (quote/sparkline
+// included, but only ever for this page's <=20 rows - never the whole
+// matching set) - "same shape style" precedent this file's own comments
+// already establish for watchlist/list parity.
+export const InstrumentSearchResponseSchema = z.object({
+  data: z.array(InstrumentListItemSchema),
+  nextCursor: z.string().nullable(),
+  ...DISCLAIMER_LOCALIZED_SHAPE,
+});
+
 const InstrumentDetailSchema = InstrumentPublicSchema.extend({
   // stock-catalog: both null for an auto-imported stock with no
   // staff-written copy - the app should simply omit the About/Tip sections

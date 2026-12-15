@@ -23,6 +23,7 @@ const {
   listHotInstruments,
   listInstrumentsBySymbols,
   listMarketHolidays,
+  searchInstrumentsPage,
   setInstrumentHalted,
   updateInstrumentRow,
 } = await import("./repo");
@@ -274,6 +275,78 @@ describe("listHotInstruments", () => {
 
     const result = await listHotInstruments();
     expect(result.some((i) => i.symbol === symbol)).toBe(false);
+  });
+});
+
+describe("searchInstrumentsPage", () => {
+  it("matches by symbol substring, case-insensitively", async () => {
+    await insertInstrument(instrumentInput({ symbol: "ZZSEARCHALPHA", name: "Alpha Industries Ltd" }));
+
+    const { data } = await searchInstrumentsPage("searchalpha", { limit: 20, cursor: null });
+
+    expect(data.some((i) => i.symbol === "ZZSEARCHALPHA")).toBe(true);
+  });
+
+  it("matches by company name substring", async () => {
+    await insertInstrument(instrumentInput({ symbol: "ZZSEARCHBETA", name: "Zebra Beta Holdings Ltd" }));
+
+    const { data } = await searchInstrumentsPage("Beta Holdings", { limit: 20, cursor: null });
+
+    expect(data.some((i) => i.symbol === "ZZSEARCHBETA")).toBe(true);
+  });
+
+  it("ranks a symbol-prefix match ahead of a name-only match", async () => {
+    await insertInstrument(instrumentInput({ symbol: "ZZSRCHGAMMAX", name: "Unrelated Co" }));
+    await insertInstrument(instrumentInput({ symbol: "ZZOTHERCODE1", name: "ZZSRCHGAMMA Holdings" }));
+
+    const { data } = await searchInstrumentsPage("ZZSRCHGAMMA", { limit: 20, cursor: null });
+
+    expect(data[0]?.symbol).toBe("ZZSRCHGAMMAX");
+  });
+
+  it("excludes inactive instruments", async () => {
+    await insertInstrument(instrumentInput({ symbol: "ZZSEARCHDELTA", active: false }));
+
+    const { data } = await searchInstrumentsPage("ZZSEARCHDELTA", { limit: 20, cursor: null });
+
+    expect(data.some((i) => i.symbol === "ZZSEARCHDELTA")).toBe(false);
+  });
+
+  it("returns no results and a null cursor for a query with no match", async () => {
+    const { data, nextCursor } = await searchInstrumentsPage("ZZNOMATCHQUERY", { limit: 20, cursor: null });
+    expect(data).toEqual([]);
+    expect(nextCursor).toBeNull();
+  });
+
+  it("paginates with no gaps or duplicates across pages", async () => {
+    for (const suffix of ["A", "B", "C", "D", "E"]) {
+      await insertInstrument(instrumentInput({ symbol: `ZZSEARCHPAGE${suffix}`, name: "Page Co" }));
+    }
+
+    const page1 = await searchInstrumentsPage("ZZSEARCHPAGE", { limit: 2, cursor: null });
+    expect(page1.data).toHaveLength(2);
+    expect(page1.nextCursor).not.toBeNull();
+
+    const page2 = await searchInstrumentsPage("ZZSEARCHPAGE", { limit: 2, cursor: page1.nextCursor });
+    expect(page2.data).toHaveLength(2);
+    expect(page2.nextCursor).not.toBeNull();
+
+    const page3 = await searchInstrumentsPage("ZZSEARCHPAGE", { limit: 2, cursor: page2.nextCursor });
+    expect(page3.data).toHaveLength(1);
+    expect(page3.nextCursor).toBeNull();
+
+    const allSymbols = [...page1.data, ...page2.data, ...page3.data].map((i) => i.symbol);
+    expect(new Set(allSymbols).size).toBe(5);
+    expect(allSymbols.sort()).toEqual(["ZZSEARCHPAGEA", "ZZSEARCHPAGEB", "ZZSEARCHPAGEC", "ZZSEARCHPAGED", "ZZSEARCHPAGEE"]);
+  });
+
+  it("treats a literal % in the query as a literal character, not a wildcard", async () => {
+    await insertInstrument(instrumentInput({ symbol: "ZZSEARCHPCT", name: "50% Holdings" }));
+    await insertInstrument(instrumentInput({ symbol: "ZZSEARCHNOPCT", name: "No Percent Co" }));
+
+    const { data } = await searchInstrumentsPage("50%", { limit: 20, cursor: null });
+
+    expect(data.map((i) => i.symbol)).toEqual(["ZZSEARCHPCT"]);
   });
 });
 

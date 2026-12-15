@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, gte, inArray, or } from "drizzle-orm";
+import { and, asc, eq, gt, gte, ilike, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import {
   competitions,
@@ -108,6 +108,74 @@ export async function listHotInstruments() {
 export async function getInstrumentById(id: string, txDb: DbOrTx = db) {
   const [row] = await txDb.select().from(instruments).where(eq(instruments.id, id)).limit(1);
   return row ?? null;
+}
+
+// Escapes ILIKE/LIKE metacharacters (%, _, backslash) in untrusted search
+// input, so a search for a literal "50%" isn't interpreted as a wildcard.
+// This only makes the pattern's special characters literal - it is NOT by
+// itself what prevents SQL injection; the caller still passes the result
+// as a bound parameter (drizzle's ilike()/sql`` placeholders), never
+// string-concatenated into raw SQL text.
+function escapeLikeMetacharacters(raw: string): string {
+  return raw.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
+}
+
+// Indexing decision (stock-catalog, checked against the real imported
+// catalog - 2444 rows, the full NSE EQ-series universe as of 2026-12-15):
+// EXPLAIN ANALYZE on a 2-character query (the worst case - the shortest
+// allowed, matching the most rows) showed a plain sequential scan at
+// ~6-8ms execution time, with Postgres's own planner correctly judging an
+// index not worth using even where one existed. No pg_trgm/GIN index was
+// added - this table's size is bounded by NSE's own real EQ-series symbol
+// count (a few thousand, not unbounded), not something this app's own
+// growth could push past this comfortably-fast range. Revisit only if a
+// future EXPLAIN on the real table shows otherwise.
+export type InstrumentSearchCursor = { rank: 0 | 1; symbol: string };
+
+// GET /trade/instruments/search (stock-catalog) - searches the FULL
+// catalog (active instruments, featured or not) by symbol or name,
+// ranked so a symbol-prefix match ("RELI" -> RELIANCE) sorts ahead of a
+// mid-string/name-only match, then alphabetically within each rank.
+// Cursor-paginated on (rank, symbol) together - `rank` is a derived CASE
+// expression (0 = symbol starts with the query, 1 = otherwise), not a
+// real column, so it's selected alongside each row and the next page's
+// cursor carries the last row's own rank forward rather than
+// recomputing it blind.
+export async function searchInstrumentsPage(
+  query: string,
+  opts: { limit: number; cursor: InstrumentSearchCursor | null },
+): Promise<{ data: (typeof instruments.$inferSelect)[]; nextCursor: InstrumentSearchCursor | null }> {
+  const escaped = escapeLikeMetacharacters(query);
+  const containsPattern = `%${escaped}%`;
+  const prefixPattern = `${escaped}%`;
+  const rankExpr = sql<number>`case when ${instruments.symbol} ilike ${prefixPattern} then 0 else 1 end`;
+
+  const matchCondition = or(ilike(instruments.symbol, containsPattern), ilike(instruments.name, containsPattern))!;
+  const conditions = [eq(instruments.active, true), matchCondition];
+
+  if (opts.cursor) {
+    conditions.push(
+      or(
+        sql`${rankExpr} > ${opts.cursor.rank}`,
+        and(sql`${rankExpr} = ${opts.cursor.rank}`, gt(instruments.symbol, opts.cursor.symbol))!,
+      )!,
+    );
+  }
+
+  const rows = await db
+    .select({ instrument: instruments, rank: rankExpr })
+    .from(instruments)
+    .where(and(...conditions))
+    .orderBy(rankExpr, asc(instruments.symbol))
+    .limit(opts.limit + 1);
+
+  const hasMore = rows.length > opts.limit;
+  const page = hasMore ? rows.slice(0, opts.limit) : rows;
+  const last = page[page.length - 1];
+  const nextCursor =
+    hasMore && last ? { rank: last.rank as 0 | 1, symbol: last.instrument.symbol } : null;
+
+  return { data: page.map((r) => r.instrument), nextCursor };
 }
 
 // watchlist-update: one query for the default-seed symbol list, instead of

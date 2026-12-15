@@ -10841,6 +10841,296 @@
         }
       }
     },
+    "/api/v1/trade/instruments/search": {
+      "get": {
+        "summary": "Search the full NSE equity catalog by symbol or name (stock-catalog)",
+        "description": "Unlike GET /trade/instruments (which only ever returns the curated/featured list), this searches every active instrument - including the ~2000+ auto-imported NSE stocks - by symbol or company name, case-insensitive. Results are ranked with a symbol-prefix match (e.g. 'RELI' -> RELIANCE) ahead of a mid-string or name-only match, then alphabetically. Quote-enriched (and sparkline-enriched) only for this page's own rows, never the whole matching set, so this endpoint's cost never scales with catalog size the way returning every match with a live quote would. `about`/`tip`/`sector`/`logoUrl` are null for most auto-imported stocks (no staff-written copy or sector classification exists yet) - the app should fall back to initials for a null `logoUrl` and simply omit an empty About/Tip section.",
+        "tags": [
+          "Trade"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 100,
+              "description": "Symbol or company name, case-insensitive.",
+              "example": "RELI"
+            },
+            "required": true,
+            "description": "Symbol or company name, case-insensitive.",
+            "name": "q",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Opaque pagination cursor from a previous page's nextCursor."
+            },
+            "required": false,
+            "description": "Opaque pagination cursor from a previous page's nextCursor.",
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 20,
+              "description": "Page size, max 20.",
+              "example": 20
+            },
+            "required": false,
+            "description": "Page size, max 20.",
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of matching instruments with their live quotes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "symbol": {
+                            "type": "string",
+                            "example": "RELIANCE"
+                          },
+                          "exchange": {
+                            "type": "string",
+                            "example": "NSE"
+                          },
+                          "name": {
+                            "type": "string",
+                            "example": "Reliance Industries Ltd"
+                          },
+                          "sector": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "example": "Oil, Gas & Conglomerate"
+                          },
+                          "tags": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "example": [
+                              "NIFTY 50",
+                              "Large cap"
+                            ]
+                          },
+                          "lotSize": {
+                            "type": "integer",
+                            "example": 1
+                          },
+                          "halted": {
+                            "type": "boolean"
+                          },
+                          "logoUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "uri",
+                            "example": "https://assets.parqet.com/logos/symbol/RELIANCE.NS"
+                          },
+                          "quote": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "pricePaise": {
+                                "type": "integer",
+                                "description": "Last traded price, in paise.",
+                                "example": 284510
+                              },
+                              "changePaise": {
+                                "type": "integer",
+                                "example": 1250
+                              },
+                              "changePercent": {
+                                "type": "number",
+                                "example": 0.44
+                              },
+                              "openPaise": {
+                                "type": "integer",
+                                "example": 283000
+                              },
+                              "highPaise": {
+                                "type": "integer",
+                                "example": 285200
+                              },
+                              "lowPaise": {
+                                "type": "integer",
+                                "example": 282500
+                              },
+                              "previousClosePaise": {
+                                "type": "integer",
+                                "example": 283260
+                              },
+                              "volume": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "example": 5231400
+                              },
+                              "asOf": {
+                                "type": "string",
+                                "format": "date-time",
+                                "description": "When this quote was captured by the market-data vendor."
+                              }
+                            },
+                            "required": [
+                              "pricePaise",
+                              "changePaise",
+                              "changePercent",
+                              "openPaise",
+                              "highPaise",
+                              "lowPaise",
+                              "previousClosePaise",
+                              "volume",
+                              "asOf"
+                            ]
+                          },
+                          "sparkline": {
+                            "type": "array",
+                            "items": {
+                              "type": "integer"
+                            },
+                            "description": "Closing price per 1D candle, in paise, oldest first.",
+                            "example": [
+                              283000,
+                              283400,
+                              284100,
+                              283800,
+                              284510
+                            ]
+                          }
+                        },
+                        "required": [
+                          "symbol",
+                          "exchange",
+                          "name",
+                          "sector",
+                          "tags",
+                          "lotSize",
+                          "halted",
+                          "logoUrl",
+                          "quote",
+                          "sparkline"
+                        ]
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "disclaimer": {
+                      "type": "string",
+                      "example": "Prices and charts are real NSE market data, used for virtual practice only. Trades here use V Money, never real rupees. Nothing on this screen is investment advice."
+                    },
+                    "disclaimerLocalized": {
+                      "type": "object",
+                      "properties": {
+                        "en": {
+                          "type": "string"
+                        },
+                        "hi": {
+                          "type": "string"
+                        },
+                        "hx": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "en",
+                        "hi",
+                        "hx"
+                      ],
+                      "example": {
+                        "en": "Prices and charts are real NSE market data, used for virtual practice only. Trades here use V Money, never real rupees. Nothing on this screen is investment advice.",
+                        "hi": "कीमतें और चार्ट असली NSE बाज़ार डेटा हैं, सिर्फ़ वर्चुअल अभ्यास के लिए इस्तेमाल होते हैं। यहाँ ट्रेड V Money से होते हैं, असली रुपयों से नहीं। इस स्क्रीन पर कुछ भी निवेश सलाह नहीं है।",
+                        "hx": "Prices aur charts real NSE market data hain, sirf virtual practice ke liye. Yahaan trades V Money se hote hain, real rupees se nahi. Is screen par kuch bhi investment advice nahi hai."
+                      }
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor",
+                    "disclaimer",
+                    "disclaimerLocalized"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "q shorter than 2 characters, or an invalid cursor/limit",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "Request validation failed"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "Sign-in required"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Onboarding, parental consent or legal acceptance is incomplete",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Complete onboarding before using this feature"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/trade/instruments/{symbol}": {
       "get": {
         "summary": "Get one instrument's detail with a live quote (TR-15/17/19/20)",
