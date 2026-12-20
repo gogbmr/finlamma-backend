@@ -791,6 +791,18 @@ describe("settleDueCompetitions", () => {
 
     expect(result).toEqual({ settled: 1, skipped: 1 });
     expect(mockMarkCompetitionSettled).toHaveBeenCalledWith(expect.anything(), "comp_b", NOW);
+    // settlement-logging: the unexpected failure on comp_a is now visible
+    // in activity_logs too, not just console/Sentry - never a settledAt
+    // write, so tomorrow's sweep still retries comp_a.
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorType: "system",
+        action: "competitions.settlement_failed",
+        targetType: "competitions",
+        targetId: "comp_a",
+        metadata: { error: "boom" },
+      }),
+    );
   });
 });
 
@@ -1776,6 +1788,18 @@ describe("settleDueContests", () => {
     const result = await settleDueContests(SETTLE_NOW);
 
     expect(result).toEqual({ settled: 1, skipped: 1 });
+    // settlement-logging: the unexpected failure on contest_broken is now
+    // visible in activity_logs too, not just console/Sentry - never a
+    // settledAt write, so tomorrow's sweep still retries contest_broken.
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorType: "system",
+        action: "contests.settlement_failed",
+        targetType: "competitions",
+        targetId: "contest_broken",
+        metadata: { error: "boom" },
+      }),
+    );
     errorSpy.mockRestore();
   });
 });

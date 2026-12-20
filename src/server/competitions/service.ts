@@ -631,10 +631,23 @@ export async function settleDueCompetitions(now: Date = new Date()): Promise<{ s
       // idiom runAccountDeletionReconciliationSweep's own escalation log
       // already uses, for the same reason (logInternalError has no
       // separate metadata field to attach an id to).
-      logInternalError(
-        "competitions.settlement_failed",
-        new Error(`competitionId=${competition.id}: ${err instanceof Error ? err.message : String(err)}`),
-      );
+      const message = err instanceof Error ? err.message : String(err);
+      logInternalError("competitions.settlement_failed", new Error(`competitionId=${competition.id}: ${message}`));
+      // settlement-logging fix: an unexpected error here (anything other
+      // than the two known, always-DB-logged "no price" paths) used to be
+      // visible ONLY in console/Sentry - a competition could sit unsettled
+      // indefinitely with zero trace in activity_logs, making it
+      // indistinguishable from "the sweep simply never ran" when diagnosing
+      // after the fact. This is a plain append-only insert, never a
+      // settlement decision - settledAt is untouched, so tomorrow's sweep
+      // still retries exactly as before.
+      await logActivity({
+        actorType: "system",
+        action: "competitions.settlement_failed",
+        targetType: "competitions",
+        targetId: competition.id,
+        metadata: { error: message },
+      });
       skipped++;
     }
   }
@@ -1868,10 +1881,20 @@ export async function settleDueContests(now: Date = new Date()): Promise<{ settl
       if (didSettle) settled++;
       else skipped++;
     } catch (err) {
-      logInternalError(
-        "contests.settlement_failed",
-        new Error(`competitionId=${competition.id}: ${err instanceof Error ? err.message : String(err)}`),
-      );
+      const message = err instanceof Error ? err.message : String(err);
+      logInternalError("contests.settlement_failed", new Error(`competitionId=${competition.id}: ${message}`));
+      // settlement-logging fix: same reasoning as settleDueCompetitions'
+      // own catch above - an unexpected error here (distinct from the
+      // three known reasons logContestSettlementSkipped already writes to
+      // activity_logs) used to leave no DB trace at all. Append-only, no
+      // settlement decision made - settledAt stays untouched either way.
+      await logActivity({
+        actorType: "system",
+        action: "contests.settlement_failed",
+        targetType: "competitions",
+        targetId: competition.id,
+        metadata: { error: message },
+      });
       skipped++;
     }
   }
