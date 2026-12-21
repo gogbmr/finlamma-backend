@@ -12,10 +12,17 @@ export const badgeStatusEnum = pgEnum("badge_status", ["draft", "published"]);
 export const badgeCategoryEnum = pgEnum("badge_category", ["learning", "streak", "trading", "news"]);
 
 // Admin-editable, unbounded content type - same D25 shape as
-// mentors/worlds. `criteria` is a small, extensible {type, threshold} shape
-// (src/server/badges/schemas.ts) - adding a new criteria TYPE needs a new
-// evaluator (a code change); the badges staff actually create from existing
-// types is pure data. `vmReward` is bounds-checked at the schema layer
+// mentors/worlds. `criteria` is jsonb with NO single fixed shape any more
+// (badge-conditions) - a pre-existing row is still the old
+// `{ type, threshold }` shape (src/server/badges/schemas.ts's old
+// BadgeCriteria), a new one is `{ kind: "conditions", conditions: [...] }`
+// or `{ kind: "external" }`. Both shapes are live in production at once
+// (the data migration that rewrites old rows into the new shape runs
+// separately, after this column/code deploys - see
+// src/server/badges/migrate-criteria.ts), so this column is typed `unknown`
+// here and every reader goes through
+// src/server/badges/schemas.ts's `normalizeBadgeCriteria`, never a raw
+// cast. `vmReward` is bounds-checked at the schema layer
 // (MAX_BADGE_VM_REWARD) the same way reward_rules' amounts already are.
 // `iconKey` is a free-text identifier the app maps to a bundled icon asset,
 // not an uploaded image - v1 doesn't need per-badge custom art.
@@ -26,7 +33,7 @@ export const badges = pgTable(
     name: jsonb("name").$type<LocalizedText>().notNull(),
     description: jsonb("description").$type<LocalizedText>().notNull(),
     category: badgeCategoryEnum("category").notNull(),
-    criteria: jsonb("criteria").$type<{ type: string; threshold: number }>().notNull(),
+    criteria: jsonb("criteria").$type<unknown>().notNull(),
     vmReward: integer("vm_reward").notNull(),
     iconKey: text("icon_key"),
     // App asks batch, item A10, additive: a real staff-uploaded icon image
@@ -40,6 +47,12 @@ export const badges = pgTable(
     publishedBy: uuid("published_by").references(() => staffMembers.id, {
       onDelete: "set null",
     }),
+    // badge-conditions: optional grouping so the app can show "Bronze/
+    // Silver/Gold"-style tiers and a "next tier" - purely display data, no
+    // server-side logic reads these (the app groups/sorts the badge list it
+    // already gets back). Both null for every badge with no series.
+    seriesKey: text("series_key"),
+    tierOrder: integer("tier_order"),
   },
   (t) => [index("badges_status_idx").on(t.status)],
 ).enableRLS();

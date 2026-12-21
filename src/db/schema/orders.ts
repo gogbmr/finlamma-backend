@@ -78,6 +78,11 @@ export const orders = pgTable(
     // together before this - without it, that query would need a full scan
     // of the user's entire order history per contest per entrant.
     index("orders_user_instrument_filled_idx").on(t.userId, t.instrumentId, t.filledAt),
+    // badge-conditions: the trades_filled metric counts a user's filled
+    // orders in a window - (userId, status, filledAt) lets that be a range
+    // scan instead of a full per-user scan over every order regardless of
+    // status.
+    index("orders_user_status_filled_idx").on(t.userId, t.status, t.filledAt),
   ],
 ).enableRLS();
 
