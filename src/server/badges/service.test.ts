@@ -9,6 +9,7 @@ const mockListAllBadges = vi.fn();
 const mockListPublishedBadges = vi.fn();
 const mockListUnlockedBadgeIdsForUser = vi.fn();
 const mockListUserBadgesForUser = vi.fn();
+const mockListActiveUserIds = vi.fn();
 const mockAwardBadgeAndCreditVmoney = vi.fn();
 const mockSetBadgeIconImageKey = vi.fn();
 vi.mock("./repo", () => ({
@@ -21,6 +22,7 @@ vi.mock("./repo", () => ({
   listPublishedBadges: () => mockListPublishedBadges(),
   listUnlockedBadgeIdsForUser: (userId: unknown) => mockListUnlockedBadgeIdsForUser(userId),
   listUserBadgesForUser: (userId: unknown) => mockListUserBadgesForUser(userId),
+  listActiveUserIds: () => mockListActiveUserIds(),
   awardBadgeAndCreditVmoney: (userId: unknown, badgeId: unknown, vmoney: unknown) =>
     mockAwardBadgeAndCreditVmoney(userId, badgeId, vmoney),
   setBadgeIconImageKey: (id: unknown, key: unknown) => mockSetBadgeIconImageKey(id, key),
@@ -34,16 +36,22 @@ vi.mock("@/lib/s3", () => ({
     mockUploadObject(key, body, contentType),
 }));
 
-const mockLessonsCompleted = vi.fn();
-const mockStreakDays = vi.fn();
-const mockQuizAccuracy = vi.fn();
+// badge-conditions: evaluateConditions is the one evaluation entry point
+// service.ts now calls - per-metric specifics (lessons_completed,
+// streak_days_longest, ...) are covered by evaluators.test.ts instead, so
+// this file only has to fake "did the conditions pass, with what progress."
+const mockEvaluateConditions = vi.fn();
 vi.mock("./evaluators", () => ({
-  BADGE_CRITERIA_EVALUATORS: {
-    lessons_completed: (userId: unknown) => mockLessonsCompleted(userId),
-    streak_days: (userId: unknown) => mockStreakDays(userId),
-    quiz_accuracy_pct: (userId: unknown) => mockQuizAccuracy(userId),
-  },
+  evaluateConditions: (userId: unknown, conditions: unknown, now?: unknown) =>
+    mockEvaluateConditions(userId, conditions, now),
 }));
+
+function conditionResult(overrides: Partial<Record<string, unknown>> = {}) {
+  return { metric: "lessons_completed", window: "all_time", windowDays: null, value: 5, current: 5, passed: true, ...overrides };
+}
+
+const mockInngestSend = vi.fn();
+vi.mock("@/lib/inngest", () => ({ inngest: { send: (event: unknown) => mockInngestSend(event) } }));
 
 const mockGetVmIssuanceMultiplier = vi.fn();
 vi.mock("@/server/economy/service", () => ({
@@ -61,10 +69,12 @@ vi.mock("@/lib/http", () => ({
 }));
 
 import {
+  backfillBadgeForAllActiveUsers,
   createBadgeDraft,
   evaluateBadgesForUser,
   getBadgeEditorData,
   getMyBadges,
+  previewBadgeAward,
   publishBadge,
   unpublishBadge,
   updateBadgeDraft,
@@ -75,15 +85,22 @@ const ACTOR = { id: "staff_1" };
 const USER = { id: "user_1" };
 const META = { ip: "1.2.3.4", userAgent: "test-agent" };
 
+const LESSONS_COMPLETED_CRITERIA = {
+  kind: "conditions" as const,
+  conditions: [{ metric: "lessons_completed", window: "all_time", comparison: ">=", value: 5 }],
+};
+
 function badgeRow(overrides: Partial<Record<string, unknown>> = {}) {
   return {
     id: "badge_1",
     name: { en: "Pehla Kadam", hi: "x", hx: "x" },
     description: { en: "x", hi: "x", hx: "x" },
     category: "learning",
-    criteria: { type: "lessons_completed", threshold: 5 },
+    criteria: LESSONS_COMPLETED_CRITERIA,
     vmReward: 50,
     iconKey: null,
+    seriesKey: null,
+    tierOrder: null,
     status: "draft" as const,
     ...overrides,
   };
@@ -107,7 +124,7 @@ describe("publishBadge", () => {
     expect(mockPublishBadgeRow).not.toHaveBeenCalled();
   });
 
-  it("publishes and logs when every field is filled", async () => {
+  it("publishes, logs, and fires the publish-backfill event", async () => {
     mockGetBadgeById.mockResolvedValueOnce(badgeRow());
     mockPublishBadgeRow.mockResolvedValueOnce(badgeRow({ status: "published" }));
 
@@ -115,6 +132,18 @@ describe("publishBadge", () => {
 
     expect(result.status).toBe("published");
     expect(mockLogActivity).toHaveBeenCalledWith(expect.objectContaining({ action: "badge.published" }));
+    expect(mockInngestSend).toHaveBeenCalledWith({ name: "badges/published", data: { badgeId: "badge_1" } });
+  });
+
+  it("a failed backfill-event send never fails the publish itself", async () => {
+    mockGetBadgeById.mockResolvedValueOnce(badgeRow());
+    mockPublishBadgeRow.mockResolvedValueOnce(badgeRow({ status: "published" }));
+    mockInngestSend.mockRejectedValueOnce(new Error("inngest down"));
+
+    const result = await publishBadge(ACTOR, "badge_1", META);
+
+    expect(result.status).toBe("published");
+    expect(mockLogInternalError).toHaveBeenCalledWith("badges.publish_backfill_send_failed", expect.any(Error));
   });
 });
 
@@ -144,10 +173,10 @@ describe("createBadgeDraft / updateBadgeDraft / unpublishBadge", () => {
 });
 
 describe("evaluateBadgesForUser", () => {
-  it("awards a badge once progress clears the threshold, crediting VM (in one transaction) and logging", async () => {
+  it("awards a badge once every condition passes, crediting VM (in one transaction) and logging", async () => {
     mockListPublishedBadges.mockResolvedValueOnce([badgeRow()]);
     mockListUnlockedBadgeIdsForUser.mockResolvedValueOnce(new Set());
-    mockLessonsCompleted.mockResolvedValueOnce(5);
+    mockEvaluateConditions.mockResolvedValueOnce({ passed: true, conditions: [conditionResult()] });
     mockAwardBadgeAndCreditVmoney.mockResolvedValueOnce({
       userBadge: { id: "ub_1", userId: USER.id, badgeId: "badge_1" },
       vmRow: { id: "ledger_1" },
@@ -167,7 +196,7 @@ describe("evaluateBadgesForUser", () => {
   it("applies the current VM issuance multiplier to the badge's base VM reward", async () => {
     mockListPublishedBadges.mockResolvedValueOnce([badgeRow({ vmReward: 50 })]);
     mockListUnlockedBadgeIdsForUser.mockResolvedValueOnce(new Set());
-    mockLessonsCompleted.mockResolvedValueOnce(5);
+    mockEvaluateConditions.mockResolvedValueOnce({ passed: true, conditions: [conditionResult()] });
     mockGetVmIssuanceMultiplier.mockResolvedValueOnce(2);
     mockAwardBadgeAndCreditVmoney.mockResolvedValueOnce({ userBadge: { id: "ub_1" }, vmRow: { id: "ledger_1" } });
 
@@ -187,13 +216,44 @@ describe("evaluateBadgesForUser", () => {
     const unlocked = await evaluateBadgesForUser(USER, META);
 
     expect(unlocked).toHaveLength(0);
-    expect(mockLessonsCompleted).not.toHaveBeenCalled();
+    expect(mockEvaluateConditions).not.toHaveBeenCalled();
     expect(mockAwardBadgeAndCreditVmoney).not.toHaveBeenCalled();
+  });
+
+  it("never auto-evaluates an external badge", async () => {
+    mockListPublishedBadges.mockResolvedValueOnce([badgeRow({ criteria: { kind: "external" } })]);
+    mockListUnlockedBadgeIdsForUser.mockResolvedValueOnce(new Set());
+
+    const unlocked = await evaluateBadgesForUser(USER, META);
+
+    expect(unlocked).toHaveLength(0);
+    expect(mockEvaluateConditions).not.toHaveBeenCalled();
+  });
+
+  it("skips a badge with no condition on any of this trigger's relevant metrics", async () => {
+    mockListPublishedBadges.mockResolvedValueOnce([badgeRow()]); // only conditions on lessons_completed
+    mockListUnlockedBadgeIdsForUser.mockResolvedValueOnce(new Set());
+
+    const unlocked = await evaluateBadgesForUser(USER, META, { relevantMetrics: ["trades_filled"] });
+
+    expect(unlocked).toHaveLength(0);
+    expect(mockEvaluateConditions).not.toHaveBeenCalled();
+  });
+
+  it("evaluates a badge whose conditions include a relevant metric even when relevantMetrics is scoped", async () => {
+    mockListPublishedBadges.mockResolvedValueOnce([badgeRow()]); // conditions on lessons_completed
+    mockListUnlockedBadgeIdsForUser.mockResolvedValueOnce(new Set());
+    mockEvaluateConditions.mockResolvedValueOnce({ passed: true, conditions: [conditionResult()] });
+    mockAwardBadgeAndCreditVmoney.mockResolvedValueOnce({ userBadge: { id: "ub_1" }, vmRow: { id: "ledger_1" } });
+
+    const unlocked = await evaluateBadgesForUser(USER, META, { relevantMetrics: ["lessons_completed"] });
+
+    expect(unlocked).toHaveLength(1);
   });
 
   it("running evaluation twice never re-awards or re-credits (idempotent)", async () => {
     mockListPublishedBadges.mockResolvedValue([badgeRow()]);
-    mockLessonsCompleted.mockResolvedValue(5);
+    mockEvaluateConditions.mockResolvedValue({ passed: true, conditions: [conditionResult()] });
 
     // First run: genuinely unlocks.
     mockListUnlockedBadgeIdsForUser.mockResolvedValueOnce(new Set());
@@ -209,10 +269,13 @@ describe("evaluateBadgesForUser", () => {
     expect(mockAwardBadgeAndCreditVmoney).toHaveBeenCalledTimes(1);
   });
 
-  it("does not award a badge whose progress hasn't reached the threshold yet", async () => {
-    mockListPublishedBadges.mockResolvedValueOnce([badgeRow({ criteria: { type: "lessons_completed", threshold: 10 } })]);
+  it("does not award a badge whose conditions haven't all passed yet", async () => {
+    mockListPublishedBadges.mockResolvedValueOnce([badgeRow()]);
     mockListUnlockedBadgeIdsForUser.mockResolvedValueOnce(new Set());
-    mockLessonsCompleted.mockResolvedValueOnce(5);
+    mockEvaluateConditions.mockResolvedValueOnce({
+      passed: false,
+      conditions: [conditionResult({ current: 3, passed: false })],
+    });
 
     const unlocked = await evaluateBadgesForUser(USER, META);
 
@@ -223,7 +286,7 @@ describe("evaluateBadgesForUser", () => {
   it("skips a badge that lost the award race (awardBadgeAndCreditVmoney returns null) without logging a fake unlock", async () => {
     mockListPublishedBadges.mockResolvedValueOnce([badgeRow()]);
     mockListUnlockedBadgeIdsForUser.mockResolvedValueOnce(new Set());
-    mockLessonsCompleted.mockResolvedValueOnce(5);
+    mockEvaluateConditions.mockResolvedValueOnce({ passed: true, conditions: [conditionResult()] });
     mockAwardBadgeAndCreditVmoney.mockResolvedValueOnce(null);
 
     const unlocked = await evaluateBadgesForUser(USER, META);
@@ -234,12 +297,12 @@ describe("evaluateBadgesForUser", () => {
 
   it("one badge's evaluation failure never stops the others from being checked", async () => {
     mockListPublishedBadges.mockResolvedValueOnce([
-      badgeRow({ id: "badge_broken", criteria: { type: "lessons_completed", threshold: 1 } }),
-      badgeRow({ id: "badge_ok", criteria: { type: "streak_days", threshold: 3 } }),
+      badgeRow({ id: "badge_broken" }),
+      badgeRow({ id: "badge_ok" }),
     ]);
     mockListUnlockedBadgeIdsForUser.mockResolvedValueOnce(new Set());
-    mockLessonsCompleted.mockRejectedValueOnce(new Error("boom"));
-    mockStreakDays.mockResolvedValueOnce(3);
+    mockEvaluateConditions.mockRejectedValueOnce(new Error("boom"));
+    mockEvaluateConditions.mockResolvedValueOnce({ passed: true, conditions: [conditionResult()] });
     mockAwardBadgeAndCreditVmoney.mockResolvedValueOnce({ userBadge: { id: "ub_ok" }, vmRow: { id: "ledger_1" } });
 
     const unlocked = await evaluateBadgesForUser(USER, META);
@@ -251,12 +314,11 @@ describe("evaluateBadgesForUser", () => {
 
   it("a credit failure inside the transaction never logs a fake unlock - the caller's try/catch still isolates this badge from the others", async () => {
     mockListPublishedBadges.mockResolvedValueOnce([
-      badgeRow({ id: "badge_broken", criteria: { type: "lessons_completed", threshold: 1 } }),
-      badgeRow({ id: "badge_ok", criteria: { type: "streak_days", threshold: 3 } }),
+      badgeRow({ id: "badge_broken" }),
+      badgeRow({ id: "badge_ok" }),
     ]);
     mockListUnlockedBadgeIdsForUser.mockResolvedValueOnce(new Set());
-    mockLessonsCompleted.mockResolvedValueOnce(1);
-    mockStreakDays.mockResolvedValueOnce(3);
+    mockEvaluateConditions.mockResolvedValue({ passed: true, conditions: [conditionResult()] });
     // Simulates the whole transaction (award + credit) failing/rolling back -
     // the real repo function throws in that case (a rejected transaction
     // promise), never returns a half-done result.
@@ -274,11 +336,74 @@ describe("evaluateBadgesForUser", () => {
   });
 });
 
+describe("previewBadgeAward", () => {
+  it("returns zero for an external badge without listing any users", async () => {
+    mockGetBadgeById.mockResolvedValueOnce(badgeRow({ criteria: { kind: "external" } }));
+
+    const result = await previewBadgeAward("badge_1");
+
+    expect(result).toEqual({ wouldAwardUserCount: 0, totalVm: 0 });
+    expect(mockListActiveUserIds).not.toHaveBeenCalled();
+  });
+
+  it("counts every active user who would qualify, in whole VM (not paise)", async () => {
+    mockGetBadgeById.mockResolvedValueOnce(badgeRow({ vmReward: 50 }));
+    mockListActiveUserIds.mockResolvedValueOnce(["u1", "u2", "u3"]);
+    mockEvaluateConditions
+      .mockResolvedValueOnce({ passed: true, conditions: [conditionResult()] })
+      .mockResolvedValueOnce({ passed: false, conditions: [conditionResult({ current: 1, passed: false })] })
+      .mockResolvedValueOnce({ passed: true, conditions: [conditionResult()] });
+    mockGetVmIssuanceMultiplier.mockResolvedValueOnce(1);
+
+    const result = await previewBadgeAward("badge_1");
+
+    expect(result).toEqual({ wouldAwardUserCount: 2, totalVm: 100 });
+  });
+
+  it("never calls awardBadgeAndCreditVmoney - it only reads", async () => {
+    mockGetBadgeById.mockResolvedValueOnce(badgeRow());
+    mockListActiveUserIds.mockResolvedValueOnce(["u1"]);
+    mockEvaluateConditions.mockResolvedValueOnce({ passed: true, conditions: [conditionResult()] });
+    mockGetVmIssuanceMultiplier.mockResolvedValueOnce(1);
+
+    await previewBadgeAward("badge_1");
+
+    expect(mockAwardBadgeAndCreditVmoney).not.toHaveBeenCalled();
+  });
+});
+
+describe("backfillBadgeForAllActiveUsers", () => {
+  it("awards every active user who already qualifies, via the real evaluateBadgesForUser path", async () => {
+    mockGetBadgeById.mockResolvedValueOnce(badgeRow());
+    mockListActiveUserIds.mockResolvedValueOnce(["u1", "u2"]);
+    mockListPublishedBadges.mockResolvedValue([badgeRow()]);
+    mockListUnlockedBadgeIdsForUser.mockResolvedValueOnce(new Set()).mockResolvedValueOnce(new Set(["badge_1"]));
+    mockEvaluateConditions.mockResolvedValueOnce({ passed: true, conditions: [conditionResult()] });
+    mockAwardBadgeAndCreditVmoney.mockResolvedValueOnce({ userBadge: { id: "ub_1" }, vmRow: { id: "ledger_1" } });
+
+    const result = await backfillBadgeForAllActiveUsers("badge_1", META);
+
+    expect(result).toEqual({ awarded: 1 }); // u2 already had it
+  });
+
+  it("is a no-op for an external badge", async () => {
+    mockGetBadgeById.mockResolvedValueOnce(badgeRow({ criteria: { kind: "external" } }));
+
+    const result = await backfillBadgeForAllActiveUsers("badge_1", META);
+
+    expect(result).toEqual({ awarded: 0 });
+    expect(mockListActiveUserIds).not.toHaveBeenCalled();
+  });
+});
+
 describe("getMyBadges", () => {
   it("shows real progress for a locked badge, capped at the threshold", async () => {
-    mockListPublishedBadges.mockResolvedValueOnce([badgeRow({ criteria: { type: "lessons_completed", threshold: 5 } })]);
+    mockListPublishedBadges.mockResolvedValueOnce([badgeRow()]);
     mockListUserBadgesForUser.mockResolvedValueOnce([]);
-    mockLessonsCompleted.mockResolvedValueOnce(3);
+    mockEvaluateConditions.mockResolvedValueOnce({
+      passed: false,
+      conditions: [conditionResult({ current: 3, passed: false })],
+    });
 
     const result = await getMyBadges(USER.id);
 
@@ -289,22 +414,59 @@ describe("getMyBadges", () => {
 
   it("shows an unlocked badge at full progress with its unlock date, without re-evaluating", async () => {
     const unlockedAt = new Date("2026-04-17T00:00:00.000Z");
-    mockListPublishedBadges.mockResolvedValueOnce([badgeRow({ criteria: { type: "lessons_completed", threshold: 5 } })]);
+    mockListPublishedBadges.mockResolvedValueOnce([badgeRow()]);
     mockListUserBadgesForUser.mockResolvedValueOnce([{ badgeId: "badge_1", createdAt: unlockedAt }]);
 
     const result = await getMyBadges(USER.id);
 
     expect(result).toEqual([
-      expect.objectContaining({ progress: 5, unlocked: true, unlockedAt }),
+      expect.objectContaining({ progress: 5, target: 5, unlocked: true, unlockedAt }),
     ]);
-    expect(mockLessonsCompleted).not.toHaveBeenCalled();
+    expect(mockEvaluateConditions).not.toHaveBeenCalled();
+  });
+
+  it("reports target/progress from the condition furthest from done, for a multi-condition badge", async () => {
+    mockListPublishedBadges.mockResolvedValueOnce([
+      badgeRow({
+        criteria: {
+          kind: "conditions",
+          conditions: [
+            { metric: "lessons_completed", window: "all_time", comparison: ">=", value: 10 },
+            { metric: "quiz_accuracy_pct", window: "all_time", comparison: ">=", value: 80 },
+          ],
+        },
+      }),
+    ]);
+    mockListUserBadgesForUser.mockResolvedValueOnce([]);
+    mockEvaluateConditions.mockResolvedValueOnce({
+      passed: false,
+      conditions: [
+        conditionResult({ metric: "lessons_completed", value: 10, current: 9, passed: false }), // 90% done
+        conditionResult({ metric: "quiz_accuracy_pct", value: 80, current: 40, passed: false }), // 50% done - the bottleneck
+      ],
+    });
+
+    const result = await getMyBadges(USER.id);
+
+    expect(result[0]).toMatchObject({ target: 80, progress: 40 });
+    expect(result[0]!.conditions).toHaveLength(2);
+  });
+
+  it("gives an external badge a binary 0/1 target/progress with no conditions array entries", async () => {
+    mockListPublishedBadges.mockResolvedValueOnce([badgeRow({ criteria: { kind: "external" } })]);
+    mockListUserBadgesForUser.mockResolvedValueOnce([]);
+
+    const result = await getMyBadges(USER.id);
+
+    expect(result[0]).toMatchObject({ target: 1, progress: 0, conditions: [] });
+    expect(mockEvaluateConditions).not.toHaveBeenCalled();
   });
 
   // App asks batch, item A10.
   it("reports iconUrl: null when no icon has been uploaded, never calling getSignedDownloadUrl", async () => {
     mockListPublishedBadges.mockResolvedValueOnce([badgeRow()]);
     mockListUserBadgesForUser.mockResolvedValueOnce([]);
-    mockLessonsCompleted.mockResolvedValueOnce(0);
+    mockEvaluateConditions.mockResolvedValueOnce({ passed: false, conditions: [conditionResult({ current: 0, passed: false })] });
 
     const result = await getMyBadges(USER.id);
 
@@ -315,7 +477,7 @@ describe("getMyBadges", () => {
   it("resolves iconUrl via a signed URL once an icon has been uploaded", async () => {
     mockListPublishedBadges.mockResolvedValueOnce([badgeRow({ iconImageKey: "badges/badge_1/x.png" })]);
     mockListUserBadgesForUser.mockResolvedValueOnce([]);
-    mockLessonsCompleted.mockResolvedValueOnce(0);
+    mockEvaluateConditions.mockResolvedValueOnce({ passed: false, conditions: [conditionResult({ current: 0, passed: false })] });
     mockGetSignedDownloadUrl.mockResolvedValueOnce("https://signed.example/icon.png");
 
     const result = await getMyBadges(USER.id);

@@ -529,6 +529,16 @@ export async function countCheersReceivedSince(receiverId: string, sinceUtc: Dat
   return toNumber(row?.count ?? 0);
 }
 
+// badge-conditions: the cheers_sent metric - mirrors countCheersReceivedSince
+// on the sender side instead.
+export async function countCheersSentSince(senderId: string, sinceUtc: Date): Promise<number> {
+  const [row] = await db
+    .select({ count: sql<string | number>`count(*)` })
+    .from(cheers)
+    .where(and(eq(cheers.senderId, senderId), gte(cheers.createdAt, sinceUtc)));
+  return toNumber(row?.count ?? 0);
+}
+
 // --- About-me chips (AR-20, docs/ARCHITECTURE.md D36) ---
 
 export async function listAboutMeChips() {

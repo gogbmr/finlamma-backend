@@ -1,4 +1,4 @@
-import { and, desc, eq, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, lt, or, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { holdings, instruments, orders, users } from "@/db/schema";
 import { encodeCursor } from "@/lib/http";
@@ -536,4 +536,16 @@ export async function listOrdersForUserPage(
     data: page.map((r) => ({ ...r.order, symbol: r.symbol, exchange: r.exchange })),
     nextCursor,
   };
+}
+
+// badge-conditions: the trades_filled metric - every FILLED order for this
+// user, optionally windowed by filledAt. Uses orders_user_status_filled_idx.
+export async function countFilledOrdersForUser(userId: string, since?: Date): Promise<number> {
+  const [row] = await db
+    .select({ n: sql<string | number>`count(*)` })
+    .from(orders)
+    .where(
+      and(eq(orders.userId, userId), eq(orders.status, "filled"), since ? gte(orders.filledAt, since) : undefined),
+    );
+  return Number(row?.n ?? 0);
 }

@@ -9,6 +9,7 @@ import { requestMeta } from "@/lib/http";
 import { BadgeIdSchema, CreateBadgeDraftSchema, UpdateBadgeDraftSchema } from "@/server/badges/schemas";
 import {
   createBadgeDraft,
+  previewBadgeAward,
   publishBadge,
   unpublishBadge,
   updateBadgeDraft,
@@ -16,6 +17,9 @@ import {
 } from "@/server/badges/service";
 
 type ActionResult = { ok: true } | { ok: false; error: string };
+type PreviewActionResult =
+  | { ok: true; wouldAwardUserCount: number; totalVm: number }
+  | { ok: false; error: string };
 
 // Same runAction/permission-gate pattern as every other admin actions.ts -
 // gated on badge.create/badge.edit (D81, docs/ARCHITECTURE.md): badges have
@@ -68,6 +72,26 @@ export async function unpublishBadgeAction(input: unknown): Promise<ActionResult
     await unpublishBadge(actor, id, requestMeta(await headers()));
     revalidatePath("/admin/badges");
   });
+}
+
+// badge-conditions: the admin editor's "Preview impact" button - read-only
+// (previewBadgeAward never writes), so unlike every other action here it
+// has real data to return, not just ok/error. Gated on badge.edit (the same
+// permission every other badge mutation here uses, not a separate
+// read-only tier - previewing is part of the same publish workflow).
+export async function previewBadgeAwardAction(input: unknown): Promise<PreviewActionResult> {
+  try {
+    await requireStaff("badge.edit");
+    const { id } = BadgeIdSchema.parse(input);
+    const result = await previewBadgeAward(id);
+    return { ok: true, ...result };
+  } catch (err) {
+    if (err instanceof AppError) return { ok: false, error: err.message };
+    if (err instanceof ZodError) {
+      return { ok: false, error: err.issues[0]?.message ?? "Invalid input" };
+    }
+    throw err;
+  }
 }
 
 // App asks batch, item A10. No Content-Type/extension/size check here on

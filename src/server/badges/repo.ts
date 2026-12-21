@@ -1,6 +1,6 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, isNull } from "drizzle-orm";
 import { db } from "@/db/client";
-import { badges, userBadges } from "@/db/schema";
+import { badges, userBadges, users } from "@/db/schema";
 import { insertVmoneyLedgerEntryIfNew, type DbOrTx } from "@/server/economy/repo";
 import type { CreateBadgeDraftInput, UpdateBadgeDraftInput } from "./schemas";
 
@@ -54,10 +54,32 @@ export async function unpublishBadgeRow(id: string) {
   return row ?? null;
 }
 
+// badge-conditions: the one-off migration script's raw write
+// (src/server/badges/migrate-criteria.ts) - rewrites `criteria` regardless
+// of draft/published status (a published badge's old-shape row needs the
+// same rewrite as a draft's), unlike updateDraftBadge, which is for the
+// admin editor's own save path.
+export async function setBadgeCriteriaRaw(id: string, criteria: unknown) {
+  const [row] = await db.update(badges).set({ criteria }).where(eq(badges.id, id)).returning();
+  return row ?? null;
+}
+
 // App asks batch, item A10 - same shape as mentors' setMentorArtKey.
 export async function setBadgeIconImageKey(id: string, iconImageKey: string) {
   const [row] = await db.update(badges).set({ iconImageKey }).where(eq(badges.id, id)).returning();
   return row ?? null;
+}
+
+// badge-conditions: the candidate set for the publish-time backfill and
+// the admin dry-run preview - every active (non-deleted) user, since a
+// badge can be earned by anyone regardless of when they last did anything.
+// The daily evaluation job uses a narrower, recently-active set instead
+// (src/inngest/functions/badge-daily-evaluation.ts) - this one is
+// deliberately exhaustive because it only runs once per badge (publish) or
+// on demand (preview), not every day.
+export async function listActiveUserIds(): Promise<string[]> {
+  const rows = await db.select({ id: users.id }).from(users).where(isNull(users.deletedAt));
+  return rows.map((r) => r.id);
 }
 
 export async function listUnlockedBadgeIdsForUser(userId: string): Promise<Set<string>> {
