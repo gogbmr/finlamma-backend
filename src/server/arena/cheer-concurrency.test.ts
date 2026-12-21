@@ -46,6 +46,15 @@ vi.mock("@/lib/analytics", () => ({ captureEvent: () => {} }));
 // own app-ask-A10 @/lib/s3 import would otherwise pull in the real
 // @/lib/env unmocked here too, even though this test never calls it.
 vi.mock("@/lib/s3", () => ({ getSignedDownloadUrl: () => Promise.resolve(null), uploadObject: () => Promise.resolve() }));
+// avatars feature: arena/service.ts now also statically imports
+// @/server/avatars/service (resolveAvatarUrlsForUserIds, used by
+// buildLeaderboardView/getActivityFeed/getPublicProfile, not by sendCheer) -
+// that module's own @/lib/s3 (getCachedSignedDownloadUrl) import would
+// otherwise resolve to undefined under the plain @/lib/s3 mock above (which
+// only defines getSignedDownloadUrl/uploadObject) if this were ever actually
+// called - same "mock the whole irrelevant module" reasoning as every other
+// mock in this file.
+vi.mock("@/server/avatars/service", () => ({ resolveAvatarUrlsForUserIds: () => Promise.resolve(new Map()) }));
 // arena-update Phase 1 item 6: arena/service.ts now also statically imports
 // @/server/competitions/service (getMyCompetitionStatus, used by
 // getPublicProfile elsewhere in that module, not by sendCheer) - that

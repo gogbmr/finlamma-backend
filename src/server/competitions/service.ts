@@ -8,6 +8,7 @@ import { checkRateLimit, getOrSetJsonCache, TRADE_ORDER_RATE_LIMIT } from "@/lib
 import { getSettingNumber, setSettingJson } from "@/lib/settings";
 import { istDateStartUtc, istDateString } from "@/lib/ist-date";
 import { isRealProductionDeployment } from "@/lib/email";
+import { resolveAvatarUrlsForUserIds } from "@/server/avatars/service";
 import { getHandlesForUserIds } from "@/server/peer-handles/service";
 import { insertVmoneyLedgerEntryIfNew, insertXpEventIfNew } from "@/server/economy/repo";
 import { VM_TO_LEDGER_PAISE } from "@/server/economy/schemas";
@@ -535,6 +536,7 @@ export type CompetitionLeaderboardRow = {
   rank: number;
   userId: string;
   handle: LocalizedText | null;
+  avatarUrl: string | null;
   roiPctBasisPoints: number;
   isSelf: boolean;
 } & EntryTradeStats;
@@ -563,6 +565,9 @@ export async function getCompetitionLeaderboard(
   const currentPricePaise = price?.pricePaise ?? allEntries[0]!.avgPricePaise;
   const ranked = rankEntriesByRoi(allEntries, currentPricePaise, competition.virtualCapitalPaise);
   const handles = await getHandlesForUserIds(ranked.map((r) => r.userId));
+  // Same batched set as handles immediately above - never a per-row sign
+  // call either.
+  const avatarUrls = await resolveAvatarUrlsForUserIds(ranked.map((r) => r.userId));
 
   const top = ranked.slice(0, COMPETITION_LEADERBOARD_LIMIT);
   const selfInTop = top.some((r) => r.userId === user.id);
@@ -581,6 +586,7 @@ export async function getCompetitionLeaderboard(
     rank: r.rank,
     userId: r.userId,
     handle: handles.get(r.userId) ?? null,
+    avatarUrl: avatarUrls.get(r.userId) ?? null,
     roiPctBasisPoints: r.roiPctBasisPoints,
     isSelf: r.userId === user.id,
     ...statsFor(r.entryId),
@@ -591,6 +597,7 @@ export async function getCompetitionLeaderboard(
       rank: mine.rank,
       userId: mine.userId,
       handle: handles.get(mine.userId) ?? null,
+      avatarUrl: avatarUrls.get(mine.userId) ?? null,
       roiPctBasisPoints: mine.roiPctBasisPoints,
       isSelf: true,
       ...statsFor(mine.entryId),
@@ -1418,6 +1425,7 @@ export async function getContestDetail(
 
 export type ContestLeaderboardRow = ContestDisplayEntry & {
   handle: LocalizedText | null;
+  avatarUrl: string | null;
   isSelf: boolean;
 };
 
@@ -1442,6 +1450,9 @@ export async function getContestLeaderboard(
 
   const ranked = await getContestRankingForDisplay(competition);
   const handles = await getHandlesForUserIds(ranked.map((r) => r.userId));
+  // Same batched set as handles immediately above - never a per-row sign
+  // call either.
+  const avatarUrls = await resolveAvatarUrlsForUserIds(ranked.map((r) => r.userId));
 
   const top = ranked.slice(0, CONTEST_LEADERBOARD_LIMIT);
   const selfInTop = top.some((r) => r.userId === user.id);
@@ -1451,6 +1462,7 @@ export async function getContestLeaderboard(
   const rows: ContestLeaderboardRow[] = returned.map((r) => ({
     ...r,
     handle: handles.get(r.userId) ?? null,
+    avatarUrl: avatarUrls.get(r.userId) ?? null,
     isSelf: r.userId === user.id,
   }));
 

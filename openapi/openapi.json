@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Finlamma API",
-    "version": "2.20.0",
+    "version": "2.21.0",
     "description": "REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints."
   },
   "components": {
@@ -395,6 +395,14 @@
             },
             "description": "The learner's current peer-visible handle - staff-curated, never learner-authored (D73, docs/ARCHITECTURE.md). Replaces the old firstName+lastInitial display name everywhere another learner can see it."
           },
+          "avatarUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "description": "Signed URL to the caller's chosen (or current default) avatar, or null if no avatar exists yet at all - the app shows initials in that case."
+          },
           "email": {
             "type": [
               "string",
@@ -552,6 +560,7 @@
           "firstName",
           "lastInitial",
           "handle",
+          "avatarUrl",
           "email",
           "phone",
           "language",
@@ -1249,6 +1258,107 @@
         },
         "required": [
           "reported"
+        ]
+      },
+      "Avatar": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "object",
+            "properties": {
+              "en": {
+                "type": "string"
+              },
+              "hi": {
+                "type": "string"
+              },
+              "hx": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "en",
+              "hi",
+              "hx"
+            ],
+            "example": {
+              "en": "Panda",
+              "hi": "पांडा",
+              "hx": "Panda"
+            }
+          },
+          "imageUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "Short-lived signed URL to the avatar's image (cached, src/lib/s3.ts getCachedSignedDownloadUrl)."
+          },
+          "isDefault": {
+            "type": "boolean",
+            "example": false,
+            "description": "Whether this is the avatar shown to anyone who hasn't picked one."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "imageUrl",
+          "isDefault"
+        ]
+      },
+      "AvatarListResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Avatar"
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
+      "SetMyAvatarRequest": {
+        "type": "object",
+        "properties": {
+          "avatarId": {
+            "type": "string",
+            "format": "uuid",
+            "example": "b3b6c6f0-8f2a-4b8b-9f0a-2b8b8b8b8b8b"
+          }
+        },
+        "required": [
+          "avatarId"
+        ]
+      },
+      "MyAvatarResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "avatarId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "avatarUrl": {
+                "type": "string",
+                "format": "uri"
+              }
+            },
+            "required": [
+              "avatarId",
+              "avatarUrl"
+            ]
+          }
+        },
+        "required": [
+          "data"
         ]
       },
       "LegalDocument": {
@@ -7443,6 +7553,163 @@
         }
       }
     },
+    "/api/v1/avatars": {
+      "get": {
+        "summary": "List active predefined avatars",
+        "description": "The staff-managed catalog of predefined avatars a learner can pick from (PATCH /me/avatar) - active ones only, ordered by staff-set display order. There are no user-uploaded photos (CLAUDE.md rule 10) - isDefault marks whichever avatar is shown to anyone who hasn't picked one yet.",
+        "tags": [
+          "Users"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active avatars, ordered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvatarListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "Sign-in required"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Onboarding, parental consent or legal acceptance is incomplete",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Complete onboarding before using this feature"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/avatar": {
+      "patch": {
+        "summary": "Set my avatar",
+        "description": "Picks one of the active predefined avatars from GET /api/v1/avatars - there is no photo upload (CLAUDE.md rule 10). Idempotent: setting the avatar you already have returns 200 unchanged.",
+        "tags": [
+          "Users"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetMyAvatarRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The caller's newly-set avatar",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyAvatarResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "Sign-in required"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Onboarding, parental consent or legal acceptance is incomplete",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Complete onboarding before using this feature"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No active avatar with this id",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "No active avatar with this id"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many avatar changes, or the rate limiter couldn't be reached",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "RATE_LIMITED",
+                    "message": "Too many avatar changes - slow down and try again shortly"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/legal/{type}": {
       "get": {
         "summary": "Get a published legal document",
@@ -9322,6 +9589,14 @@
                           ],
                           "example": "S"
                         },
+                        "avatarUrl": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "uri",
+                          "description": "Signed URL to the caller's chosen (or current default) avatar, or null if no avatar exists yet at all."
+                        },
                         "joinedAt": {
                           "type": "string",
                           "format": "date-time",
@@ -9609,6 +9884,7 @@
                       "required": [
                         "firstName",
                         "lastInitial",
+                        "avatarUrl",
                         "joinedAt",
                         "level",
                         "totalXp",
@@ -17150,6 +17426,14 @@
                                 },
                                 "description": "The learner's current peer-visible handle - staff-curated, never learner-authored (D73, docs/ARCHITECTURE.md). Replaces the old firstName+lastInitial display name everywhere another learner can see it."
                               },
+                              "avatarUrl": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "uri",
+                                "description": "Signed URL to this learner's chosen (or current default) avatar, or null if no avatar exists yet at all."
+                              },
                               "xp": {
                                 "type": "integer",
                                 "minimum": 0,
@@ -17211,6 +17495,7 @@
                               "rank",
                               "userId",
                               "handle",
+                              "avatarUrl",
                               "xp",
                               "isSelf",
                               "zone",
@@ -17878,6 +18163,14 @@
                                 },
                                 "description": "The learner's current peer-visible handle - staff-curated, never learner-authored (D73, docs/ARCHITECTURE.md). Replaces the old firstName+lastInitial display name everywhere another learner can see it."
                               },
+                              "avatarUrl": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "uri",
+                                "description": "Signed URL to this learner's chosen (or current default) avatar, or null if no avatar exists yet at all."
+                              },
                               "xp": {
                                 "type": "integer",
                                 "minimum": 0,
@@ -17939,6 +18232,7 @@
                               "rank",
                               "userId",
                               "handle",
+                              "avatarUrl",
                               "xp",
                               "isSelf",
                               "zone",
@@ -18233,6 +18527,14 @@
                                 },
                                 "description": "Null for a world_change item - no learner involved."
                               },
+                              "avatarUrl": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "uri",
+                                "description": "This item's learner's avatar, or null for a world_change item (no learner involved) or if no avatar exists yet at all."
+                              },
                               "amount": {
                                 "type": [
                                   "integer",
@@ -18281,6 +18583,7 @@
                             "required": [
                               "kind",
                               "handle",
+                              "avatarUrl",
                               "amount",
                               "worldName",
                               "deltaPct",
@@ -19291,6 +19594,14 @@
                           },
                           "description": "The learner's current peer-visible handle - staff-curated, never learner-authored (D73, docs/ARCHITECTURE.md). Replaces the old firstName+lastInitial display name everywhere another learner can see it."
                         },
+                        "avatarUrl": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "uri",
+                          "description": "Signed URL to this learner's chosen (or current default) avatar, or null if no avatar exists yet at all."
+                        },
                         "level": {
                           "type": "integer",
                           "exclusiveMinimum": 0,
@@ -19523,6 +19834,7 @@
                       },
                       "required": [
                         "handle",
+                        "avatarUrl",
                         "level",
                         "rankTitle",
                         "badges",
@@ -20571,6 +20883,14 @@
                                 },
                                 "description": "The learner's current peer-visible handle - staff-curated, never learner-authored (D73, docs/ARCHITECTURE.md). Replaces the old firstName+lastInitial display name everywhere another learner can see it."
                               },
+                              "avatarUrl": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "uri",
+                                "description": "Signed URL to this learner's chosen (or current default) avatar, or null if no avatar exists yet at all."
+                              },
                               "roiPctBasisPoints": {
                                 "type": "integer"
                               },
@@ -20623,6 +20943,7 @@
                               "rank",
                               "userId",
                               "handle",
+                              "avatarUrl",
                               "roiPctBasisPoints",
                               "isSelf",
                               "tradesCount",
@@ -21398,6 +21719,14 @@
                                 },
                                 "description": "The learner's current peer-visible handle - staff-curated, never learner-authored (D73, docs/ARCHITECTURE.md). Replaces the old firstName+lastInitial display name everywhere another learner can see it."
                               },
+                              "avatarUrl": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "format": "uri",
+                                "description": "Signed URL to this learner's chosen (or current default) avatar, or null if no avatar exists yet at all."
+                              },
                               "isSelf": {
                                 "type": "boolean"
                               }
@@ -21412,6 +21741,7 @@
                               "winRatePct",
                               "avgHoldHours",
                               "handle",
+                              "avatarUrl",
                               "isSelf"
                             ]
                           },

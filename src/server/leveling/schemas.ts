@@ -93,6 +93,9 @@ export const ProfileOverviewResponseSchema = z.object({
   data: z.object({
     firstName: z.string().nullable().openapi({ example: "Aarav" }),
     lastInitial: z.string().nullable().openapi({ example: "S" }),
+    avatarUrl: z.url().nullable().openapi({
+      description: "Signed URL to the caller's chosen (or current default) avatar, or null if no avatar exists yet at all.",
+    }),
     joinedAt: z.string().datetime().openapi({ example: "2026-01-05T09:12:00.000Z" }),
     level: z.number().int().positive().openapi({ example: 3 }),
     totalXp: z.number().int().nonnegative().openapi({ example: 1000 }),

@@ -12,6 +12,8 @@ import "../src/app/api/v1/health/route";
 import "../src/app/api/v1/health/details/route";
 import "../src/app/api/v1/me/route";
 import "../src/app/api/v1/me/handle/reroll/route";
+import "../src/app/api/v1/avatars/route";
+import "../src/app/api/v1/me/avatar/route";
 import "../src/app/api/v1/legal/[type]/route";
 import "../src/app/api/v1/me/legal-status/route";
 import "../src/app/api/v1/me/legal/accept/route";
@@ -118,7 +120,7 @@ const document = generator.generateDocument({
   openapi: "3.1.0",
   info: {
     title: "Finlamma API",
-    version: "2.20.0",
+    version: "2.21.0",
     description:
       "REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints.",
   },

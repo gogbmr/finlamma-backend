@@ -1,6 +1,6 @@
 # Finlamma API — Endpoint Reference
 
-> Generated from `openapi/openapi.json` (version 2.20.0) on 2026-12-15.
+> Generated from `openapi/openapi.json` (version 2.21.0) on 2026-12-21.
 > Do not edit by hand. Regenerate with the contract script.
 
 REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints.
@@ -18,6 +18,8 @@ REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endp
 - `PATCH /api/v1/me` — Update my preferences
 - `DELETE /api/v1/me` — Delete my account
 - `POST /api/v1/me/handle/reroll` — Reroll my peer-visible handle (D73)
+- `GET /api/v1/avatars` — List active predefined avatars
+- `PATCH /api/v1/me/avatar` — Set my avatar
 
 **Legal**
 
@@ -302,6 +304,7 @@ Returns the signed-in user's own profile, including read-only onboarding/consent
       "hi": "समझदार बचतकर्ता",
       "hx": "Smart Saver"
     },
+    "avatarUrl": "https://example.com",
     "email": "chirag@example.com",
     "phone": "+919876543210",
     "language": "en",
@@ -398,6 +401,7 @@ Updates language, theme, bio, state and/or sound/haptics/data-saver preferences 
       "hi": "समझदार बचतकर्ता",
       "hx": "Smart Saver"
     },
+    "avatarUrl": "https://example.com",
     "email": "chirag@example.com",
     "phone": "+919876543210",
     "language": "en",
@@ -561,6 +565,140 @@ Randomly assigns a new staff-curated handle, excluding the caller's current one 
       "retryAfterSeconds": 1209600,
       "nextRerollAvailableAt": "2026-11-11T00:00:00.000Z"
     }
+  }
+}
+```
+
+
+---
+
+### `GET /api/v1/avatars`
+
+**List active predefined avatars**
+
+The staff-managed catalog of predefined avatars a learner can pick from (PATCH /me/avatar) - active ones only, ordered by staff-set display order. There are no user-uploaded photos (CLAUDE.md rule 10) - isDefault marks whichever avatar is shown to anyone who hasn't picked one yet.
+
+**Auth:** bearerAuth
+
+**Responses**
+
+- **200** — Active avatars, ordered
+
+```json
+{
+  "data": [
+    {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "name": {
+        "en": "Panda",
+        "hi": "पांडा",
+        "hx": "Panda"
+      },
+      "imageUrl": "https://example.com",
+      "isDefault": false
+    }
+  ]
+}
+```
+
+- **401** — Not signed in
+
+```json
+{
+  "error": {
+    "code": "UNAUTHENTICATED",
+    "message": "Sign-in required"
+  }
+}
+```
+
+- **403** — Onboarding, parental consent or legal acceptance is incomplete
+
+```json
+{
+  "error": {
+    "code": "FORBIDDEN",
+    "message": "Complete onboarding before using this feature"
+  }
+}
+```
+
+
+---
+
+### `PATCH /api/v1/me/avatar`
+
+**Set my avatar**
+
+Picks one of the active predefined avatars from GET /api/v1/avatars - there is no photo upload (CLAUDE.md rule 10). Idempotent: setting the avatar you already have returns 200 unchanged.
+
+**Auth:** bearerAuth
+
+**Request body**
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `avatarId` | string | yes |  |
+
+```json
+{
+  "avatarId": "b3b6c6f0-8f2a-4b8b-9f0a-2b8b8b8b8b8b"
+}
+```
+
+**Responses**
+
+- **200** — The caller's newly-set avatar
+
+```json
+{
+  "data": {
+    "avatarId": "00000000-0000-0000-0000-000000000000",
+    "avatarUrl": "https://example.com"
+  }
+}
+```
+
+- **401** — Not signed in
+
+```json
+{
+  "error": {
+    "code": "UNAUTHENTICATED",
+    "message": "Sign-in required"
+  }
+}
+```
+
+- **403** — Onboarding, parental consent or legal acceptance is incomplete
+
+```json
+{
+  "error": {
+    "code": "FORBIDDEN",
+    "message": "Complete onboarding before using this feature"
+  }
+}
+```
+
+- **404** — No active avatar with this id
+
+```json
+{
+  "error": {
+    "code": "NOT_FOUND",
+    "message": "No active avatar with this id"
+  }
+}
+```
+
+- **429** — Too many avatar changes, or the rate limiter couldn't be reached
+
+```json
+{
+  "error": {
+    "code": "RATE_LIMITED",
+    "message": "Too many avatar changes - slow down and try again shortly"
   }
 }
 ```
@@ -2053,6 +2191,7 @@ The caller's own identity (first name + last initial - never a full name or phot
   "data": {
     "firstName": "Aarav",
     "lastInitial": "S",
+    "avatarUrl": "https://example.com",
     "joinedAt": "2026-01-05T09:12:00.000Z",
     "level": 3,
     "totalXp": 1000,
@@ -6278,6 +6417,7 @@ Ranks every learner by XP earned since Monday IST, for the requested scope. 'sta
           "hi": "समझदार बचतकर्ता",
           "hx": "Smart Saver"
         },
+        "avatarUrl": "https://example.com",
         "xp": 2710,
         "isSelf": false,
         "zone": "promote",
@@ -6478,6 +6618,7 @@ Drilling into a specific world tapped from GET /arena/worlds - not necessarily t
           "hi": "समझदार बचतकर्ता",
           "hx": "Smart Saver"
         },
+        "avatarUrl": "https://example.com",
         "xp": 2710,
         "isSelf": false,
         "zone": "promote",
@@ -6564,6 +6705,7 @@ The most recent real XP credits app-wide, newest first, the handle only (D73).
           "hi": "समझदार बचतकर्ता",
           "hx": "Smart Saver"
         },
+        "avatarUrl": "https://example.com",
         "amount": 80,
         "worldName": {
           "en": "string",
@@ -7046,6 +7188,7 @@ Opened by tapping any other learner's name/avatar in Arena. A strict allowlist: 
       "hi": "समझदार बचतकर्ता",
       "hx": "Smart Saver"
     },
+    "avatarUrl": "https://example.com",
     "level": 4,
     "rankTitle": {
       "en": "string",
@@ -7579,6 +7722,7 @@ Deprecated (arena-contests): use GET /arena/competitions/{id}/leaderboard instea
           "hi": "समझदार बचतकर्ता",
           "hx": "Smart Saver"
         },
+        "avatarUrl": "https://example.com",
         "roiPctBasisPoints": 0,
         "isSelf": true,
         "tradesCount": 6,
@@ -7849,6 +7993,7 @@ Every qualifying entrant ranked by this contest's own criterion - owner decision
           "hi": "समझदार बचतकर्ता",
           "hx": "Smart Saver"
         },
+        "avatarUrl": "https://example.com",
         "isSelf": true
       }
     ],

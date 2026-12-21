@@ -12,6 +12,7 @@ import {
   scrubDobCorrectionsForUser,
   type OnboardingConsentState,
 } from "@/server/onboarding/service";
+import { getMyAvatarUrl } from "@/server/avatars/service";
 import { assignRandomHandleIfMissing, getMyHandle } from "@/server/peer-handles/service";
 import type { LocalizedText } from "@/server/shared/schemas";
 import type { UpdateMeInput } from "./schemas";
@@ -32,12 +33,14 @@ function toMeResponse(
   user: UserRow,
   consentState: OnboardingConsentState,
   handle: LocalizedText | null,
+  avatarUrl: string | null,
 ) {
   return {
     id: user.id,
     firstName: user.firstName,
     lastInitial: user.lastInitial,
     handle,
+    avatarUrl,
     email: user.email,
     phone: user.phone,
     language: user.language,
@@ -54,7 +57,8 @@ function toMeResponse(
 export async function getMe(user: UserRow) {
   const consentState = await getOnboardingConsentState(user);
   const handle = await getMyHandle(user.id);
-  return toMeResponse(user, consentState, handle);
+  const avatarUrl = await getMyAvatarUrl(user.id);
+  return toMeResponse(user, consentState, handle, avatarUrl);
 }
 
 export async function updateMe(user: UserRow, input: UpdateMeInput, meta: RequestMeta) {
@@ -79,7 +83,8 @@ export async function updateMe(user: UserRow, input: UpdateMeInput, meta: Reques
 
   const consentState = await getOnboardingConsentState(updated);
   const handle = await getMyHandle(updated.id);
-  return toMeResponse(updated, consentState, handle);
+  const avatarUrl = await getMyAvatarUrl(updated.id);
+  return toMeResponse(updated, consentState, handle, avatarUrl);
 }
 
 // Account deletion (docs/PRODUCT_SPEC.md Settings, non-negotiable rule 10).

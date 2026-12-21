@@ -117,6 +117,16 @@ const PERMISSIONS = [
   { key: "badge.create", description: "Create a new badge draft." },
   { key: "badge.edit", description: "Edit, publish or unpublish a badge." },
 
+  { key: "avatar.view", description: "View the Avatars admin page." },
+  { key: "avatar.create", description: "Upload a new predefined avatar." },
+  {
+    key: "avatar.edit",
+    description:
+      "Edit an avatar's name/active state, replace its image, set it as the default, or change " +
+      "which avatar a learner has on their user detail page.",
+  },
+  { key: "avatar.delete", description: "Permanently delete an avatar (never the current default)." },
+
   { key: "reward.view", description: "View the Rewards admin page." },
   { key: "reward.create", description: "Create a new reward draft." },
   { key: "reward.edit", description: "Edit, publish or unpublish a reward." },

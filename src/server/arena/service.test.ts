@@ -186,6 +186,11 @@ vi.mock("@/server/peer-handles/service", () => ({
   getHandlesForUserIds: (ids: unknown) => mockGetHandlesForUserIds(ids),
 }));
 
+const mockResolveAvatarUrlsForUserIds = vi.fn().mockResolvedValue(new Map());
+vi.mock("@/server/avatars/service", () => ({
+  resolveAvatarUrlsForUserIds: (ids: unknown) => mockResolveAvatarUrlsForUserIds(ids),
+}));
+
 import {
   createAboutMeChipForAdmin,
   deleteAboutMeChipForAdmin,
@@ -827,6 +832,7 @@ describe("getActivityFeed", () => {
       {
         kind: "quiz",
         handle: { en: "Bright Bull", hi: "तेज़ बैल", hx: "Bright Bull" },
+        avatarUrl: null,
         amount: 80,
         worldName: null,
         deltaPct: null,
@@ -982,6 +988,7 @@ describe("getPublicProfile", () => {
 
     expect(result).toEqual({
       handle: { en: "Smart Saver", hi: "समझदार बचतकर्ता", hx: "Smart Saver" },
+      avatarUrl: null,
       level: 4,
       rankTitle: { en: "Investor" },
       badges: [{ id: "b1", name: { en: "First Trade" }, description: { en: "x" }, iconKey: "trophy" }],

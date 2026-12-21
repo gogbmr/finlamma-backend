@@ -505,6 +505,20 @@
       "when": 1797314644239,
       "tag": "0071_volatile_sunspot",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1797773972013,
+      "tag": "0072_low_spacker_dave",
+      "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1797776267460,
+      "tag": "0073_massive_wild_pack",
+      "breakpoints": true
     }
   ]
 }
