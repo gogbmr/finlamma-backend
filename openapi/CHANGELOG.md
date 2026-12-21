@@ -2,6 +2,22 @@
 
 Plain-English record of what changed in `openapi/openapi.json`, published via `/publish-contract`.
 
+## 2026-12-21 — v2.22.0
+
+Admin-configurable badge conditions (badge-conditions, founder-approved). Minor bump: no new
+endpoints, 3 new fields on `Badge` plus a new `BadgeConditionProgress` schema, no field removed
+or made more restrictive. Branch `badge-conditions`.
+
+**`GET /api/v1/me/badges`'s `Badge` schema gains three new fields**: `conditions` (array of
+`{ metric, window, windowDays, value, current }` - this learner's own progress toward each of
+the badge's conditions; empty for an externally-awarded badge), `seriesKey` (nullable string -
+groups badges into a tier series, e.g. Bronze/Silver/Gold), and `tierOrder` (nullable integer -
+sort order within `seriesKey`). `target`/`progress` are unchanged in meaning for every existing
+single-condition badge; for a new multi-condition badge they report whichever condition is
+currently furthest from done, so `progress >= target` still always matches `unlocked`. Badges
+can now be configured entirely from the admin console (metric + time window + threshold, ALL
+conditions must pass) instead of needing a code change per badge type.
+
 ## 2026-12-21 — v2.21.0
 
 Predefined avatars - picker, catalog, and admin management (avatars, founder-approved). Minor
