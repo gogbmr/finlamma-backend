@@ -156,7 +156,13 @@ vi.mock("@/server/streaks/service", () => ({
 }));
 
 const mockGetMyBadges = vi.fn();
-vi.mock("@/server/badges/service", () => ({ getMyBadges: (id: unknown) => mockGetMyBadges(id) }));
+const mockEvaluateBadgesForUser = vi.fn();
+vi.mock("@/server/badges/service", () => ({
+  CHEER_SENT_METRICS: ["cheers_sent"],
+  CHEER_RECEIVED_METRICS: ["cheers_received", "xp_total"],
+  getMyBadges: (id: unknown) => mockGetMyBadges(id),
+  evaluateBadgesForUser: (user: unknown, meta: unknown, opts: unknown) => mockEvaluateBadgesForUser(user, meta, opts),
+}));
 
 const mockIsUniqueViolation = vi.fn();
 vi.mock("@/lib/db-errors", () => ({ isUniqueViolation: (err: unknown) => mockIsUniqueViolation(err) }));
