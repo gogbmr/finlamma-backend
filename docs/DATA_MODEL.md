@@ -28,7 +28,8 @@ Money columns are `bigint` integers. Translatable text uses a `jsonb` `{ en, hi,
   read time (`src/server/leveling`, Phase 3 Checkpoint 5), so it re-derives instantly if the
   level curve settings change, with no backfill. `current_world_id` was likewise never needed —
   "current lesson" (`GET /api/v1/me/current-lesson`, Phase 2b) is derived from `lesson_progress`,
-  not a stored pointer on `users`.
+  not a stored pointer on `users`. `avatar_id` (nullable FK → `avatars`, `ON DELETE SET NULL`,
+  D86) is a learner's chosen predefined avatar; null resolves to the current default at read time.
 - `staff_members` — clerk_user_id (own Clerk application, separate from the consumer app's
   `users` - staff never has a row in `users`), role_id, active. Plus HR-record fields (added
   D81, `docs/ARCHITECTURE.md`): `email` (denormalized copy of the address a Clerk invite was
@@ -436,6 +437,12 @@ skill for the full idempotency/reversal design)
   `user_about_me_chips` (user_id, chip_id — a learner's selection, capped at 3, replaced whole each
   edit, unique on (user_id, chip_id)) — AR-20's public-profile chips, never free text
   (`docs/ARCHITECTURE.md` D36)
+- `avatars` (image_key, name jsonb {en,hi,hx}, sort_order unique, active, is_default — unique
+  **partial** index on is_default WHERE true, so Postgres itself enforces "at most one default")
+  — an admin-managed preset catalog, same "never learner-authored, never a photo upload" shape as
+  `about_me_chips` (`docs/ARCHITECTURE.md` D86). `users.avatar_id` (nullable FK, `ON DELETE SET
+  NULL`) is a learner's chosen avatar; null means "use whichever avatar is currently the default,"
+  resolved at read time, never backfilled
 - `push_tokens` (user_id, expo_push_token unique, platform ios|android, last_seen_at — one row per
   device; a token moving accounts on reinstall is reassigned via onConflictDoUpdate, never
   duplicated), `notification_prefs` (user_id unique, enabled — SET-07's single on/off toggle,

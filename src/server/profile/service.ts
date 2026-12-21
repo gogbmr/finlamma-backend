@@ -5,6 +5,7 @@ import {
 } from "@/lib/concurrency-limit";
 import { istDateString } from "@/lib/ist-date";
 import { getMyArenaRankSummary } from "@/server/arena/service";
+import { getMyAvatarUrl } from "@/server/avatars/service";
 import { getLevelInfo } from "@/server/leveling/service";
 import {
   countCompletedLessonsForUser,
@@ -63,6 +64,7 @@ export async function getProfileOverview(user: UserRow, at: Date = new Date()) {
     quizAccuracy,
     recentCompletions,
     rankSummary,
+    avatarUrl,
   ] = await runWithConcurrencyLimit(
     [
       () => getLevelInfo(user.id),
@@ -72,6 +74,7 @@ export async function getProfileOverview(user: UserRow, at: Date = new Date()) {
       () => getQuizAccuracyTotalsForUser(user.id),
       () => listLessonCompletionTimestampsForUser(user.id, since),
       () => getMyArenaRankSummary(user),
+      () => getMyAvatarUrl(user.id),
     ],
     DB_CONCURRENCY_LIMIT,
   );
@@ -80,6 +83,7 @@ export async function getProfileOverview(user: UserRow, at: Date = new Date()) {
   return {
     firstName: user.firstName,
     lastInitial: user.lastInitial,
+    avatarUrl,
     joinedAt: user.createdAt,
     level: levelInfo.level,
     totalXp: levelInfo.totalXp,

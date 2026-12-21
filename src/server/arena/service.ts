@@ -37,6 +37,7 @@ import { insertUserBadgeIfAbsent } from "@/server/badges/repo";
 import { isUniqueViolation } from "@/lib/db-errors";
 import { NOTIFICATION_COPY } from "@/server/notifications/copy";
 import { notifyUser } from "@/server/notifications/service";
+import { resolveAvatarUrlsForUserIds } from "@/server/avatars/service";
 import { getHandlesForUserIds } from "@/server/peer-handles/service";
 import { INDIAN_STATES } from "@/server/shared/schemas";
 import type { LocalizedText } from "@/db/schema/_helpers";
@@ -136,6 +137,7 @@ export type LeaderboardRowView = {
   rank: number;
   userId: string;
   handle: LocalizedText | null;
+  avatarUrl: string | null;
   xp: number;
   isSelf: boolean;
   zone: LeagueZone | null;
@@ -334,6 +336,9 @@ async function buildLeaderboardView(
   const todayXpByUser = includeTodayXp
     ? await todayXpForUserIds(visibleUserIds, istDateStartUtc(now))
     : new Map<string, number>();
+  // avatars feature: same batched-for-visible-rows shape as streak/badges
+  // above, never a per-row query or sign call either.
+  const avatarUrlsByUser = await resolveAvatarUrlsForUserIds(visibleUserIds);
 
   const viewRows: LeaderboardRowView[] = topRows.map((r) => {
     const isSelf = r.userId === user.id;
@@ -341,6 +346,7 @@ async function buildLeaderboardView(
       rank: r.rank,
       userId: r.userId,
       handle: handles.get(r.userId) ?? null,
+      avatarUrl: avatarUrlsByUser.get(r.userId) ?? null,
       xp: r.xp,
       isSelf,
       zone: visibleZone(zones.get(r.userId), isSelf),
@@ -356,6 +362,7 @@ async function buildLeaderboardView(
       rank: selfRanked.rank,
       userId: selfRanked.userId,
       handle: handles.get(selfRanked.userId) ?? null,
+      avatarUrl: avatarUrlsByUser.get(selfRanked.userId) ?? null,
       xp: selfRanked.xp,
       isSelf: true,
       zone: visibleZone(zones.get(selfRanked.userId), true),
@@ -613,6 +620,7 @@ export type ActivityFeedKind = "lesson" | "quiz" | "pulse" | "cheer" | "promotio
 export type ActivityFeedItem = {
   kind: ActivityFeedKind;
   handle: LocalizedText | null;
+  avatarUrl: string | null;
   amount: number | null;
   worldName: LocalizedText | null;
   deltaPct: number | null;
@@ -679,6 +687,7 @@ export async function getActivityFeed(): Promise<{
       return {
         kind: "world_change" as const,
         handle: null,
+        avatarUrl: null,
         amount: null,
         worldName: titleByWorld.get(w.worldId)!,
         deltaPct,
@@ -689,10 +698,14 @@ export async function getActivityFeed(): Promise<{
 
   const userIdsNeedingHandles = [...xpRows.map((r) => r.userId), ...promotionRows.map((r) => r.userId)];
   const handles = await getHandlesForUserIds(userIdsNeedingHandles);
+  // Same batched set as handles immediately above - never a per-row sign
+  // call either.
+  const avatarUrls = await resolveAvatarUrlsForUserIds(userIdsNeedingHandles);
 
   const xpItems: ActivityFeedItem[] = xpRows.map((r) => ({
     kind: xpEventKind(r.sourceType, r.activityKind),
     handle: handles.get(r.userId) ?? null,
+    avatarUrl: avatarUrls.get(r.userId) ?? null,
     amount: r.amount,
     worldName: null,
     deltaPct: null,
@@ -709,6 +722,7 @@ export async function getActivityFeed(): Promise<{
       return {
         kind: "promotion" as const,
         handle: handles.get(p.userId) ?? null,
+        avatarUrl: avatarUrls.get(p.userId) ?? null,
         amount: null,
         worldName,
         deltaPct: null,
@@ -1046,6 +1060,7 @@ export async function setMySelectedChips(
 
 export type PublicProfileView = {
   handle: LocalizedText | null;
+  avatarUrl: string | null;
   level: number;
   rankTitle: LocalizedText | null;
   badges: {
@@ -1088,6 +1103,7 @@ export async function getPublicProfile(
   const weekStartUtc = istWeekStartUtc(new Date());
   const [
     handleRows,
+    avatarUrlRows,
     levelInfo,
     streakStats,
     quizAccuracy,
@@ -1099,6 +1115,7 @@ export async function getPublicProfile(
   ] = await runWithConcurrencyLimit(
     [
       () => getHandlesForUserIds([targetUserId]),
+      () => resolveAvatarUrlsForUserIds([targetUserId]),
       () => getLevelInfo(targetUserId),
       () => getStreakStats(targetUserId),
       () => getQuizAccuracyTotalsForUser(targetUserId),
@@ -1112,6 +1129,7 @@ export async function getPublicProfile(
   );
 
   const handle = handleRows.get(targetUserId) ?? null;
+  const avatarUrl = avatarUrlRows.get(targetUserId) ?? null;
   const rankTitleRow = await getRankTitleForLevel(levelInfo.level);
 
   let currentWorld: PublicProfileView["currentWorld"] = null;
@@ -1133,6 +1151,7 @@ export async function getPublicProfile(
 
   return {
     handle,
+    avatarUrl,
     level: levelInfo.level,
     rankTitle: rankTitleRow?.title ?? null,
     badges: badges

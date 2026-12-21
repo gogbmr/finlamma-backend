@@ -12,6 +12,8 @@ import "../src/app/api/v1/health/route";
 import "../src/app/api/v1/health/details/route";
 import "../src/app/api/v1/me/route";
 import "../src/app/api/v1/me/handle/reroll/route";
+import "../src/app/api/v1/avatars/route";
+import "../src/app/api/v1/me/avatar/route";
 import "../src/app/api/v1/legal/[type]/route";
 import "../src/app/api/v1/me/legal-status/route";
 import "../src/app/api/v1/me/legal/accept/route";

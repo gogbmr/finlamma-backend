@@ -92,6 +92,11 @@ vi.mock("@/server/peer-handles/service", () => ({
   getHandlesForUserIds: (ids: unknown) => mockGetHandlesForUserIds(ids),
 }));
 
+const mockResolveAvatarUrlsForUserIds = vi.fn().mockResolvedValue(new Map());
+vi.mock("@/server/avatars/service", () => ({
+  resolveAvatarUrlsForUserIds: (ids: unknown) => mockResolveAvatarUrlsForUserIds(ids),
+}));
+
 vi.mock("@/server/economy/schemas", () => ({ VM_TO_LEDGER_PAISE: 100 }));
 
 const mockGetVmIssuanceMultiplier = vi.fn();

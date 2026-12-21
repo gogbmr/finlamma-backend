@@ -6,8 +6,11 @@ import { PageHeader } from "@/components/admin/page-header";
 import { requireStaff } from "@/lib/auth";
 import { requestMeta } from "@/lib/http";
 import { AppError } from "@/lib/errors";
+import { getActiveAvatarsForApp, getUserAvatarIdForAdmin } from "@/server/avatars/service";
+import { getPermissionKeysForRole } from "@/server/staff/repo";
 import { getUserTradingDetailForAdmin } from "@/server/trading/service";
 import { TradingAccessControl } from "./trading-access-control";
+import { UserAvatarControl } from "./user-avatar-control";
 
 export default async function UserDetailPage({
   params,
@@ -34,6 +37,15 @@ export default async function UserDetailPage({
     }
     throw err;
   }
+
+  // avatar.edit is a separate permission from this page's own ops.view gate
+  // (owner decision) - the control below only renders for staff who hold
+  // it, never relying on hiding alone (the action itself re-checks too).
+  const grantedKeys = await getPermissionKeysForRole(actor.roleId);
+  const canEditAvatar = grantedKeys.has("avatar.edit");
+  const [currentAvatarId, activeAvatars] = canEditAvatar
+    ? [await getUserAvatarIdForAdmin(detail.user.id), await getActiveAvatarsForApp()]
+    : [null, []];
 
   return (
     <AdminGlassBackground>
@@ -64,6 +76,14 @@ export default async function UserDetailPage({
           }
           status={detail.status}
         />
+
+        {canEditAvatar && (
+          <UserAvatarControl
+            userId={detail.user.id}
+            currentAvatarId={currentAvatarId}
+            avatars={activeAvatars}
+          />
+        )}
       </div>
     </AdminGlassBackground>
   );

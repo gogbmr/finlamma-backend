@@ -163,6 +163,9 @@ const CompetitionLeaderboardRowSchema = z.object({
   rank: z.number().int().positive(),
   userId: z.uuid(),
   handle: PeerHandleSchema,
+  avatarUrl: z.url().nullable().openapi({
+    description: "Signed URL to this learner's chosen (or current default) avatar, or null if no avatar exists yet at all.",
+  }),
   roiPctBasisPoints: z.number().int(),
   isSelf: z.boolean(),
   tradesCount: z.number().int().nonnegative().openapi({ example: 6 }),
@@ -410,6 +413,9 @@ const ContestLeaderboardRowSchema = z.object({
     description: "Qty-weighted average hours between a FIFO-matched buy and its sell. Null if it never sold.",
   }),
   handle: PeerHandleSchema,
+  avatarUrl: z.url().nullable().openapi({
+    description: "Signed URL to this learner's chosen (or current default) avatar, or null if no avatar exists yet at all.",
+  }),
   isSelf: z.boolean(),
 });
 

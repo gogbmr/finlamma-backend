@@ -96,6 +96,11 @@ export const MeDataSchema = registry.register(
         "one before this change.",
     }),
     handle: PeerHandleSchema,
+    avatarUrl: z.url().nullable().openapi({
+      description:
+        "Signed URL to the caller's chosen (or current default) avatar, or null if no avatar " +
+        "exists yet at all - the app shows initials in that case.",
+    }),
     email: z.string().nullable().openapi({ example: "chirag@example.com" }),
     phone: z.string().nullable().openapi({ example: "+919876543210" }),
     language: LanguageSchema,

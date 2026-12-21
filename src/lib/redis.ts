@@ -236,6 +236,16 @@ export const WATCHLIST_WRITE_RATE_LIMIT: RateLimitConfig = {
   prefix: "ratelimit:watchlist-write",
 };
 
+// PATCH /me/avatar - a cosmetic preference, never money/XP, so this fails
+// OPEN like WATCHLIST_WRITE_RATE_LIMIT above. 20 writes/60s per user is
+// generous for a learner trying on a few avatars in a row while still
+// stopping a scripted loop from hammering the endpoint.
+export const AVATAR_WRITE_RATE_LIMIT: RateLimitConfig = {
+  requests: 20,
+  window: "60 s",
+  prefix: "ratelimit:avatar-write",
+};
+
 // Post-Checkpoint-9 security audit (docs/ARCHITECTURE.md D49 area): stock
 // and fund order placement are money-spending endpoints with no prior rate
 // limit at all - always failOpen: false, same reasoning as

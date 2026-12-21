@@ -18,11 +18,24 @@ vi.mock("@/server/trading/service", () => ({
   getUserTradingDetailForAdmin: (...args: unknown[]) => mockGetUserTradingDetailForAdmin(...args),
 }));
 
+const mockGetPermissionKeysForRole = vi.fn();
+vi.mock("@/server/staff/repo", () => ({
+  getPermissionKeysForRole: (roleId: unknown) => mockGetPermissionKeysForRole(roleId),
+}));
+
+const mockGetUserAvatarIdForAdmin = vi.fn();
+const mockGetActiveAvatarsForApp = vi.fn();
+vi.mock("@/server/avatars/service", () => ({
+  getUserAvatarIdForAdmin: (userId: unknown) => mockGetUserAvatarIdForAdmin(userId),
+  getActiveAvatarsForApp: () => mockGetActiveAvatarsForApp(),
+}));
+
 vi.mock("./trading-access-control", () => ({ TradingAccessControl: () => null }));
+vi.mock("./user-avatar-control", () => ({ UserAvatarControl: () => null }));
 
 import UserDetailPage from "./page";
 
-const ACTOR = { id: "staff_1" };
+const ACTOR = { id: "staff_1", roleId: "role_1" };
 const USER_ID = "11111111-1111-1111-1111-111111111111";
 
 function containsComponentNamed(node: unknown, name: string): boolean {
@@ -42,6 +55,9 @@ beforeEach(() => {
     access: null,
     status: { unlocked: false, reason: "locked_by_progress", worldsToGo: 2 },
   });
+  mockGetPermissionKeysForRole.mockResolvedValue(new Set());
+  mockGetUserAvatarIdForAdmin.mockResolvedValue(null);
+  mockGetActiveAvatarsForApp.mockResolvedValue([]);
 });
 
 describe("UserDetailPage - gated on ops.view", () => {
@@ -74,5 +90,23 @@ describe("UserDetailPage - gated on ops.view", () => {
     mockGetUserTradingDetailForAdmin.mockRejectedValueOnce(new Error("boom"));
 
     await expect(UserDetailPage({ params: Promise.resolve({ id: USER_ID }) })).rejects.toThrow("boom");
+  });
+
+  it("skips fetching avatar data for a staff member without avatar.edit", async () => {
+    mockGetPermissionKeysForRole.mockResolvedValueOnce(new Set());
+
+    await UserDetailPage({ params: Promise.resolve({ id: USER_ID }) });
+
+    expect(mockGetUserAvatarIdForAdmin).not.toHaveBeenCalled();
+    expect(mockGetActiveAvatarsForApp).not.toHaveBeenCalled();
+  });
+
+  it("fetches the learner's current avatar and the active catalog for a staff member with avatar.edit", async () => {
+    mockGetPermissionKeysForRole.mockResolvedValueOnce(new Set(["avatar.edit"]));
+
+    await UserDetailPage({ params: Promise.resolve({ id: USER_ID }) });
+
+    expect(mockGetUserAvatarIdForAdmin).toHaveBeenCalledWith(USER_ID);
+    expect(mockGetActiveAvatarsForApp).toHaveBeenCalled();
   });
 });

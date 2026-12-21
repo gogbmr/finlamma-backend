@@ -1,0 +1,1 @@
+CREATE INDEX "users_avatar_id_idx" ON "users" USING btree ("avatar_id");

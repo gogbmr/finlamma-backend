@@ -17,6 +17,9 @@ const LeaderboardRowSchema = z.object({
   rank: z.number().int().positive().openapi({ example: 1 }),
   userId: z.uuid().openapi({ example: "b3b6c6f0-8f2a-4b8b-9f0a-2b8b8b8b8b8b" }),
   handle: PeerHandleSchema,
+  avatarUrl: z.url().nullable().openapi({
+    description: "Signed URL to this learner's chosen (or current default) avatar, or null if no avatar exists yet at all.",
+  }),
   xp: z.number().int().nonnegative().openapi({ example: 2710, description: "XP earned this week." }),
   isSelf: z.boolean().openapi({ example: false }),
   zone: z.enum(["promote", "safe", "demote"]).nullable().openapi({
@@ -254,6 +257,9 @@ const ActivityFeedKindSchema = z.enum(["lesson", "quiz", "pulse", "cheer", "prom
 const ActivityFeedItemSchema = z.object({
   kind: ActivityFeedKindSchema,
   handle: PeerHandleSchema.openapi({ description: "Null for a world_change item - no learner involved." }),
+  avatarUrl: z.url().nullable().openapi({
+    description: "This item's learner's avatar, or null for a world_change item (no learner involved) or if no avatar exists yet at all.",
+  }),
   amount: z.number().int().nullable().openapi({ example: 80, description: "XP amount - set only for lesson/quiz/pulse/cheer/other items." }),
   worldName: LocalizedTextSchema.nullable().openapi({ description: "Set for promotion (when the scope was a world) and world_change items." }),
   deltaPct: z.number().int().nullable().openapi({ example: 21, description: "Set only for world_change items." }),
@@ -332,6 +338,9 @@ const PublicWorldProgressSchema = z
 export const PublicProfileResponseSchema = z.object({
   data: z.object({
     handle: PeerHandleSchema,
+    avatarUrl: z.url().nullable().openapi({
+      description: "Signed URL to this learner's chosen (or current default) avatar, or null if no avatar exists yet at all.",
+    }),
     level: z.number().int().positive().openapi({ example: 4 }),
     rankTitle: LocalizedTextSchema.nullable(),
     badges: z.array(PublicBadgeSchema),

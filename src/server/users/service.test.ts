@@ -70,6 +70,11 @@ vi.mock("@/server/peer-handles/service", () => ({
   getMyHandle: (userId: unknown) => mockGetMyHandle(userId),
 }));
 
+const mockGetMyAvatarUrl = vi.fn().mockResolvedValue(null);
+vi.mock("@/server/avatars/service", () => ({
+  getMyAvatarUrl: (userId: unknown) => mockGetMyAvatarUrl(userId),
+}));
+
 import {
   deleteMe,
   getMe,
@@ -305,6 +310,7 @@ const USER_ROW = {
   lastInitial: "B",
   handleId: null,
   handleRerolledAt: null,
+  avatarId: null,
   email: "chirag@example.com",
   phone: null,
   dateOfBirth: null,
@@ -334,6 +340,7 @@ describe("getMe", () => {
       firstName: "Chirag",
       lastInitial: "B",
       handle: HANDLE_FIXTURE,
+      avatarUrl: null,
       email: "chirag@example.com",
       phone: null,
       language: "en",
