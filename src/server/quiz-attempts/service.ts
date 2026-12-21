@@ -3,7 +3,7 @@ import { logActivity } from "@/lib/activity-log";
 import { AppError } from "@/lib/errors";
 import { logInternalError } from "@/lib/http";
 import type { requestMeta } from "@/lib/http";
-import { evaluateBadgesForUser } from "@/server/badges/service";
+import { evaluateBadgesForUser, QUIZ_COMPLETION_METRICS } from "@/server/badges/service";
 import { issueCertificateIfEligible } from "@/server/certificates/service";
 import { creditLessonCompletion } from "@/server/economy/service";
 import { getPublishedLesson } from "@/server/lessons/repo";
@@ -414,7 +414,7 @@ export async function submitAnswer(
       // never re-awards or re-credits anything.
       if (credited) {
         try {
-          await evaluateBadgesForUser(user, meta);
+          await evaluateBadgesForUser(user, meta, { relevantMetrics: QUIZ_COMPLETION_METRICS });
         } catch (err) {
           logInternalError("badges.evaluate_failed", err);
         }

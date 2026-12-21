@@ -14,6 +14,7 @@ import { insertVmoneyLedgerEntryIfNew, insertXpEventIfNew } from "@/server/econo
 import { VM_TO_LEDGER_PAISE } from "@/server/economy/schemas";
 import { getVmIssuanceMultiplier } from "@/server/economy/service";
 import { getBadgeById, insertUserBadgeIfAbsent } from "@/server/badges/repo";
+import { CONTEST_SETTLEMENT_METRICS, evaluateBadgesForUser } from "@/server/badges/service";
 import { getSignedDownloadUrl } from "@/lib/s3";
 import { ARENA_TOP_N } from "@/server/arena/constants";
 import { getCachedQuote } from "@/server/market/cache";
@@ -67,6 +68,11 @@ import {
 } from "./repo";
 
 type RequestMeta = ReturnType<typeof requestMeta>;
+
+// Settlement is system-triggered (an Inngest sweep), never a real request -
+// same convention src/server/users/service.ts's reconcileAccountDeletion
+// calls already use.
+const SYSTEM_META = { ip: null, userAgent: null };
 
 // --- Settings (docs/ARCHITECTURE.md D58/D59) ---
 
@@ -754,7 +760,13 @@ async function settleOneCompetition(competitionId: string, now: Date): Promise<b
   const minQualifyingTrades = await getSettingNumber(COMPETITION_MIN_QUALIFYING_TRADES_KEY, DEFAULT_COMPETITION_MIN_QUALIFYING_TRADES);
   const multiplier = await getVmIssuanceMultiplier();
 
-  return db.transaction(async (tx) => {
+  // badge-conditions: contest_top_n_finishes needs every RANKED entrant,
+  // not just the ones who got a prize band - populated inside the
+  // transaction below, read only after it commits (CLAUDE.md's "runs after
+  // the caller's transaction commits" rule).
+  let rankedUserIds: string[] = [];
+
+  const settled = await db.transaction(async (tx) => {
     const locked = await lockCompetitionForSettlement(tx, competitionId);
     if (!locked || locked.settledAt) return false; // already settled by a prior/concurrent run since the unlocked read above
 
@@ -771,6 +783,7 @@ async function settleOneCompetition(competitionId: string, now: Date): Promise<b
     if (qualifying.length === 0) return true;
 
     const ranked = rankEntriesByRoi(qualifying, price.pricePaise, claimed.virtualCapitalPaise);
+    rankedUserIds = ranked.map((r) => r.userId);
 
     for (const r of ranked) {
       const band = claimed.prizes.find((p) => r.rank >= p.rankFrom && r.rank <= p.rankTo);
@@ -807,6 +820,21 @@ async function settleOneCompetition(competitionId: string, now: Date): Promise<b
 
     return true;
   });
+
+  // badge-conditions: one user at a time (never a bare Promise.all, rule
+  // 15), runs after the settlement transaction above has already
+  // committed - a badge-evaluation failure for one entrant must never
+  // affect another's, and never un-settle a competition that already
+  // committed.
+  for (const userId of rankedUserIds) {
+    try {
+      await evaluateBadgesForUser({ id: userId }, SYSTEM_META, { relevantMetrics: CONTEST_SETTLEMENT_METRICS });
+    } catch (err) {
+      logInternalError("badges.evaluate_failed", err);
+    }
+  }
+
+  return settled;
 }
 
 // --- Admin CRUD ---
@@ -1870,6 +1898,17 @@ async function settleOneContest(
       // settlementBarDate are unaffected, this is an additive metadata key.
       metadata: { settlementClosingPricePaise: closePaise, settlementBarDate: effectiveDay, priceSource },
     });
+
+    // badge-conditions: runs AFTER applyContestSettlement's own transaction
+    // already committed - one entrant at a time (rule 15), a failure for
+    // one never affects another's or un-settles this contest.
+    for (const r of ranked) {
+      try {
+        await evaluateBadgesForUser({ id: r.userId }, SYSTEM_META, { relevantMetrics: CONTEST_SETTLEMENT_METRICS });
+      } catch (err) {
+        logInternalError("badges.evaluate_failed", err);
+      }
+    }
   }
   return didSettle;
 }

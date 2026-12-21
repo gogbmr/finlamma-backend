@@ -50,7 +50,7 @@ export const QUIZ_COMPLETION_METRICS: BadgeMetric[] = [
 export const ORDER_FILL_METRICS: BadgeMetric[] = ["trades_filled"];
 export const CHEER_SENT_METRICS: BadgeMetric[] = ["cheers_sent"];
 export const CHEER_RECEIVED_METRICS: BadgeMetric[] = ["cheers_received", "xp_total"];
-export const PULSE_CHECK_COMPLETION_METRICS: BadgeMetric[] = ["pulse_checks_completed", "active_days"];
+export const PULSE_CHECK_COMPLETION_METRICS: BadgeMetric[] = ["pulse_checks_completed"];
 export const CONTEST_SETTLEMENT_METRICS: BadgeMetric[] = ["contest_top_n_finishes", "xp_total"];
 
 // Publish is blocked until every trilingual text leaf has en/hi/hx all

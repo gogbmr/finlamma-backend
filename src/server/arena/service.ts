@@ -19,7 +19,7 @@ import {
 import { captureEvent } from "@/lib/analytics";
 import { AppError } from "@/lib/errors";
 import { logActivity } from "@/lib/activity-log";
-import type { requestMeta } from "@/lib/http";
+import { logInternalError, type requestMeta } from "@/lib/http";
 import {
   insertVmoneyLedgerEntryIfNew,
   insertXpEventIfNew,
@@ -32,7 +32,12 @@ import { getLevelInfo } from "@/server/leveling/service";
 import { getQuizAccuracyTotalsForUser } from "@/server/quiz-attempts/repo";
 import { getRankTitleForLevel } from "@/server/rank-titles/service";
 import { getCurrentStreaksForUserIds, getStreakStats } from "@/server/streaks/service";
-import { getMyBadges } from "@/server/badges/service";
+import {
+  CHEER_RECEIVED_METRICS,
+  CHEER_SENT_METRICS,
+  evaluateBadgesForUser,
+  getMyBadges,
+} from "@/server/badges/service";
 import { insertUserBadgeIfAbsent } from "@/server/badges/repo";
 import { isUniqueViolation } from "@/lib/db-errors";
 import { NOTIFICATION_COPY } from "@/server/notifications/copy";
@@ -891,6 +896,21 @@ export async function sendCheer(
     "cheer_received",
     NOTIFICATION_COPY.cheer_received,
   );
+
+  // badge-conditions: runs AFTER the cheer's own transaction already
+  // committed - best-effort, same isolated reasoning as every other
+  // evaluateBadgesForUser call site. Sender and receiver each only check
+  // the metric this one cheer could have moved for them.
+  try {
+    await evaluateBadgesForUser(sender, meta, { relevantMetrics: CHEER_SENT_METRICS });
+  } catch (err) {
+    logInternalError("badges.evaluate_failed", err);
+  }
+  try {
+    await evaluateBadgesForUser({ id: receiverId }, meta, { relevantMetrics: CHEER_RECEIVED_METRICS });
+  } catch (err) {
+    logInternalError("badges.evaluate_failed", err);
+  }
 
   return {
     alreadyCheeredToday: false,
