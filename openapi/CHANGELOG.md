@@ -2,6 +2,29 @@
 
 Plain-English record of what changed in `openapi/openapi.json`, published via `/publish-contract`.
 
+## 2026-12-21 — v2.21.0
+
+Predefined avatars - picker, catalog, and admin management (avatars, founder-approved). Minor
+bump: 2 new endpoints, 1 new field added to 8 existing response schemas, no endpoint removed,
+no field made more restrictive. Branch `avatars`.
+
+**New: `GET /api/v1/avatars`** - the staff-managed catalog of predefined avatars a learner can
+pick from, active ones only, ordered by staff-set display order. There are no user-uploaded
+photos (kid-safe privacy rule) - `isDefault` marks whichever avatar is shown to anyone who
+hasn't picked one yet.
+
+**New: `PATCH /api/v1/me/avatar`** - picks one of the active predefined avatars from `GET
+/avatars`. Idempotent (setting the avatar you already have returns 200 unchanged) and
+rate-limited. `404 NOT_FOUND` if the avatar doesn't exist or isn't active.
+
+**New field `avatarUrl`** (nullable string - signed URL, or `null` only when no avatar exists
+in the catalog at all yet, in which case the app shows initials) added to: `GET /me`, `GET
+/me/profile/overview`, `GET /arena/leaderboard`, `GET /arena/worlds/{worldId}/leaderboard`,
+`GET /arena/activity`, `GET /users/{userId}/public-profile`, `GET
+/arena/competitions/current/leaderboard`, and `GET /arena/competitions/{id}/leaderboard`.
+Everywhere else it resolves to the learner's chosen avatar, falling back to the catalog's
+current default.
+
 ## 2026-12-15 — v2.20.0
 
 Learner profile's joined-contests list (profile-contests, owner-approved). Minor bump: 1 new

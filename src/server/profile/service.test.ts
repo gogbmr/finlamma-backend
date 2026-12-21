@@ -38,6 +38,11 @@ vi.mock("@/server/arena/service", () => ({
   getMyArenaRankSummary: (user: unknown) => mockGetMyArenaRankSummary(user),
 }));
 
+const mockGetMyAvatarUrl = vi.fn().mockResolvedValue(null);
+vi.mock("@/server/avatars/service", () => ({
+  getMyAvatarUrl: (userId: unknown) => mockGetMyAvatarUrl(userId),
+}));
+
 import { getProfileOverview } from "./service";
 
 const USER: Parameters<typeof getProfileOverview>[0] = {
@@ -79,6 +84,7 @@ describe("getProfileOverview", () => {
     expect(overview).toEqual({
       firstName: "Aarav",
       lastInitial: "S",
+      avatarUrl: null,
       joinedAt: USER.createdAt,
       level: 1,
       totalXp: 0,

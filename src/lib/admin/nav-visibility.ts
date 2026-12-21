@@ -5,6 +5,7 @@ export type AdminNavVisibility = {
   lessons: boolean;
   questions: boolean;
   mentors: boolean;
+  avatars: boolean;
   consent: boolean;
   doubtZoneModeration: boolean;
   staff: boolean;
@@ -40,6 +41,12 @@ export async function computeAdminNavVisibility(
     lessons: grantedKeys.has("lesson.view"),
     questions: grantedKeys.has("question.view"),
     mentors: grantedKeys.has("mentor.view"),
+    // Deliberately avatar.edit, not avatar.view (owner's explicit choice) -
+    // the page itself still only requires avatar.view server-side
+    // (src/app/admin/(dashboard)/avatars/page.tsx), so a view-only role can
+    // still open /admin/avatars directly by URL; this only hides the link
+    // for that role, it doesn't block the page.
+    avatars: grantedKeys.has("avatar.edit"),
     consent: grantedKeys.has("consent.view"),
     doubtZoneModeration: grantedKeys.has("doubt_zone.view"),
     staff: grantedKeys.has("staff.view"),
@@ -82,6 +89,7 @@ export const ADMIN_LANDING_PRIORITY: {
   { key: "lessons", href: "/admin/lessons" },
   { key: "questions", href: "/admin/questions" },
   { key: "mentors", href: "/admin/mentors" },
+  { key: "avatars", href: "/admin/avatars" },
   { key: "newsDesk", href: "/admin/news" },
   { key: "consent", href: "/admin/consent" },
   { key: "doubtZoneModeration", href: "/admin/doubt-zone" },

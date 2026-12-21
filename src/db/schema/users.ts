@@ -1,5 +1,6 @@
-import { date, jsonb, pgEnum, pgTable, text, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
+import { date, index, jsonb, pgEnum, pgTable, text, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
 import { idAndTimestamps } from "./_helpers";
+import { avatars } from "./avatars";
 import { peerHandles } from "./peer_handles";
 
 export const languageEnum = pgEnum("language", ["en", "hi", "hx"]);
@@ -56,6 +57,16 @@ export const users = pgTable("users", {
   // the cooldown (30 days) is computed from this, never from `updatedAt`,
   // since plenty of other fields touch that column too.
   handleRerolledAt: timestamp("handle_rerolled_at", { withTimezone: true }),
+  // avatars feature (2026-12-20): null means "use whichever avatar is
+  // currently the default," resolved at read time (src/server/avatars) -
+  // same "null = system picks" shape as a few other nullable FKs in this
+  // file, so a brand-new user needs no write here at all. `onDelete: "set
+  // null"` (not `restrict`, unlike handleId above): deleting an avatar
+  // that users still have selected is an explicit, staff-confirmed action
+  // (src/server/avatars/service.ts deleteAvatar shows the usage count
+  // first) whose whole point is "these users fall back to the default,"
+  // not an error to prevent.
+  avatarId: uuid("avatar_id").references(() => avatars.id, { onDelete: "set null" }),
   email: text("email").unique(),
   phone: text("phone").unique(),
   // Collected once at onboarding; drives the under-18 parental-consent gate
@@ -104,4 +115,4 @@ export const users = pgTable("users", {
   // when deletion was first requested, same "permanent fact" reasoning as
   // deletedAt itself.
   deletionRequestedAt: timestamp("deletion_requested_at", { withTimezone: true }),
-}).enableRLS();
+}, (t) => [index("users_avatar_id_idx").on(t.avatarId)]).enableRLS();
