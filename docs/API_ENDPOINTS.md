@@ -2624,7 +2624,18 @@ Every published badge with the caller's own progress and unlock state. A locked 
       "target": 10,
       "progress": 7,
       "unlocked": true,
-      "unlockedAt": "2026-01-01T00:00:00.000Z"
+      "unlockedAt": "2026-01-01T00:00:00.000Z",
+      "conditions": [
+        {
+          "metric": "lessons_completed",
+          "window": "all_time",
+          "windowDays": null,
+          "value": 10,
+          "current": 7
+        }
+      ],
+      "seriesKey": "trading_streak",
+      "tierOrder": 1
     }
   ]
 }
