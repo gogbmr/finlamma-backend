@@ -73,7 +73,8 @@ vi.mock("@/server/economy/service", () => ({
 
 const mockEvaluateBadgesForUser = vi.fn();
 vi.mock("@/server/badges/service", () => ({
-  evaluateBadgesForUser: (user: unknown, meta: unknown) => mockEvaluateBadgesForUser(user, meta),
+  LESSON_COMPLETION_METRICS: ["lessons_completed", "active_days"],
+  evaluateBadgesForUser: (user: unknown, meta: unknown, opts: unknown) => mockEvaluateBadgesForUser(user, meta, opts),
 }));
 
 const mockLogActivity = vi.fn();
@@ -323,7 +324,11 @@ describe("completeUngradedLesson", () => {
 
     await completeUngradedLesson(USER, LESSON_ID, META);
 
-    expect(mockEvaluateBadgesForUser).toHaveBeenCalledWith(USER, META);
+    expect(mockEvaluateBadgesForUser).toHaveBeenCalledWith(
+      USER,
+      META,
+      expect.objectContaining({ relevantMetrics: expect.arrayContaining(["lessons_completed"]) }),
+    );
   });
 
   it("never evaluates badges on an idempotent replay (nothing credited)", async () => {

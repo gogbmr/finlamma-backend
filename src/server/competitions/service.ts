@@ -14,6 +14,7 @@ import { insertVmoneyLedgerEntryIfNew, insertXpEventIfNew } from "@/server/econo
 import { VM_TO_LEDGER_PAISE } from "@/server/economy/schemas";
 import { getVmIssuanceMultiplier } from "@/server/economy/service";
 import { getBadgeById, insertUserBadgeIfAbsent } from "@/server/badges/repo";
+import { normalizeBadgeCriteria } from "@/server/badges/schemas";
 import { CONTEST_SETTLEMENT_METRICS, evaluateBadgesForUser } from "@/server/badges/service";
 import { getSignedDownloadUrl } from "@/lib/s3";
 import { ARENA_TOP_N } from "@/server/arena/constants";
@@ -843,7 +844,30 @@ export async function listCompetitionsForAdminService() {
   return listCompetitionsForAdmin();
 }
 
+// badge-conditions rule: a badge referenced by a competition's prize bands
+// is only ever awarded directly by settlement calling insertUserBadgeIfAbsent
+// (above) - never through that badge's own condition evaluation. A
+// conditions-kind badge attached here would just never unlock through this
+// path while ALSO being eligible to unlock through its own conditions,
+// which is confusing at best - so every badgeId a prize band names must be
+// an "external" badge, checked before the draft is written, not discovered
+// later at settlement.
+async function validatePrizeBadgesAreExternal(prizes: ReadonlyArray<{ badgeId: string | null }>): Promise<void> {
+  const badgeIds = [...new Set(prizes.map((p) => p.badgeId).filter((id): id is string => id !== null))];
+  for (const badgeId of badgeIds) {
+    const badge = await getBadgeById(badgeId);
+    if (!badge) throw new AppError("NOT_FOUND", `Prize badge ${badgeId} not found`);
+    if (normalizeBadgeCriteria(badge.criteria).kind !== "external") {
+      throw new AppError(
+        "VALIDATION_FAILED",
+        `Prize badge "${badge.name.en}" must be an external badge - it's awarded by this contest's settlement, not its own conditions`,
+      );
+    }
+  }
+}
+
 export async function createCompetitionDraft(actor: { id: string }, input: CompetitionDraftInput, meta: RequestMeta) {
+  await validatePrizeBadgesAreExternal(input.prizes);
   const created = await insertDraftCompetition(input);
   await logActivity({
     actorType: "staff",
@@ -906,6 +930,8 @@ export async function updateCompetitionDraft(
     });
     return updated;
   }
+
+  await validatePrizeBadgesAreExternal(input.prizes);
 
   const draftUpdated = await updateDraftCompetition(id, input);
   if (draftUpdated) return logAndReturn(draftUpdated);
