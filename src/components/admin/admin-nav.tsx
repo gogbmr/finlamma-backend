@@ -23,6 +23,7 @@ import {
   Swords,
   Trophy,
   TrendingUp,
+  UserCircle,
   Users,
 } from "lucide-react";
 import Link from "next/link";
@@ -61,6 +62,7 @@ function navGroups(v: AdminNavVisibility): { label: string; items: NavItem[] }[]
         { href: "/admin/lessons", label: "Lessons", icon: BookOpen, visible: v.lessons },
         { href: "/admin/questions", label: "Questions", icon: HelpCircle, visible: v.questions },
         { href: "/admin/mentors", label: "Mentors", icon: Users, visible: v.mentors },
+        { href: "/admin/avatars", label: "Avatars", icon: UserCircle, visible: v.avatars },
         { href: "/admin/news", label: "News Desk", icon: Newspaper, visible: v.newsDesk },
       ],
     },
