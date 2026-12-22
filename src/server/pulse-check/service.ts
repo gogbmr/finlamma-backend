@@ -1,3 +1,4 @@
+import { evaluateBadgesForUser, PULSE_CHECK_COMPLETION_METRICS } from "@/server/badges/service";
 import { VM_TO_LEDGER_PAISE } from "@/server/economy/schemas";
 import { getNewsQuizGeneratorSettings } from "@/server/news/service";
 import { answerSchemaForFormat, type QuestionFormat } from "@/server/questions/schemas";
@@ -668,6 +669,15 @@ export async function finishAttempt(user: { id: string }, attemptId: string, met
       accuracyBucket: Math.round(accuracyPct / 10) * 10,
       allCorrect,
     });
+    // badge-conditions: runs AFTER finishNonPracticeAttemptTx's own
+    // transaction already committed - best-effort, same isolated reasoning
+    // as every other evaluateBadgesForUser call site, so a badge-
+    // evaluation failure never surfaces as a failed Pulse Check finish.
+    try {
+      await evaluateBadgesForUser(user, meta, { relevantMetrics: PULSE_CHECK_COMPLETION_METRICS });
+    } catch (err) {
+      logInternalError("badges.evaluate_failed", err);
+    }
   }
 
   const finalAttempt = completed ?? (await getAttemptById(attemptId));

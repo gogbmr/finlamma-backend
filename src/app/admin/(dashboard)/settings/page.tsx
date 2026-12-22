@@ -80,7 +80,7 @@ async function EconomyManagedSettings() {
   const vmIssuanceMultiplier = await getVmIssuanceMultiplier();
   const arenaLeagueSettings = await getArenaLeagueSettingsForAdmin();
   const externalBadges = (await getBadgeEditorData())
-    .filter((b) => b.criteria.type === "external")
+    .filter((b) => b.criteria.kind === "external")
     .map((b) => ({ id: b.id, name: b.name }));
   return (
     <>

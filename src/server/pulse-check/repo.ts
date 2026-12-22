@@ -538,3 +538,22 @@ export async function getActiveUserCount(): Promise<number> {
   const [row] = await db.select({ n: count() }).from(users).where(isNull(users.deletedAt));
   return row?.n ?? 0;
 }
+
+// badge-conditions: the pulse_checks_completed metric - COMPLETED,
+// non-practice attempts only (D51: a practice attempt is never the "real"
+// one), optionally windowed by completedAt. Uses
+// pulse_check_attempts_user_practice_completed_idx.
+export async function countNonPracticePulseCheckCompletionsForUser(userId: string, since?: Date): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(pulseCheckAttempts)
+    .where(
+      and(
+        eq(pulseCheckAttempts.userId, userId),
+        eq(pulseCheckAttempts.status, "completed"),
+        eq(pulseCheckAttempts.isPractice, false),
+        since ? gte(pulseCheckAttempts.completedAt, since) : undefined,
+      ),
+    );
+  return row?.n ?? 0;
+}

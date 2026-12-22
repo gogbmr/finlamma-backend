@@ -43,6 +43,16 @@ vi.mock("@/server/streaks/service", () => ({
   recordPulseCheckActivity: (userId: unknown, at: unknown) => mockRecordPulseCheckActivity(userId, at),
 }));
 
+// badge-conditions: finishAttempt's post-completion evaluateBadgesForUser
+// call - mocked for the same "don't pull in the real @/lib/inngest-backed
+// @/server/badges/service, unrelated to Pulse Check" reasoning as the
+// mocks above.
+const mockEvaluateBadgesForUser = vi.fn();
+vi.mock("@/server/badges/service", () => ({
+  PULSE_CHECK_COMPLETION_METRICS: ["pulse_checks_completed"],
+  evaluateBadgesForUser: (user: unknown, meta: unknown, opts: unknown) => mockEvaluateBadgesForUser(user, meta, opts),
+}));
+
 const mockGetActiveUserCount = vi.fn();
 const mockGetAnswerByStep = vi.fn();
 const mockGetAttemptById = vi.fn();

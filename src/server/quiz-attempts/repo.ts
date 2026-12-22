@@ -189,3 +189,76 @@ export async function getQuizAccuracyTotalsForUser(
     .where(and(eq(quizAttempts.userId, userId), isNotNull(questionAnswers.answeredAt)));
   return { correct: Number(row?.correct ?? 0), total: Number(row?.total ?? 0) };
 }
+
+// badge-conditions: windowed form of getQuizAccuracyTotalsForUser, scoped
+// to answers given at or after `since` - the quiz_accuracy_pct metric's
+// day/week/month/last_n_days windows.
+export async function getQuizAccuracyTotalsForUserSince(
+  userId: string,
+  since: Date,
+): Promise<{ correct: number; total: number }> {
+  const [row] = await db
+    .select({
+      total: count(),
+      correct: sql<number>`count(*) filter (where ${questionAnswers.isCorrect})`,
+    })
+    .from(questionAnswers)
+    .innerJoin(quizAttempts, eq(quizAttempts.id, questionAnswers.attemptId))
+    .where(
+      and(
+        eq(quizAttempts.userId, userId),
+        isNotNull(questionAnswers.answeredAt),
+        gte(questionAnswers.answeredAt, since),
+      ),
+    );
+  return { correct: Number(row?.correct ?? 0), total: Number(row?.total ?? 0) };
+}
+
+// badge-conditions: the quizzes_taken metric - every COMPLETED quiz_attempts
+// row for this user, optionally windowed by completedAt. Uses
+// quiz_attempts_user_status_completed_idx.
+export async function countCompletedQuizAttemptsForUser(userId: string, since?: Date): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(quizAttempts)
+    .where(
+      and(
+        eq(quizAttempts.userId, userId),
+        eq(quizAttempts.status, "completed"),
+        since ? gte(quizAttempts.completedAt, since) : undefined,
+      ),
+    );
+  return row?.n ?? 0;
+}
+
+// badge-conditions: the worlds_cleared metric's windowed form - one row per
+// world, timestamped at the EARLIEST completed boss-quiz attempt that
+// passed (accuracyPct >= passMarkPct), filtered to worlds first cleared at
+// or after `since`. Mirrors getWorldIdsWithPassedBossQuiz's "any attempt
+// passing is enough" rule, just also reporting when the first qualifying
+// one happened.
+export async function getWorldClearTimestampsForUser(
+  userId: string,
+  passMarkPct: number,
+  since?: Date,
+): Promise<Date[]> {
+  const rows = await db
+    .select({
+      worldId: lessons.worldId,
+      firstClearedAt: sql<Date>`min(${quizAttempts.completedAt})`,
+    })
+    .from(quizAttempts)
+    .innerJoin(lessons, eq(lessons.id, quizAttempts.lessonId))
+    .where(
+      and(
+        eq(quizAttempts.userId, userId),
+        eq(quizAttempts.status, "completed"),
+        eq(lessons.kind, "boss_quiz"),
+        gte(quizAttempts.accuracyPct, passMarkPct),
+      ),
+    )
+    .groupBy(lessons.worldId);
+  return rows
+    .map((r) => new Date(r.firstClearedAt))
+    .filter((d) => !since || d >= since);
+}

@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, gte, sql } from "drizzle-orm";
 import { db } from "@/db/client";
 import { sessionTimeDaily } from "@/db/schema";
 
@@ -42,4 +42,20 @@ export async function listUserIdsActiveOnDate(dateIst: string): Promise<string[]
     .from(sessionTimeDaily)
     .where(eq(sessionTimeDaily.dateIst, dateIst));
   return rows.map((r) => r.userId);
+}
+
+// badge-conditions: the time_in_app_minutes metric - sums seconds across
+// every dateIst at or after `sinceDateIst` (a plain IST calendar date
+// string, same shape as the column itself, never a UTC instant - a daily
+// rollup table has no notion of "mid-day"). `sinceDateIst` undefined means
+// all_time. The existing unique index on (userId, dateIst) already makes
+// this a cheap per-user range scan.
+export async function sumSessionSecondsForUserSince(userId: string, sinceDateIst?: string): Promise<number> {
+  const [row] = await db
+    .select({ total: sql<string | number>`coalesce(sum(${sessionTimeDaily.seconds}), 0)` })
+    .from(sessionTimeDaily)
+    .where(
+      and(eq(sessionTimeDaily.userId, userId), sinceDateIst ? gte(sessionTimeDaily.dateIst, sinceDateIst) : undefined),
+    );
+  return Number(row?.total ?? 0);
 }

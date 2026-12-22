@@ -1,8 +1,9 @@
 import { captureEvent } from "@/lib/analytics";
 import { logActivity } from "@/lib/activity-log";
 import { AppError } from "@/lib/errors";
-import { decodeCursor, type requestMeta } from "@/lib/http";
+import { decodeCursor, logInternalError, type requestMeta } from "@/lib/http";
 import { checkRateLimit, TRADE_ORDER_RATE_LIMIT } from "@/lib/redis";
+import { evaluateBadgesForUser, ORDER_FILL_METRICS } from "@/server/badges/service";
 import { getInstrumentById, getInstrumentBySymbol } from "@/server/trading/repo";
 import { isTradingUnlocked } from "@/server/worlds/service";
 import { ensureFreshRelayPrice } from "./ensure-fresh-price";
@@ -207,6 +208,17 @@ export async function placeOrder(
         status: result.status,
         sector: instrument.sector,
       });
+      // badge-conditions: runs AFTER placeOrderTx's own transaction has
+      // already committed the fill - best-effort, same isolated reasoning
+      // as every other evaluateBadgesForUser call site, so a badge-
+      // evaluation failure never surfaces as a failed order placement.
+      if (result.status === "filled") {
+        try {
+          await evaluateBadgesForUser(user, meta, { relevantMetrics: ORDER_FILL_METRICS });
+        } catch (err) {
+          logInternalError("badges.evaluate_failed", err);
+        }
+      }
       return shapeOrder(result.order, instrument.symbol, false);
     }
   }

@@ -13,6 +13,7 @@ vi.mock("next/navigation", () => ({
 const mockUpdateBadgeDraftAction = vi.fn();
 vi.mock("./actions", () => ({
   createBadgeDraftAction: vi.fn(),
+  previewBadgeAwardAction: vi.fn(),
   publishBadgeAction: vi.fn(),
   unpublishBadgeAction: vi.fn(),
   updateBadgeDraftAction: (input: unknown) => mockUpdateBadgeDraftAction(input),
@@ -29,10 +30,15 @@ const BADGE = {
   name: { en: "First Trade", hi: "x", hx: "x" },
   description: { en: "Made your first trade", hi: "x", hx: "x" },
   category: "trading" as const,
-  criteria: { type: "lessons_completed", threshold: 1 },
+  criteria: {
+    kind: "conditions" as const,
+    conditions: [{ metric: "trades_filled" as const, window: "all_time" as const, comparison: ">=" as const, value: 1 }],
+  },
   vmReward: 100,
   iconKey: null,
   iconUrl: null,
+  seriesKey: null,
+  tierOrder: null,
   status: "draft" as const,
 };
 

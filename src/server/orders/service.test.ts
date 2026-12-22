@@ -50,6 +50,17 @@ vi.mock("@/lib/redis", () => ({
   TRADE_ORDER_RATE_LIMIT: { requests: 20, window: "60 s", prefix: "ratelimit:trade-order" },
 }));
 
+// badge-conditions: placeOrder's post-fill evaluateBadgesForUser call -
+// mocked here so this file stays about placeOrder's own status-to-AppError
+// mapping, and so the real @/server/badges/service's own @/lib/inngest
+// import (publishBadge's backfill event, unrelated to order placement)
+// doesn't pull in the real @/lib/env unmocked here.
+const mockEvaluateBadgesForUser = vi.fn();
+vi.mock("@/server/badges/service", () => ({
+  ORDER_FILL_METRICS: ["trades_filled"],
+  evaluateBadgesForUser: (user: unknown, meta: unknown, opts: unknown) => mockEvaluateBadgesForUser(user, meta, opts),
+}));
+
 const { placeOrder, listMyOrders, cancelMyOrder } = await import("./service");
 
 const USER = { id: "user_1" };

@@ -1,7 +1,10 @@
 import { logInternalError } from "@/lib/http";
 import { inngest } from "@/lib/inngest";
+import { evaluateBadgesForUser, ORDER_FILL_METRICS } from "@/server/badges/service";
 import { listOpenLimitOrdersWithInstrument, matchOpenLimitOrderTx } from "@/server/orders/repo";
 import { listForceDisabledUserIds } from "@/server/trading/repo";
+
+const SYSTEM_META = { ip: null, userAgent: null };
 
 // Checkpoint 6 (docs/ARCHITECTURE.md D42). Runs every minute, Mon-Fri,
 // across (and slightly around) NSE hours - the cron window is deliberately
@@ -61,6 +64,17 @@ export const limitOrderMatchingJob = inngest.createFunction(
       });
       if (result.status === "filled") filled += 1;
       if (result.status === "price_unavailable") skippedNoPrice += 1;
+
+      // badge-conditions: runs AFTER matchOpenLimitOrderTx's own
+      // transaction already committed the fill - best-effort, same
+      // isolated reasoning as every other evaluateBadgesForUser call site.
+      if (result.status === "filled") {
+        try {
+          await evaluateBadgesForUser({ id: order.userId }, SYSTEM_META, { relevantMetrics: ORDER_FILL_METRICS });
+        } catch (err) {
+          logInternalError("badges.evaluate_failed", err);
+        }
+      }
     }
 
     if (skippedNoPrice > 0) {

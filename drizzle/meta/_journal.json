@@ -519,6 +519,13 @@
       "when": 1797776267460,
       "tag": "0073_massive_wild_pack",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1797862234001,
+      "tag": "0074_superb_sinister_six",
+      "breakpoints": true
     }
   ]
 }

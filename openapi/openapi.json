@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Finlamma API",
-    "version": "2.21.0",
+    "version": "2.22.0",
     "description": "REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints."
   },
   "components": {
@@ -2536,6 +2536,220 @@
           "data"
         ]
       },
+      "BadgeConditionProgress": {
+        "type": "object",
+        "properties": {
+          "metric": {
+            "type": "string",
+            "enum": [
+              "lessons_completed",
+              "worlds_cleared",
+              "streak_days_longest",
+              "streak_days_current",
+              "quiz_accuracy_pct",
+              "quizzes_taken",
+              "xp_total",
+              "cheers_received",
+              "cheers_sent",
+              "trades_filled",
+              "pulse_checks_completed",
+              "contest_top_n_finishes",
+              "active_days",
+              "time_in_app_minutes"
+            ],
+            "example": "lessons_completed"
+          },
+          "window": {
+            "type": "string",
+            "enum": [
+              "all_time",
+              "day",
+              "week",
+              "month",
+              "last_n_days"
+            ],
+            "example": "all_time"
+          },
+          "windowDays": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "exclusiveMinimum": 0,
+            "example": null,
+            "description": "Set only when window is last_n_days."
+          },
+          "value": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "example": 10,
+            "description": "The threshold this condition needs."
+          },
+          "current": {
+            "type": "integer",
+            "minimum": 0,
+            "example": 7,
+            "description": "This learner's current value."
+          }
+        },
+        "required": [
+          "metric",
+          "window",
+          "windowDays",
+          "value",
+          "current"
+        ]
+      },
+      "Badge": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "object",
+            "properties": {
+              "en": {
+                "type": "string"
+              },
+              "hi": {
+                "type": "string"
+              },
+              "hx": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "en",
+              "hi",
+              "hx"
+            ]
+          },
+          "description": {
+            "type": "object",
+            "properties": {
+              "en": {
+                "type": "string"
+              },
+              "hi": {
+                "type": "string"
+              },
+              "hx": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "en",
+              "hi",
+              "hx"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "learning",
+              "streak",
+              "trading",
+              "news"
+            ]
+          },
+          "vmReward": {
+            "type": "integer",
+            "minimum": 0,
+            "example": 100
+          },
+          "iconKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "iconUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "description": "Short-lived signed URL to a staff-uploaded icon image, or null if none uploaded yet."
+          },
+          "target": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "example": 10,
+            "description": "Single-condition badges: that condition's threshold. Multi-condition badges: the threshold of whichever condition is currently furthest from done (see progress below) - so target/progress stay backward-compatible for existing single-condition badges and \"progress >= target\" always matches unlocked."
+          },
+          "progress": {
+            "type": "integer",
+            "minimum": 0,
+            "example": 7,
+            "description": "This learner's current value for the same condition `target` reports."
+          },
+          "unlocked": {
+            "type": "boolean"
+          },
+          "unlockedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "conditions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BadgeConditionProgress"
+            },
+            "description": "Every condition's own progress - empty for an external badge."
+          },
+          "seriesKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "trading_streak",
+            "description": "Groups badges into a tier series (Bronze/Silver/Gold); null for a standalone badge."
+          },
+          "tierOrder": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "example": 1,
+            "description": "Sort order within seriesKey (lower = earlier tier); null for a standalone badge."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "category",
+          "vmReward",
+          "iconKey",
+          "iconUrl",
+          "target",
+          "progress",
+          "unlocked",
+          "unlockedAt",
+          "conditions",
+          "seriesKey",
+          "tierOrder"
+        ]
+      },
+      "BadgeListResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Badge"
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
       "ServeStepResponse": {
         "type": "object",
         "properties": {
@@ -5006,129 +5220,6 @@
               ]
             },
             "description": "Only the goal types staff have turned on right now - renders however many come back, never assumes a fixed count."
-          }
-        },
-        "required": [
-          "data"
-        ]
-      },
-      "Badge": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "name": {
-            "type": "object",
-            "properties": {
-              "en": {
-                "type": "string"
-              },
-              "hi": {
-                "type": "string"
-              },
-              "hx": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "en",
-              "hi",
-              "hx"
-            ]
-          },
-          "description": {
-            "type": "object",
-            "properties": {
-              "en": {
-                "type": "string"
-              },
-              "hi": {
-                "type": "string"
-              },
-              "hx": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "en",
-              "hi",
-              "hx"
-            ]
-          },
-          "category": {
-            "type": "string",
-            "enum": [
-              "learning",
-              "streak",
-              "trading",
-              "news"
-            ]
-          },
-          "vmReward": {
-            "type": "integer",
-            "minimum": 0,
-            "example": 100
-          },
-          "iconKey": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "iconUrl": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uri",
-            "description": "Short-lived signed URL to a staff-uploaded icon image, or null if none uploaded yet."
-          },
-          "target": {
-            "type": "integer",
-            "exclusiveMinimum": 0,
-            "example": 10,
-            "description": "The criteria threshold - shown so the app can render \"7/10\" progress."
-          },
-          "progress": {
-            "type": "integer",
-            "minimum": 0,
-            "example": 7
-          },
-          "unlocked": {
-            "type": "boolean"
-          },
-          "unlockedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "description",
-          "category",
-          "vmReward",
-          "iconKey",
-          "iconUrl",
-          "target",
-          "progress",
-          "unlocked",
-          "unlockedAt"
-        ]
-      },
-      "BadgeListResponse": {
-        "type": "object",
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Badge"
-            }
           }
         },
         "required": [

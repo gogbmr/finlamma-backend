@@ -675,3 +675,65 @@ export async function getLatestContestSettlementSkipReason(
   const reason = typeof row.metadata?.reason === "string" ? row.metadata.reason : "unknown";
   return { reason, createdAt: row.createdAt };
 }
+
+// badge-conditions: is rank 1..n fully covered, with no gap, by this
+// competition's own prize bands? 'sandbox' settlement only ever writes a
+// competition_prizes row for a rank that falls inside one of these bands
+// (settleOneCompetition's `claimed.prizes.find(...)` - a ranked-but-
+// unbanded entrant gets no row at all), so a rank outside every band is
+// indistinguishable from "didn't place" there. Only when the bands
+// themselves prove every rank up to n got a row can countTopNFinishesForUser
+// below trust competition_prizes as a complete ranking for that cutoff.
+function prizeBandsCoverRankOneToN(prizes: Array<{ rankFrom: number; rankTo: number }>, n: number): boolean {
+  const sorted = [...prizes].sort((a, b) => a.rankFrom - b.rankFrom);
+  let covered = 0;
+  for (const band of sorted) {
+    if (band.rankFrom > covered + 1) break; // a gap - everything past here is unprovable
+    covered = Math.max(covered, band.rankTo);
+    if (covered >= n) return true;
+  }
+  return false;
+}
+
+// badge-conditions: the contest_top_n_finishes metric - how many settled
+// competitions this user finished at rank <= n in, windowed by settledAt.
+// 'trade_tab' contests always know the true rank (contestLeaderboardSnapshots
+// holds every entrant, not just the paid ones); 'sandbox' contests only
+// count toward this when their own prize bands prove every rank 1..n was
+// recorded (see prizeBandsCoverRankOneToN above) - otherwise that
+// competition is silently excluded rather than risking an unproven finish.
+export async function countTopNFinishesForUser(userId: string, n: number, since?: Date): Promise<number> {
+  const settledFilter = since
+    ? and(isNotNull(competitions.settledAt), gte(competitions.settledAt, since))
+    : isNotNull(competitions.settledAt);
+
+  const tradeTabRows = await db
+    .select({ rankings: contestLeaderboardSnapshots.rankings })
+    .from(contestLeaderboardSnapshots)
+    .innerJoin(competitions, eq(competitions.id, contestLeaderboardSnapshots.competitionId))
+    .where(and(eq(competitions.model, "trade_tab"), settledFilter));
+  const tradeTabCount = tradeTabRows.filter((row) =>
+    row.rankings.some((r) => r.userId === userId && r.rank <= n),
+  ).length;
+
+  const sandboxCompetitions = await db
+    .select({ id: competitions.id, prizes: competitions.prizes })
+    .from(competitions)
+    .where(and(eq(competitions.model, "sandbox"), settledFilter));
+  const eligibleSandboxIds = sandboxCompetitions
+    .filter((c) => prizeBandsCoverRankOneToN(c.prizes, n))
+    .map((c) => c.id);
+  if (eligibleSandboxIds.length === 0) return tradeTabCount;
+
+  const [sandboxRow] = await db
+    .select({ n: count() })
+    .from(competitionPrizes)
+    .where(
+      and(
+        eq(competitionPrizes.userId, userId),
+        lte(competitionPrizes.rank, n),
+        inArray(competitionPrizes.competitionId, eligibleSandboxIds),
+      ),
+    );
+  return tradeTabCount + (sandboxRow?.n ?? 0);
+}

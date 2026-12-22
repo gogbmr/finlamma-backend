@@ -223,7 +223,12 @@ export const competitionPrizes = pgTable(
     // or re-replaying orders).
     criterionValueScaled: bigint("criterion_value_scaled", { mode: "number" }),
   },
-  (t) => [uniqueIndex("competition_prizes_competition_user_idx").on(t.competitionId, t.userId)],
+  (t) => [
+    uniqueIndex("competition_prizes_competition_user_idx").on(t.competitionId, t.userId),
+    // badge-conditions: the contest_top_n_finishes metric counts this
+    // user's prize rows at or above a configurable rank cutoff.
+    index("competition_prizes_user_rank_idx").on(t.userId, t.rank),
+  ],
 ).enableRLS();
 
 // arena-contests Phase 1: the one-shot settlement record for a 'trade_tab'
