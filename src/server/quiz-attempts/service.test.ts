@@ -127,7 +127,8 @@ vi.mock("@/server/certificates/service", () => ({
 
 const mockEvaluateBadgesForUser = vi.fn();
 vi.mock("@/server/badges/service", () => ({
-  evaluateBadgesForUser: (user: unknown, meta: unknown) => mockEvaluateBadgesForUser(user, meta),
+  QUIZ_COMPLETION_METRICS: ["lessons_completed", "active_days", "worlds_cleared", "quiz_accuracy_pct", "quizzes_taken", "xp_total"],
+  evaluateBadgesForUser: (user: unknown, meta: unknown, opts: unknown) => mockEvaluateBadgesForUser(user, meta, opts),
 }));
 
 const mockLogInternalError = vi.fn();
@@ -1467,7 +1468,11 @@ describe("submitAnswer", () => {
 
       await submitAnswer(USER, LESSON_ID, 2, { correctIndex: 0 }, META);
 
-      expect(mockEvaluateBadgesForUser).toHaveBeenCalledWith(USER, META);
+      expect(mockEvaluateBadgesForUser).toHaveBeenCalledWith(
+        USER,
+        META,
+        expect.objectContaining({ relevantMetrics: expect.arrayContaining(["lessons_completed"]) }),
+      );
     });
 
     it("never evaluates badges when nothing was actually credited", async () => {

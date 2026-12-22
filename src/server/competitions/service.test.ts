@@ -119,6 +119,21 @@ vi.mock("@/server/badges/repo", () => ({
   getBadgeById: (id: unknown) => mockGetBadgeById(id),
 }));
 
+// badge-conditions: avoids pulling in the real @/server/badges/schemas
+// module (which needs MAX_REWARD_AMOUNT from @/server/economy/schemas,
+// mocked above with no such export) just to reach normalizeBadgeCriteria -
+// tests that exercise validatePrizeBadgesAreExternal set mockGetBadgeById's
+// own criteria shape directly to whatever this identity passthrough should
+// see.
+vi.mock("@/server/badges/schemas", () => ({ normalizeBadgeCriteria: (c: unknown) => c }));
+
+const mockEvaluateBadgesForUser = vi.fn();
+vi.mock("@/server/badges/service", () => ({
+  CONTEST_SETTLEMENT_METRICS: ["contest_top_n_finishes", "xp_total"],
+  evaluateBadgesForUser: (user: unknown, meta: unknown, opts: unknown) =>
+    mockEvaluateBadgesForUser(user, meta, opts),
+}));
+
 const mockGetSignedDownloadUrl = vi.fn();
 vi.mock("@/lib/s3", () => ({
   getSignedDownloadUrl: (key: unknown) => mockGetSignedDownloadUrl(key),
@@ -195,6 +210,7 @@ const {
   COMPETITION_ENTRY_WINDOW_PCT_KEY,
   COMPETITION_MAX_TRADES_KEY,
   COMPETITION_MIN_QUALIFYING_TRADES_KEY,
+  createCompetitionDraft,
   computeTradeStatsForEntry,
   enterCurrentCompetition,
   getCompetitionLeaderboard,
@@ -318,6 +334,17 @@ beforeEach(() => {
   mockGetMarketDataProviderKind.mockReturnValue("twelvedata");
   mockIsRealProductionDeployment.mockReturnValue(false);
   mockGetMarketServiceClosingPrice.mockResolvedValue(null);
+  // badge-conditions: every fixture's default prize band names
+  // badge_champion (see contestRow/competitionRow below) - createCompetitionDraft/
+  // updateCompetitionDraft's validatePrizeBadgesAreExternal needs this to
+  // resolve to an external badge by default, or every one of those tests
+  // would have to stub it individually for a rule unrelated to what they're
+  // actually testing.
+  mockGetBadgeById.mockResolvedValue({
+    id: "badge_champion",
+    name: { en: "Champion", hi: "Champion", hx: "Champion" },
+    criteria: { kind: "external" },
+  });
 });
 
 // A daily candle whose timestamp falls on the given IST calendar date -
@@ -752,6 +779,28 @@ describe("settleDueCompetitions", () => {
     expect(mockInsertUserBadgeIfAbsent).toHaveBeenCalledWith("winner", "badge_champion", expect.anything());
   });
 
+  it("evaluates badge conditions for every ranked entrant after the settlement transaction commits", async () => {
+    const locked = competitionRow();
+    mockListPublishedCompetitionsPastWindowEnd.mockResolvedValue([locked]);
+    mockGetCompetitionById.mockResolvedValue(locked);
+    mockLockCompetitionForSettlement.mockResolvedValue(locked);
+    mockMarkCompetitionSettled.mockResolvedValue(locked);
+    mockGetInstrumentById.mockResolvedValue({ id: "inst_1", symbol: "TST", exchange: "NSE" });
+    mockGetRelayPrice.mockResolvedValue({ pricePaise: 20000, ts: NOW.getTime() });
+    mockGetSettingNumber.mockResolvedValue(1);
+    mockListEntriesForCompetition.mockResolvedValue([entryRow({ id: "entry_winner", userId: "winner", qtyHeld: 100, cashPaise: 0 })]);
+    mockCountTradesForEntries.mockResolvedValue(new Map([["entry_winner", 5]]));
+    mockInsertCompetitionPrizeIfNew.mockResolvedValue({ id: "prize_1" });
+
+    await settleDueCompetitions(NOW);
+
+    expect(mockEvaluateBadgesForUser).toHaveBeenCalledWith(
+      { id: "winner" },
+      expect.anything(),
+      expect.objectContaining({ relevantMetrics: expect.arrayContaining(["contest_top_n_finishes"]) }),
+    );
+  });
+
   it("never pays twice for the same entrant, even across two separate sweep runs (inner idempotency gate)", async () => {
     const locked = competitionRow();
     mockListPublishedCompetitionsPastWindowEnd.mockResolvedValue([locked]);
@@ -967,6 +1016,65 @@ describe("getCompetitionLeaderboard - row expansion", () => {
     const calledWith = mockListTradesForEntries.mock.calls[0]![0] as string[];
     expect(calledWith).toContain("entry_59"); // the caller's own entry, appended past the top-50 window
     expect(result!.rows.at(-1)).toMatchObject({ userId: "user_59", isSelf: true });
+  });
+});
+
+// badge-conditions: a prize band's badgeId must reference an "external"
+// badge, never one awarded through its own conditions.
+describe("validatePrizeBadgesAreExternal (via createCompetitionDraft/updateCompetitionDraft)", () => {
+  it("createCompetitionDraft rejects a prize badge that isn't external", async () => {
+    mockGetBadgeById.mockResolvedValueOnce({
+      id: "badge_champion",
+      name: { en: "Champion", hi: "x", hx: "x" },
+      criteria: { kind: "conditions", conditions: [{ metric: "lessons_completed", window: "all_time", comparison: ">=", value: 5 }] },
+    });
+
+    await expect(createCompetitionDraft({ id: "staff1" }, competitionRow() as never, META)).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+    });
+    expect(mockInsertDraftCompetition).not.toHaveBeenCalled();
+  });
+
+  it("createCompetitionDraft rejects a prize badgeId that doesn't exist", async () => {
+    mockGetBadgeById.mockResolvedValueOnce(null);
+
+    await expect(createCompetitionDraft({ id: "staff1" }, competitionRow() as never, META)).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+  });
+
+  it("createCompetitionDraft succeeds when every prize badge is external (the default fixture)", async () => {
+    mockInsertDraftCompetition.mockResolvedValueOnce(competitionRow());
+
+    const result = await createCompetitionDraft({ id: "staff1" }, competitionRow() as never, META);
+
+    expect(result.id).toBe("comp_1");
+    expect(mockGetBadgeById).toHaveBeenCalledWith("badge_champion");
+  });
+
+  it("updateCompetitionDraft rejects a prize badge that isn't external, before writing anything", async () => {
+    mockGetBadgeById.mockResolvedValueOnce({
+      id: "badge_champion",
+      name: { en: "Champion", hi: "x", hx: "x" },
+      criteria: { kind: "conditions", conditions: [{ metric: "streak_days_longest", window: "all_time", comparison: ">=", value: 3 }] },
+    });
+
+    await expect(
+      updateCompetitionDraft({ id: "staff1" }, "comp_1", competitionRow() as never, META, new Date("2026-10-15T00:00:00.000Z")),
+    ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    expect(mockUpdateDraftCompetition).not.toHaveBeenCalled();
+  });
+
+  it("never calls getBadgeById for a prize band with no badgeId", async () => {
+    mockInsertDraftCompetition.mockResolvedValueOnce(competitionRow());
+
+    await createCompetitionDraft(
+      { id: "staff1" },
+      { ...competitionRow(), prizes: [{ rankFrom: 1, rankTo: 1, vmAmount: 100, badgeId: null }] } as never,
+      META,
+    );
+
+    expect(mockGetBadgeById).not.toHaveBeenCalled();
   });
 });
 

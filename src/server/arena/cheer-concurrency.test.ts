@@ -46,6 +46,17 @@ vi.mock("@/lib/analytics", () => ({ captureEvent: () => {} }));
 // own app-ask-A10 @/lib/s3 import would otherwise pull in the real
 // @/lib/env unmocked here too, even though this test never calls it.
 vi.mock("@/lib/s3", () => ({ getSignedDownloadUrl: () => Promise.resolve(null), uploadObject: () => Promise.resolve() }));
+// badge-conditions: @/server/badges/service now also statically imports
+// @/lib/inngest (publishBadge's backfill event, not sendCheer's own
+// evaluateBadgesForUser call) - same "pulls in the real @/lib/env
+// unmocked here too" reasoning as the @/lib/s3 mock above.
+vi.mock("@/lib/inngest", () => ({ inngest: { send: () => Promise.resolve() } }));
+// Same reasoning again - @/server/badges/evaluators statically imports
+// @/server/competitions/repo (the contest_top_n_finishes metric, never
+// actually evaluated by sendCheer's own CHEER_SENT_METRICS/
+// CHEER_RECEIVED_METRICS scoping), which imports
+// @/server/trading/relay-price -> @/lib/redis -> the real @/lib/env.
+vi.mock("@/lib/redis", () => ({ getRedisJsonValue: () => Promise.resolve(null) }));
 // avatars feature: arena/service.ts now also statically imports
 // @/server/avatars/service (resolveAvatarUrlsForUserIds, used by
 // buildLeaderboardView/getActivityFeed/getPublicProfile, not by sendCheer) -

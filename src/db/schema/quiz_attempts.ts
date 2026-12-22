@@ -40,6 +40,9 @@ export const quizAttempts = pgTable(
   (t) => [
     index("quiz_attempts_user_lesson_idx").on(t.userId, t.lessonId),
     index("quiz_attempts_status_idx").on(t.status),
+    // badge-conditions: the quizzes_taken and worlds_cleared metrics both
+    // count/window this user's completed attempts by completedAt.
+    index("quiz_attempts_user_status_completed_idx").on(t.userId, t.status, t.completedAt),
   ],
 ).enableRLS();
 

@@ -71,6 +71,9 @@ export const pulseCheckAttempts = pgTable(
   (t) => [
     index("pulse_check_attempts_user_edition_idx").on(t.userId, t.editionId),
     index("pulse_check_attempts_status_idx").on(t.status),
+    // badge-conditions: the pulse_checks_completed metric counts this
+    // user's completed, non-practice attempts by completedAt.
+    index("pulse_check_attempts_user_practice_completed_idx").on(t.userId, t.isPractice, t.completedAt),
   ],
 ).enableRLS();
 

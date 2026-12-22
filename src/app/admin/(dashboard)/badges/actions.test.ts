@@ -19,15 +19,18 @@ const mockCreateBadgeDraft = vi.fn();
 const mockUpdateBadgeDraft = vi.fn();
 const mockPublishBadge = vi.fn();
 const mockUnpublishBadge = vi.fn();
+const mockPreviewBadgeAward = vi.fn();
 vi.mock("@/server/badges/service", () => ({
   createBadgeDraft: (actor: unknown, input: unknown, meta: unknown) => mockCreateBadgeDraft(actor, input, meta),
   updateBadgeDraft: (actor: unknown, input: unknown, meta: unknown) => mockUpdateBadgeDraft(actor, input, meta),
   publishBadge: (actor: unknown, id: unknown, meta: unknown) => mockPublishBadge(actor, id, meta),
   unpublishBadge: (actor: unknown, id: unknown, meta: unknown) => mockUnpublishBadge(actor, id, meta),
+  previewBadgeAward: (id: unknown) => mockPreviewBadgeAward(id),
 }));
 
 import {
   createBadgeDraftAction,
+  previewBadgeAwardAction,
   publishBadgeAction,
   unpublishBadgeAction,
   updateBadgeDraftAction,
@@ -39,7 +42,10 @@ const VALID_INPUT = {
   name: { en: "Pehla Kadam", hi: "x", hx: "x" },
   description: { en: "x", hi: "x", hx: "x" },
   category: "learning",
-  criteria: { type: "lessons_completed", threshold: 1 },
+  criteria: {
+    kind: "conditions",
+    conditions: [{ metric: "lessons_completed", window: "all_time", comparison: ">=", value: 1 }],
+  },
   vmReward: 50,
 };
 
@@ -79,11 +85,21 @@ describe("happy path", () => {
     expect(mockCreateBadgeDraft).not.toHaveBeenCalled();
   });
 
-  it("createBadgeDraftAction rejects an unknown criteria type", async () => {
+  it("createBadgeDraftAction rejects an unknown metric", async () => {
     const result = await createBadgeDraftAction({
       ...VALID_INPUT,
-      criteria: { type: "not_a_real_type", threshold: 1 },
+      criteria: {
+        kind: "conditions",
+        conditions: [{ metric: "not_a_real_metric", window: "all_time", comparison: ">=", value: 1 }],
+      },
     });
+
+    expect(result.ok).toBe(false);
+    expect(mockCreateBadgeDraft).not.toHaveBeenCalled();
+  });
+
+  it("createBadgeDraftAction rejects an external badge with a nonzero vmReward", async () => {
+    const result = await createBadgeDraftAction({ ...VALID_INPUT, criteria: { kind: "external" }, vmReward: 10 });
 
     expect(result.ok).toBe(false);
     expect(mockCreateBadgeDraft).not.toHaveBeenCalled();
@@ -122,5 +138,21 @@ describe("happy path", () => {
     const result = await unpublishBadgeAction({ id: BADGE_ID });
 
     expect(result).toEqual({ ok: true });
+  });
+
+  it("previewBadgeAwardAction returns the preview data, not just ok/error", async () => {
+    mockPreviewBadgeAward.mockResolvedValueOnce({ wouldAwardUserCount: 4, totalVm: 200 });
+
+    const result = await previewBadgeAwardAction({ id: BADGE_ID });
+
+    expect(result).toEqual({ ok: true, wouldAwardUserCount: 4, totalVm: 200 });
+  });
+
+  it("previewBadgeAwardAction surfaces a service error", async () => {
+    mockPreviewBadgeAward.mockRejectedValueOnce(new AppError("NOT_FOUND", "Badge not found"));
+
+    const result = await previewBadgeAwardAction({ id: BADGE_ID });
+
+    expect(result).toEqual({ ok: false, error: "Badge not found" });
   });
 });

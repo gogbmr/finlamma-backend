@@ -21,6 +21,7 @@
     "check:twelvedata": "tsx scripts/check-twelvedata-nse-access.ts",
     "backfill:world-codes": "tsx scripts/backfill-world-codes.ts",
     "backfill:peer-handles": "tsx scripts/backfill-peer-handles.ts",
+    "migrate:badge-criteria": "tsx scripts/migrate-badge-criteria.ts",
     "seed:super-admin": "tsx scripts/seed-super-admin.ts",
     "seed:legal": "tsx scripts/seed-legal-documents.ts",
     "seed:mentors": "tsx scripts/seed-mentors.ts",
