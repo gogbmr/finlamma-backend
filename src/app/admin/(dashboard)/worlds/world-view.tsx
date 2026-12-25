@@ -126,6 +126,27 @@ export function WorldView({ world, mentor }: { world: WorldRow; mentor: MentorOp
 
       <Card className={GLASS_PANEL}>
         <CardHeader className="flex-row items-center gap-2 pb-2">
+          <GlassIconChip icon={Images} className="h-7 w-7 rounded-md" />
+          <CardTitle className="text-sm">Lesson path background</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {world.backgroundImageUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element -- signed URL, not a static asset
+            <img
+              src={world.backgroundImageUrl}
+              alt=""
+              className="aspect-[9/16] w-32 rounded-2xl border border-border object-cover shadow-sm"
+            />
+          ) : (
+            <div className="flex aspect-[9/16] w-32 items-center justify-center rounded-2xl border border-dashed border-border bg-muted/30 text-center text-xs text-muted-foreground">
+              No background yet
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className={GLASS_PANEL}>
+        <CardHeader className="flex-row items-center gap-2 pb-2">
           <GlassIconChip icon={Link2} className="h-7 w-7 rounded-md" />
           <CardTitle className="text-sm">Relations</CardTitle>
         </CardHeader>

@@ -38,10 +38,12 @@ import {
   createWorldDraftAction,
   hotfixWorldAction,
   publishWorldAction,
+  removeWorldBackgroundImageAction,
   reorderWorldAction,
   unpublishWorldAction,
   updateWorldDraftAction,
   uploadWorldArtAction,
+  uploadWorldBackgroundImageAction,
   uploadWorldCardMediaAction,
 } from "./actions";
 import { cn } from "@/lib/cn";
@@ -59,6 +61,7 @@ export type WorldRow = {
   status: "draft" | "published";
   artUrl: string | null;
   cardMediaUrl: string | null;
+  backgroundImageUrl: string | null;
 };
 
 export type MentorOption = { id: string; key: string; name: LocalizedText; status: "draft" | "published" };
@@ -309,6 +312,82 @@ function CardMediaSection({
           )}
         </div>
       )}
+    </SectionCard>
+  );
+}
+
+// Third, independent upload control - the app's lesson path screen
+// background (backgroundImageUrl/backgroundImageKey), never confused with
+// artUrl (static fallback card art) or cardMediaUrl (animated world-list
+// card) above. Previewed in a tall "phone" frame since that's the actual
+// shape this image is shown in, unlike the two landscape previews above.
+// The real checks (byte-sniffed format including GIF, never SVG, 4MB cap,
+// non-blocking dimension warning) live in uploadWorldBackgroundImage
+// (src/server/worlds/service.ts) - this is UI-only.
+function BackgroundSection({
+  backgroundImageUrl,
+  disabled,
+  publishedHint,
+  onUpload,
+  onRemove,
+  isPending,
+}: {
+  backgroundImageUrl: string | null;
+  disabled: boolean;
+  publishedHint: boolean;
+  onUpload: (file: File) => void;
+  onRemove: () => void;
+  isPending: boolean;
+}) {
+  return (
+    <SectionCard title="Lesson path background" icon={Images}>
+      <div className="flex items-start gap-4">
+        {backgroundImageUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element -- signed URL, not a static asset
+          <img
+            src={backgroundImageUrl}
+            alt=""
+            className="aspect-[9/16] w-32 rounded-2xl border border-border object-cover shadow-sm"
+          />
+        ) : (
+          <div className="flex aspect-[9/16] w-32 items-center justify-center rounded-2xl border border-dashed border-border bg-muted/30 text-center text-xs text-muted-foreground">
+            No background yet
+          </div>
+        )}
+        {!disabled && (
+          <div className="flex-1 space-y-2">
+            <div className="space-y-1">
+              <Input
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                disabled={isPending}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) onUpload(file);
+                  e.target.value = "";
+                }}
+              />
+              <p className="text-xs text-muted-foreground">
+                PNG, JPEG, WebP or GIF (no SVG), up to 4MB. Any dimensions are accepted - below
+                1080x1920 shows a blurriness warning after upload, but still saves. Shown full-bleed
+                behind the lesson path screen for this world; the app falls back to its own default
+                when this is null or fails to load.
+              </p>
+            </div>
+            {backgroundImageUrl && (
+              <Button type="button" variant="outline" size="sm" onClick={onRemove} disabled={isPending}>
+                Remove background
+              </Button>
+            )}
+            {publishedHint && (
+              <p className="text-xs text-muted-foreground">
+                This world is published - replacing or removing its background requires
+                world.delete.
+              </p>
+            )}
+          </div>
+        )}
+      </div>
     </SectionCard>
   );
 }
@@ -714,6 +793,35 @@ export function WorldForm({
     });
   }
 
+  function uploadBackgroundImage(file: File) {
+    startTransition(async () => {
+      const formData = new FormData();
+      formData.append("id", world.id);
+      formData.append("file", file);
+      const result = await uploadWorldBackgroundImageAction(formData);
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+      if (result.warning) {
+        toast.warning(result.warning);
+      } else {
+        toast.success("Background uploaded");
+      }
+    });
+  }
+
+  function removeBackgroundImage() {
+    startTransition(async () => {
+      const result = await removeWorldBackgroundImageAction({ id: world.id });
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success("Background removed");
+    });
+  }
+
   function reorder() {
     const target = Number(reorderTarget);
     if (!target) return;
@@ -850,6 +958,15 @@ export function WorldForm({
           disabled={!(canEdit || canDelete)}
           publishedHint={!isDraft}
           onUpload={uploadCardMedia}
+          isPending={isPending}
+        />
+
+        <BackgroundSection
+          backgroundImageUrl={world.backgroundImageUrl}
+          disabled={!(canEdit || canDelete)}
+          publishedHint={!isDraft}
+          onUpload={uploadBackgroundImage}
+          onRemove={removeBackgroundImage}
           isPending={isPending}
         />
 

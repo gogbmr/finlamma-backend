@@ -68,6 +68,7 @@ export default async function WorldViewPage({ params }: { params: Promise<{ id: 
             status: world.status,
             artUrl: world.artUrl,
             cardMediaUrl: world.cardMediaUrl,
+            backgroundImageUrl: world.backgroundImageUrl,
           }}
           mentor={mentor ? { id: mentor.id, key: mentor.key, name: mentor.name, status: mentor.status } : null}
         />
