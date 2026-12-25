@@ -1,0 +1,1 @@
+ALTER TABLE "worlds" ADD COLUMN "background_image_key" text;

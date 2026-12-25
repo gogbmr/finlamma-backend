@@ -84,20 +84,42 @@ export function imageExtension(type: ImageType): string {
 }
 
 // avatars feature (2026-12-20, founder decision): reads width/height straight
-// from a PNG/WebP's own header bytes - same "never trust anything outside
+// from an image's own header bytes - same "never trust anything outside
 // the real bytes" stance as sniffImageType above, so staff's "must be
 // square" rule (src/server/avatars/service.ts) can't be bypassed by a
 // non-square image wrapped in a correct-looking container. Deliberately
 // hand-rolled rather than a new npm dependency (founder decision,
-// 2026-12-20) - only PNG and WebP are implemented since those are the only
-// two formats avatars accepts; `type` must already be the value
-// sniffImageType returned for these same bytes, never re-derived here.
-// Returns null (never throws) for a malformed/truncated header, same
-// "absence is a clean rejection, not a crash" contract as sniffImageType.
+// 2026-12-20) - `type` must already be the value sniffImageType returned for
+// these same bytes, never re-derived here. Returns null (never throws) for a
+// malformed/truncated header, same "absence is a clean rejection, not a
+// crash" contract as sniffImageType - callers that only use this for a
+// non-blocking warning (world-backgrounds, below) treat null as "unknown,
+// don't warn", never as a reason to reject the upload.
+//
+// GIF and JPEG support added for world-backgrounds (founder decision,
+// 2026-12-25): uploadWorldBackgroundImage warns (but never blocks) when an
+// upload is smaller than 1080x1920, across all 4 formats it accepts -
+// PNG/WebP already had a reader; GIF and JPEG didn't need one until now.
 export function getImageDimensions(
   bytes: Buffer,
-  type: "png" | "webp",
+  type: ImageType,
 ): { width: number; height: number } | null {
+  if (type === "gif") {
+    // GIF87a/GIF89a: 6-byte signature, then the Logical Screen Descriptor's
+    // first 4 bytes are width then height, both little-endian uint16 - this
+    // is the canvas size for every frame of an animated GIF too, so it's
+    // read once here regardless of frame count.
+    if (bytes.length < 10) return null;
+    const width = bytes.readUInt16LE(6);
+    const height = bytes.readUInt16LE(8);
+    if (width <= 0 || height <= 0) return null;
+    return { width, height };
+  }
+
+  if (type === "jpeg") {
+    return readJpegDimensions(bytes);
+  }
+
   if (type === "png") {
     // 8-byte signature + 4-byte chunk length + 4-byte "IHDR" tag = 16, then
     // IHDR's own payload starts with width (4 bytes BE) then height (4
@@ -151,6 +173,50 @@ export function getImageDimensions(
     const height = ((packed >> 14) & 0x3fff) + 1;
     if (width <= 0 || height <= 0) return null;
     return { width, height };
+  }
+
+  return null;
+}
+
+// Walks a JPEG's marker segments right after the fixed 2-byte SOI (0xFFD8)
+// looking for a Start-Of-Frame marker (0xFFC0-0xFFCF, excluding 0xFFC4/C8/CC
+// - DHT/JPG/DAC, which share that numeric range but aren't SOF markers).
+// Every marker is 0xFF followed by a non-0x00/0xFF type byte; markers other
+// than the standalone ones (0xD0-0xD9, 0x01) carry a 2-byte big-endian
+// length covering themselves. A SOF segment's payload is 1 byte precision,
+// then height (2 bytes BE), then width (2 bytes BE) - note height before
+// width, the opposite order from this function's own return shape. Bails
+// out (returns null) on any malformed/truncated/unrecognized structure
+// rather than guessing - same "absence is a clean rejection" contract as
+// every other branch in getImageDimensions above.
+function readJpegDimensions(bytes: Buffer): { width: number; height: number } | null {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+
+  let offset = 2;
+  while (offset + 4 <= bytes.length) {
+    if (bytes[offset] !== 0xff) return null;
+    const marker = bytes[offset + 1]!;
+    offset += 2;
+
+    // Standalone markers with no length/payload: RST0-RST7, TEM. SOI/EOI
+    // are handled outside this loop (SOI at entry, EOI would just end the
+    // scan - neither carries a SOF so hitting one here means "not found").
+    if ((marker >= 0xd0 && marker <= 0xd9) || marker === 0x01) continue;
+
+    if (offset + 2 > bytes.length) return null;
+    const segmentLength = bytes.readUInt16BE(offset);
+    if (segmentLength < 2) return null;
+
+    const isSof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+    if (isSof) {
+      if (offset + 7 > bytes.length) return null;
+      const height = bytes.readUInt16BE(offset + 3);
+      const width = bytes.readUInt16BE(offset + 5);
+      if (width <= 0 || height <= 0) return null;
+      return { width, height };
+    }
+
+    offset += segmentLength;
   }
 
   return null;
