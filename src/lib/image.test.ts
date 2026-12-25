@@ -59,6 +59,18 @@ describe("sniffImageType", () => {
   });
 });
 
+describe("sniffImageType with allowGif", () => {
+  it("recognizes GIF87a and GIF89a only when explicitly opted in", () => {
+    expect(sniffImageType(Buffer.from("GIF87a", "ascii"), { allowGif: true })).toBe("gif");
+    expect(sniffImageType(Buffer.from("GIF89a", "ascii"), { allowGif: true })).toBe("gif");
+    expect(sniffImageType(Buffer.from("GIF89a", "ascii"))).toBeNull();
+  });
+
+  it("rejects a GIF-like header with an unrecognized version suffix", () => {
+    expect(sniffImageType(Buffer.from("GIF99a", "ascii"), { allowGif: true })).toBeNull();
+  });
+});
+
 describe("imageContentType / imageExtension", () => {
   it("maps each detected type to its canonical MIME type and extension", () => {
     expect(imageContentType("png")).toBe("image/png");
@@ -67,6 +79,8 @@ describe("imageContentType / imageExtension", () => {
     expect(imageExtension("jpeg")).toBe("jpg");
     expect(imageContentType("webp")).toBe("image/webp");
     expect(imageExtension("webp")).toBe("webp");
+    expect(imageContentType("gif")).toBe("image/gif");
+    expect(imageExtension("gif")).toBe("gif");
   });
 });
 
@@ -127,7 +141,58 @@ function makeWebpVp8Lossless(width: number, height: number): Buffer {
   return Buffer.concat([webpHeader("VP8L", payload.length), payload]);
 }
 
+function makeGif(width: number, height: number): Buffer {
+  const screen = Buffer.alloc(4);
+  screen.writeUInt16LE(width, 0);
+  screen.writeUInt16LE(height, 2);
+  return Buffer.concat([Buffer.from("GIF89a", "ascii"), screen]);
+}
+
+// A minimal baseline JPEG: SOI, then one SOF0 segment (length 11: 1-byte
+// precision + 2-byte height + 2-byte width + 1 component spec [3 bytes] +
+// the 2-byte length field itself = 11) carrying the dimensions under test.
+function makeJpeg(width: number, height: number): Buffer {
+  const sof0 = Buffer.alloc(11);
+  sof0.writeUInt16BE(11, 0); // segment length (includes itself)
+  sof0[2] = 8; // precision
+  sof0.writeUInt16BE(height, 3);
+  sof0.writeUInt16BE(width, 5);
+  sof0[7] = 1; // 1 component
+  sof0[8] = 1; // component id
+  sof0[9] = 0x11; // sampling factors
+  sof0[10] = 0; // quant table id
+  return Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xc0]), sof0]);
+}
+
 describe("getImageDimensions", () => {
+  it("reads width/height from a GIF's Logical Screen Descriptor, regardless of frame count", () => {
+    expect(getImageDimensions(makeGif(358, 475), "gif")).toEqual({ width: 358, height: 475 });
+    expect(getImageDimensions(makeGif(1920, 1080), "gif")).toEqual({ width: 1920, height: 1080 });
+  });
+
+  it("rejects a truncated GIF header", () => {
+    expect(getImageDimensions(makeGif(358, 475).subarray(0, 8), "gif")).toBeNull();
+  });
+
+  it("reads width/height from a baseline JPEG's SOF0 segment", () => {
+    expect(getImageDimensions(makeJpeg(1080, 1920), "jpeg")).toEqual({ width: 1080, height: 1920 });
+    expect(getImageDimensions(makeJpeg(2, 2), "jpeg")).toEqual({ width: 2, height: 2 });
+  });
+
+  it("skips a non-SOF marker segment (e.g. APP0/JFIF) before finding SOF0", () => {
+    const app0 = Buffer.from([0xff, 0xe0, 0x00, 0x04, 0xde, 0xad]); // APP0, length 4, 2 bytes payload
+    const withApp0 = Buffer.concat([Buffer.from([0xff, 0xd8]), app0, makeJpeg(640, 480).subarray(2)]);
+    expect(getImageDimensions(withApp0, "jpeg")).toEqual({ width: 640, height: 480 });
+  });
+
+  it("rejects a JPEG missing the SOI marker", () => {
+    expect(getImageDimensions(makeJpeg(100, 100).subarray(2), "jpeg")).toBeNull();
+  });
+
+  it("rejects a truncated JPEG with no SOF segment found", () => {
+    expect(getImageDimensions(Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00]), "jpeg")).toBeNull();
+  });
+
   it("reads width/height from a PNG's IHDR chunk", () => {
     expect(getImageDimensions(makePng(300, 300), "png")).toEqual({ width: 300, height: 300 });
     expect(getImageDimensions(makePng(640, 480), "png")).toEqual({ width: 640, height: 480 });

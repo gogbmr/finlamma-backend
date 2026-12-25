@@ -74,6 +74,7 @@ export default async function EditWorldPage({ params }: { params: Promise<{ id: 
             status: world.status,
             artUrl: world.artUrl,
             cardMediaUrl: world.cardMediaUrl,
+            backgroundImageUrl: world.backgroundImageUrl,
           }}
           mentors={mentors.map((m) => ({ id: m.id, key: m.key, name: m.name, status: m.status }))}
           doubtZoneLessons={doubtZoneLessons}

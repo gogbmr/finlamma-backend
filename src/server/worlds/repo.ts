@@ -162,6 +162,20 @@ export async function setWorldCardMediaKey(id: string, cardMediaKey: string) {
   return row ?? null;
 }
 
+// Mirrors setWorldArtKey/setWorldCardMediaKey - a third, independent S3-key
+// column (background_image_key, world-backgrounds 2026-12-25). Accepts
+// `null` (unlike the two above, which never had a "remove" path) so
+// removeWorldBackgroundImage (src/server/worlds/service.ts) can clear it
+// without a separate SQL shape.
+export async function setWorldBackgroundImageKey(id: string, backgroundImageKey: string | null) {
+  const [row] = await db
+    .update(worlds)
+    .set({ backgroundImageKey })
+    .where(eq(worlds.id, id))
+    .returning();
+  return row ?? null;
+}
+
 export async function publishWorldRow(id: string, staffId: string) {
   const [row] = await db
     .update(worlds)

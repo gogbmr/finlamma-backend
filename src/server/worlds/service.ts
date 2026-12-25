@@ -10,6 +10,7 @@ import {
 import { AppError } from "@/lib/errors";
 import type { requestMeta } from "@/lib/http";
 import {
+  getImageDimensions,
   imageContentType,
   imageExtension,
   MAX_IMAGE_BYTES,
@@ -39,6 +40,7 @@ import {
   moveWorldToPosition,
   publishWorldRow,
   setWorldArtKey,
+  setWorldBackgroundImageKey,
   setWorldCardMediaKey,
   unpublishWorldRow,
   updateDraftWorld,
@@ -78,6 +80,9 @@ async function toPublicWorld(
     displayXpTarget: row.displayXpTarget,
     artUrl: row.artKey ? await getCachedSignedDownloadUrl(row.artKey) : null,
     cardMediaUrl: row.cardMediaKey ? await getCachedSignedDownloadUrl(row.cardMediaKey) : null,
+    backgroundImageUrl: row.backgroundImageKey
+      ? await getCachedSignedDownloadUrl(row.backgroundImageKey)
+      : null,
     mentorKey: mentorKeysById.get(row.mentorId) ?? "",
     locked,
     completedLessons: completedLessonsByWorldId.get(row.id) ?? 0,
@@ -157,6 +162,9 @@ export async function getWorldEditorData() {
       ...row,
       artUrl: row.artKey ? await getCachedSignedDownloadUrl(row.artKey) : null,
       cardMediaUrl: row.cardMediaKey ? await getCachedSignedDownloadUrl(row.cardMediaKey) : null,
+      backgroundImageUrl: row.backgroundImageKey
+        ? await getCachedSignedDownloadUrl(row.backgroundImageKey)
+        : null,
     })),
   );
 }
@@ -446,6 +454,136 @@ export async function uploadWorldCardMedia(
       previousCardMediaKey: world.cardMediaKey,
       newCardMediaKey: cardMediaKey,
     },
+    ip: meta.ip,
+    userAgent: meta.userAgent,
+  });
+  return updated;
+}
+
+// world-backgrounds (founder decision, 2026-12-25): the full-bleed
+// background behind the app's lesson path screen for one world, stored in
+// backgroundImageKey - a THIRD, independent S3 key from artKey and
+// cardMediaKey above, never a shared slot with either. Same permission
+// tiering as uploadWorldArt/uploadWorldCardMedia (draft needs world.edit,
+// published needs world.delete - live content instantly visible to every
+// learner, no review step), same "never delete the previous object, keep a
+// bad upload revertible" policy, and a unique key per upload. Differs in:
+// a larger cap (4MB - a full-screen background costs more than a card),
+// PNG/JPEG/WebP/GIF all accepted (never SVG), and no dimension floor - any
+// size is accepted, with only a non-blocking warning (returned, not
+// thrown) below 1080x1920, since staff may intentionally use a smaller
+// asset. Never resizes/re-encodes the upload, so an animated GIF/WebP's
+// frames are always preserved exactly as uploaded.
+const MAX_BACKGROUND_IMAGE_BYTES = 4 * 1024 * 1024; // 4MB
+const BACKGROUND_IMAGE_MIN_WIDTH = 1080;
+const BACKGROUND_IMAGE_MIN_HEIGHT = 1920;
+
+export type UploadWorldBackgroundResult = {
+  world: WorldRow;
+  dimensionWarning: string | null;
+};
+
+export async function uploadWorldBackgroundImage(
+  actor: { id: string; roleId: string },
+  id: string,
+  file: { body: Buffer },
+  meta: RequestMeta,
+): Promise<UploadWorldBackgroundResult> {
+  const world = await getWorldById(id);
+  if (!world) throw new AppError("NOT_FOUND", "World not found");
+
+  const requiredPermission =
+    world.status === "published" ? "world.delete" : "world.edit";
+  if (!(await roleHasPermission(actor.roleId, requiredPermission))) {
+    throw new AppError(
+      "FORBIDDEN",
+      world.status === "published"
+        ? "Uploading a background for a published world requires world.delete"
+        : "Missing permission: world.edit",
+    );
+  }
+
+  if (file.body.byteLength > MAX_BACKGROUND_IMAGE_BYTES) {
+    throw new AppError("VALIDATION_FAILED", "Background image must be 4MB or smaller");
+  }
+
+  // Never trusts a client-supplied Content-Type or filename extension - see
+  // src/lib/image.ts. SVG is never in sniffImageType's recognized set, so
+  // it's rejected here the same way any other unrecognized format is -
+  // there's no separate "reject SVG" branch to maintain.
+  const detectedType = sniffImageType(file.body, { allowGif: true });
+  if (!detectedType) {
+    throw new AppError(
+      "VALIDATION_FAILED",
+      "Background image must be a valid PNG, JPEG, WebP or GIF image",
+    );
+  }
+
+  // Best-effort only - a format this parser can't fully read (an exotic
+  // JPEG variant, say) just skips the warning rather than blocking the
+  // upload, per "accept any dimensions" above.
+  const dimensions = getImageDimensions(file.body, detectedType);
+  const dimensionWarning =
+    dimensions && (dimensions.width < BACKGROUND_IMAGE_MIN_WIDTH || dimensions.height < BACKGROUND_IMAGE_MIN_HEIGHT)
+      ? `This image is ${dimensions.width}x${dimensions.height} - smaller than the recommended ` +
+        `${BACKGROUND_IMAGE_MIN_WIDTH}x${BACKGROUND_IMAGE_MIN_HEIGHT} and may look blurry on some phones.`
+      : null;
+
+  const backgroundImageKey = `worlds/${id}/background/${randomUUID()}.${imageExtension(detectedType)}`;
+  await uploadObject(backgroundImageKey, file.body, imageContentType(detectedType));
+  const updated = await setWorldBackgroundImageKey(id, backgroundImageKey);
+  if (!updated) throw new AppError("NOT_FOUND", "World not found");
+
+  await logActivity({
+    actorType: "staff",
+    actorId: actor.id,
+    action: "world.background_image_uploaded",
+    targetType: "world",
+    targetId: id,
+    metadata: {
+      title: world.title.en,
+      previousBackgroundImageKey: world.backgroundImageKey,
+      newBackgroundImageKey: backgroundImageKey,
+      dimensions,
+    },
+    ip: meta.ip,
+    userAgent: meta.userAgent,
+  });
+  return { world: updated, dimensionWarning };
+}
+
+// Clears backgroundImageKey back to null - same "never delete the S3
+// object" policy as the upload path above (a revertible no-op in storage
+// terms, cheap to leave orphaned). Same permission tiering as the upload.
+export async function removeWorldBackgroundImage(
+  actor: { id: string; roleId: string },
+  id: string,
+  meta: RequestMeta,
+): Promise<WorldRow> {
+  const world = await getWorldById(id);
+  if (!world) throw new AppError("NOT_FOUND", "World not found");
+
+  const requiredPermission =
+    world.status === "published" ? "world.delete" : "world.edit";
+  if (!(await roleHasPermission(actor.roleId, requiredPermission))) {
+    throw new AppError(
+      "FORBIDDEN",
+      world.status === "published"
+        ? "Removing a published world's background requires world.delete"
+        : "Missing permission: world.edit",
+    );
+  }
+
+  const updated = await setWorldBackgroundImageKey(id, null);
+  if (!updated) throw new AppError("NOT_FOUND", "World not found");
+
+  await logActivity({
+    actorType: "staff",
+    actorId: actor.id,
+    action: "world.background_image_removed",
+    targetType: "world",
+    targetId: id,
+    metadata: { title: world.title.en, previousBackgroundImageKey: world.backgroundImageKey },
     ip: meta.ip,
     userAgent: meta.userAgent,
   });
