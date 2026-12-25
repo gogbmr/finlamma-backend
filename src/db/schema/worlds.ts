@@ -45,6 +45,17 @@ export const worlds = pgTable(
     // missing or fails to load, never replaced by it. Same S3-object-key +
     // signed-URL pattern as artKey, just a second, optional asset.
     cardMediaKey: text("card_media_key"),
+    // world-backgrounds (founder decision, 2026-12-25): the full-bleed
+    // background shown behind the app's lesson path (journey map) screen for
+    // this world - a THIRD, independent S3 key from artKey (static fallback
+    // card art) and cardMediaKey (animated world-list card background)
+    // above, never a shared slot with either. Same nullable-until-uploaded,
+    // signed-URL pattern. Accepts GIF/WebP(animated or still)/PNG/JPG up to
+    // 4MB (src/server/worlds/service.ts uploadWorldBackgroundImage) - no
+    // dimension floor is enforced (any size is accepted, with only a
+    // non-blocking "may look blurry" warning below 1080x1920), and never
+    // SVG. null means the app shows no special background for this world.
+    backgroundImageKey: text("background_image_key"),
     mentorId: uuid("mentor_id")
       .notNull()
       .references(() => mentors.id, { onDelete: "restrict" }),

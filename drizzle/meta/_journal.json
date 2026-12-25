@@ -526,6 +526,13 @@
       "when": 1797862234001,
       "tag": "0074_superb_sinister_six",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1798191495657,
+      "tag": "0075_cold_salo",
+      "breakpoints": true
     }
   ]
 }

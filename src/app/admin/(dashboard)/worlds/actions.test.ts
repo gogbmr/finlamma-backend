@@ -25,6 +25,8 @@ const mockReorderWorld = vi.fn();
 const mockPublishWorld = vi.fn();
 const mockUnpublishWorld = vi.fn();
 const mockUploadWorldArt = vi.fn();
+const mockUploadWorldBackgroundImage = vi.fn();
+const mockRemoveWorldBackgroundImage = vi.fn();
 vi.mock("@/server/worlds/service", () => ({
   createWorldDraft: (actor: unknown, input: unknown, meta: unknown) =>
     mockCreateWorldDraft(actor, input, meta),
@@ -39,6 +41,10 @@ vi.mock("@/server/worlds/service", () => ({
     mockUnpublishWorld(actor, id, meta),
   uploadWorldArt: (actor: unknown, id: unknown, file: unknown, meta: unknown) =>
     mockUploadWorldArt(actor, id, file, meta),
+  uploadWorldBackgroundImage: (actor: unknown, id: unknown, file: unknown, meta: unknown) =>
+    mockUploadWorldBackgroundImage(actor, id, file, meta),
+  removeWorldBackgroundImage: (actor: unknown, id: unknown, meta: unknown) =>
+    mockRemoveWorldBackgroundImage(actor, id, meta),
 }));
 
 import {
@@ -46,10 +52,12 @@ import {
   deleteWorldAction,
   hotfixWorldAction,
   publishWorldAction,
+  removeWorldBackgroundImageAction,
   reorderWorldAction,
   unpublishWorldAction,
   updateWorldDraftAction,
   uploadWorldArtAction,
+  uploadWorldBackgroundImageAction,
 } from "./actions";
 
 const ACTOR = { id: "staff_1" };
@@ -146,6 +154,33 @@ describe("wrong role is rejected", () => {
     expect(result.ok).toBe(false);
     expect(mockRequireStaff).toHaveBeenCalledWith("world.delete");
     expect(mockHotfixWorld).not.toHaveBeenCalled();
+  });
+
+  it("uploadWorldBackgroundImageAction: requires world.edit or world.delete", async () => {
+    mockRequireStaffAny.mockRejectedValueOnce(
+      new AppError("FORBIDDEN", "Missing permission: one of world.edit, world.delete"),
+    );
+    const formData = new FormData();
+    formData.set("id", WORLD_ID);
+    formData.set("file", new File([new Uint8Array([1, 2, 3])], "bg.png", { type: "image/png" }));
+
+    const result = await uploadWorldBackgroundImageAction(formData);
+
+    expect(result.ok).toBe(false);
+    expect(mockRequireStaffAny).toHaveBeenCalledWith(["world.edit", "world.delete"]);
+    expect(mockUploadWorldBackgroundImage).not.toHaveBeenCalled();
+  });
+
+  it("removeWorldBackgroundImageAction: requires world.edit or world.delete", async () => {
+    mockRequireStaffAny.mockRejectedValueOnce(
+      new AppError("FORBIDDEN", "Missing permission: one of world.edit, world.delete"),
+    );
+
+    const result = await removeWorldBackgroundImageAction({ id: WORLD_ID });
+
+    expect(result.ok).toBe(false);
+    expect(mockRequireStaffAny).toHaveBeenCalledWith(["world.edit", "world.delete"]);
+    expect(mockRemoveWorldBackgroundImage).not.toHaveBeenCalled();
   });
 
   // Gated on world.delete, not world.edit - deletion is stronger and
@@ -265,6 +300,81 @@ describe("happy paths", () => {
       { body: Buffer.from(bytes) },
       expect.any(Object),
     );
+  });
+
+  it("uploadWorldBackgroundImageAction rejects when no file is provided, without calling the service", async () => {
+    const formData = new FormData();
+    formData.set("id", WORLD_ID);
+
+    const result = await uploadWorldBackgroundImageAction(formData);
+
+    expect(result.ok).toBe(false);
+    expect(mockUploadWorldBackgroundImage).not.toHaveBeenCalled();
+  });
+
+  it("uploadWorldBackgroundImageAction uploads, revalidates and surfaces a null dimension warning", async () => {
+    mockUploadWorldBackgroundImage.mockResolvedValueOnce({
+      world: { id: WORLD_ID, backgroundImageKey: `worlds/${WORLD_ID}/background/new.png` },
+      dimensionWarning: null,
+    });
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    const formData = new FormData();
+    formData.set("id", WORLD_ID);
+    formData.set("file", new File([bytes], "bg.png", { type: "image/png" }));
+
+    const result = await uploadWorldBackgroundImageAction(formData);
+
+    expect(result).toEqual({ ok: true, warning: null });
+    expect(mockUploadWorldBackgroundImage).toHaveBeenCalledWith(
+      ACTOR,
+      WORLD_ID,
+      { body: Buffer.from(bytes) },
+      expect.any(Object),
+    );
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/admin/worlds");
+  });
+
+  it("uploadWorldBackgroundImageAction passes through a non-null dimension warning without failing the upload", async () => {
+    mockUploadWorldBackgroundImage.mockResolvedValueOnce({
+      world: { id: WORLD_ID },
+      dimensionWarning: "This image is 358x475 - smaller than the recommended 1080x1920 and may look blurry on some phones.",
+    });
+    const formData = new FormData();
+    formData.set("id", WORLD_ID);
+    formData.set("file", new File([new Uint8Array([1, 2, 3])], "bg.gif", { type: "image/gif" }));
+
+    const result = await uploadWorldBackgroundImageAction(formData);
+
+    expect(result).toEqual({
+      ok: true,
+      warning: "This image is 358x475 - smaller than the recommended 1080x1920 and may look blurry on some phones.",
+    });
+  });
+
+  it("uploadWorldBackgroundImageAction surfaces a VALIDATION_FAILED error (e.g. SVG/size) to the caller", async () => {
+    mockUploadWorldBackgroundImage.mockRejectedValueOnce(
+      new AppError("VALIDATION_FAILED", "Background image must be a valid PNG, JPEG, WebP or GIF image"),
+    );
+    const formData = new FormData();
+    formData.set("id", WORLD_ID);
+    formData.set("file", new File([new Uint8Array([1, 2, 3])], "bg.svg", { type: "image/svg+xml" }));
+
+    const result = await uploadWorldBackgroundImageAction(formData);
+
+    expect(result).toEqual({
+      ok: false,
+      error: "Background image must be a valid PNG, JPEG, WebP or GIF image",
+    });
+  });
+
+  it("removeWorldBackgroundImageAction removes and revalidates", async () => {
+    mockRemoveWorldBackgroundImage.mockResolvedValueOnce({ id: WORLD_ID, backgroundImageKey: null });
+
+    const result = await removeWorldBackgroundImageAction({ id: WORLD_ID });
+
+    expect(result).toEqual({ ok: true });
+    expect(mockRemoveWorldBackgroundImage).toHaveBeenCalledWith(ACTOR, WORLD_ID, expect.any(Object));
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/admin/worlds");
   });
 
   it("hotfixWorldAction hotfixes and revalidates", async () => {

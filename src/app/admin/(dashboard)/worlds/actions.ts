@@ -18,14 +18,17 @@ import {
   deleteWorld,
   hotfixWorld,
   publishWorld,
+  removeWorldBackgroundImage,
   reorderWorld,
   unpublishWorld,
   updateWorldDraft,
   uploadWorldArt,
+  uploadWorldBackgroundImage,
   uploadWorldCardMedia,
 } from "@/server/worlds/service";
 
 type ActionResult = { ok: true } | { ok: false; error: string };
+type UploadBackgroundActionResult = { ok: true; warning: string | null } | { ok: false; error: string };
 
 // Same runAction/permission-gate pattern as
 // src/app/admin/(dashboard)/mentors/actions.ts. Every action independently
@@ -170,6 +173,50 @@ export async function uploadWorldCardMediaAction(formData: FormData): Promise<Ac
     }
     const body = Buffer.from(await file.arrayBuffer());
     await uploadWorldCardMedia(actor, id, { body }, requestMeta(await headers()));
+    revalidatePath("/admin/worlds");
+    revalidatePath(`/admin/worlds/${id}`);
+    revalidatePath(`/admin/worlds/${id}/edit`);
+  });
+}
+
+// A third, independent upload control for backgroundImageKey (the lesson
+// path screen's background) - mirrors uploadWorldCardMediaAction/
+// uploadWorldArtAction, with one difference: uploadWorldBackgroundImage can
+// return a non-blocking dimension warning alongside success, so this can't
+// reuse the shared runAction helper (which only ever returns { ok: true }
+// on success) - the warning is surfaced to the editor as a toast, never a
+// reason to treat the upload as failed.
+export async function uploadWorldBackgroundImageAction(formData: FormData): Promise<UploadBackgroundActionResult> {
+  try {
+    const actor = await requireStaffAny(["world.edit", "world.delete"]);
+    const id = WorldIdSchema.parse({ id: formData.get("id") }).id;
+    const file = formData.get("file");
+    if (!(file instanceof File)) {
+      throw new AppError("VALIDATION_FAILED", "No file provided");
+    }
+    const body = Buffer.from(await file.arrayBuffer());
+    const { dimensionWarning } = await uploadWorldBackgroundImage(actor, id, { body }, requestMeta(await headers()));
+    revalidatePath("/admin/worlds");
+    revalidatePath(`/admin/worlds/${id}`);
+    revalidatePath(`/admin/worlds/${id}/edit`);
+    return { ok: true, warning: dimensionWarning };
+  } catch (err) {
+    if (err instanceof AppError) return { ok: false, error: err.message };
+    if (err instanceof ZodError) {
+      return { ok: false, error: err.issues[0]?.message ?? "Invalid input" };
+    }
+    throw err;
+  }
+}
+
+// Clears backgroundImageKey back to null - gated the same way as the
+// upload above (uploadWorldBackgroundImage/removeWorldBackgroundImage both
+// re-check the exact required permission for this world's actual status).
+export async function removeWorldBackgroundImageAction(input: unknown): Promise<ActionResult> {
+  return runAction(async () => {
+    const actor = await requireStaffAny(["world.edit", "world.delete"]);
+    const { id } = WorldIdSchema.parse(input);
+    await removeWorldBackgroundImage(actor, id, requestMeta(await headers()));
     revalidatePath("/admin/worlds");
     revalidatePath(`/admin/worlds/${id}`);
     revalidatePath(`/admin/worlds/${id}/edit`);

@@ -2,6 +2,19 @@
 
 Plain-English record of what changed in `openapi/openapi.json`, published via `/publish-contract`.
 
+## 2026-12-25 — v2.23.0
+
+Admin-managed lesson path background per world (world-backgrounds). Minor bump: no new
+endpoints, 1 new nullable field on `World`, no field removed or made more restrictive. Branch
+`world-backgrounds`.
+
+**`GET /api/v1/worlds`'s `World` schema gains one new field**: `backgroundImageUrl` (nullable
+string - signed URL to the full-bleed background shown behind this world's lesson path screen,
+or `null` until staff upload one). Staff manage it from the world editor (upload, replace,
+remove) - PNG, JPEG, WebP (still or animated) or GIF, up to 4MB, never SVG. The URL only changes
+when staff replace the image (a fresh S3 key), so the app can cache it by URL string; the app
+should fall back to its own default background when this is `null` or fails to load.
+
 ## 2026-12-21 — v2.22.0
 
 Admin-configurable badge conditions (badge-conditions, founder-approved). Minor bump: no new

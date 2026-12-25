@@ -10,6 +10,7 @@ const mockMoveWorldToPosition = vi.fn();
 const mockPublishWorldRow = vi.fn();
 const mockSetWorldArtKey = vi.fn();
 const mockSetWorldCardMediaKey = vi.fn();
+const mockSetWorldBackgroundImageKey = vi.fn();
 const mockUnpublishWorldRow = vi.fn();
 const mockUpdateDraftWorld = vi.fn();
 // A real class (not a mock fn) so `err instanceof WorldOrderConflictError`
@@ -31,6 +32,8 @@ vi.mock("./repo", () => ({
   publishWorldRow: (id: unknown, staffId: unknown) => mockPublishWorldRow(id, staffId),
   setWorldArtKey: (id: unknown, artKey: unknown) => mockSetWorldArtKey(id, artKey),
   setWorldCardMediaKey: (id: unknown, cardMediaKey: unknown) => mockSetWorldCardMediaKey(id, cardMediaKey),
+  setWorldBackgroundImageKey: (id: unknown, backgroundImageKey: unknown) =>
+    mockSetWorldBackgroundImageKey(id, backgroundImageKey),
   unpublishWorldRow: (id: unknown) => mockUnpublishWorldRow(id),
   updateDraftWorld: (input: unknown) => mockUpdateDraftWorld(input),
   WorldOrderConflictError: MockWorldOrderConflictError,
@@ -108,7 +111,9 @@ import {
   reorderWorld,
   unpublishWorld,
   updateWorldDraft,
+  removeWorldBackgroundImage,
   uploadWorldArt,
+  uploadWorldBackgroundImage,
   uploadWorldCardMedia,
 } from "./service";
 
@@ -128,6 +133,7 @@ function worldRow(overrides: Partial<Record<string, unknown>> = {}) {
     displayXpTarget: 5,
     artKey: null,
     cardMediaKey: null,
+    backgroundImageKey: null,
     mentorId: MENTOR_ID,
     status: "draft" as const,
     publishedAt: null,
@@ -202,6 +208,7 @@ describe("getPublicWorlds", () => {
         displayXpTarget: 5,
         artUrl: "https://signed.example/art.png",
         cardMediaUrl: "https://signed.example/x.gif",
+        backgroundImageUrl: null,
         mentorKey: "baby",
         locked: false,
         completedLessons: 0,
@@ -242,7 +249,7 @@ describe("getPublicWorlds", () => {
     expect(result[0]).toMatchObject({ completedLessons: 0, totalLessons: 0 });
   });
 
-  it("returns artUrl/cardMediaUrl: null when neither has been uploaded", async () => {
+  it("returns artUrl/cardMediaUrl/backgroundImageUrl: null when none has been uploaded", async () => {
     mockListPublishedWorlds.mockResolvedValueOnce([worldRow()]);
     mockListAllMentors.mockResolvedValueOnce([mentorRow()]);
 
@@ -250,6 +257,7 @@ describe("getPublicWorlds", () => {
 
     expect(result[0]!.artUrl).toBeNull();
     expect(result[0]!.cardMediaUrl).toBeNull();
+    expect(result[0]!.backgroundImageUrl).toBeNull();
     expect(mockGetCachedSignedDownloadUrl).not.toHaveBeenCalled();
   });
 
@@ -981,6 +989,204 @@ describe("uploadWorldCardMedia", () => {
       await expect(
         uploadWorldCardMedia(ACTOR, "world_1", { body: GIF_BYTES }, META),
       ).resolves.toBeDefined();
+    });
+  });
+});
+
+// A minimal valid JPEG (SOI + a baseline SOF0 segment: 8-bit precision,
+// 2x2) - large enough for both sniffImageType and getImageDimensions to
+// succeed, same minimal-fixture style as PNG_BYTES/GIF_BYTES above.
+const JPEG_BYTES = Buffer.from([
+  0xff, 0xd8, // SOI
+  0xff, 0xc0, 0x00, 0x0b, // SOF0 marker, length 11
+  0x08, // precision
+  0x00, 0x02, // height = 2
+  0x00, 0x02, // width = 2
+  0x01, 0x00, 0x00, // 1 component, minimal
+]);
+
+// 358x475 - well under the 1080x1920 "may look blurry" floor, same real
+// dimensions as the actual prototype background GIFs (see
+// scripts/oneoff/upload-world-backgrounds.ts's own dry-run output).
+const SMALL_GIF_BYTES = Buffer.concat([
+  Buffer.from("GIF89a", "ascii"),
+  Buffer.from([358 & 0xff, (358 >> 8) & 0xff, 475 & 0xff, (475 >> 8) & 0xff]),
+]);
+
+describe("uploadWorldBackgroundImage", () => {
+  it("uploads to storage under a server-generated key in its own background/ namespace, logs it, and returns no warning for a large-enough image", async () => {
+    mockGetWorldById.mockResolvedValueOnce(worldRow({ backgroundImageKey: "worlds/world_1/background/old.gif" }));
+    mockSetWorldBackgroundImageKey.mockResolvedValueOnce(
+      worldRow({ backgroundImageKey: "worlds/world_1/background/new.gif" }),
+    );
+
+    const result = await uploadWorldBackgroundImage(ACTOR, "world_1", { body: GIF_BYTES }, META);
+
+    expect(mockUploadObject).toHaveBeenCalledWith(
+      expect.stringMatching(/^worlds\/world_1\/background\/[0-9a-f-]+\.gif$/),
+      GIF_BYTES,
+      "image/gif",
+    );
+    expect(result.dimensionWarning).toBeNull();
+    expect(result.world.backgroundImageKey).toBe("worlds/world_1/background/new.gif");
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "world.background_image_uploaded",
+        metadata: expect.objectContaining({
+          previousBackgroundImageKey: "worlds/world_1/background/old.gif",
+          newBackgroundImageKey: expect.stringMatching(/^worlds\/world_1\/background\/[0-9a-f-]+\.gif$/),
+        }),
+      }),
+    );
+  });
+
+  it("accepts PNG/JPEG/WebP too, same as uploadWorldCardMedia", async () => {
+    mockGetWorldById.mockResolvedValue(worldRow());
+    mockSetWorldBackgroundImageKey.mockResolvedValue(worldRow());
+
+    await expect(
+      uploadWorldBackgroundImage(ACTOR, "world_1", { body: PNG_BYTES }, META),
+    ).resolves.toBeDefined();
+    await expect(
+      uploadWorldBackgroundImage(ACTOR, "world_1", { body: JPEG_BYTES }, META),
+    ).resolves.toBeDefined();
+  });
+
+  it("rejects an SVG disguised with a fake PNG-like extension - byte-sniffed, never trusts a filename", async () => {
+    mockGetWorldById.mockResolvedValueOnce(worldRow());
+    const svgDisguisedAsImage = Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+      "utf8",
+    );
+
+    await expect(
+      uploadWorldBackgroundImage(ACTOR, "world_1", { body: svgDisguisedAsImage }, META),
+    ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    expect(mockUploadObject).not.toHaveBeenCalled();
+  });
+
+  it("rejects a file over the 4MB cap", async () => {
+    mockGetWorldById.mockResolvedValueOnce(worldRow());
+    const oversized = Buffer.concat([GIF_BYTES, Buffer.alloc(4 * 1024 * 1024)]);
+
+    await expect(
+      uploadWorldBackgroundImage(ACTOR, "world_1", { body: oversized }, META),
+    ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    expect(mockUploadObject).not.toHaveBeenCalled();
+  });
+
+  it("accepts a file right at the 4MB cap", async () => {
+    mockGetWorldById.mockResolvedValueOnce(worldRow());
+    mockSetWorldBackgroundImageKey.mockResolvedValueOnce(worldRow());
+    const atCap = Buffer.concat([GIF_BYTES, Buffer.alloc(4 * 1024 * 1024 - GIF_BYTES.length)]);
+
+    await expect(
+      uploadWorldBackgroundImage(ACTOR, "world_1", { body: atCap }, META),
+    ).resolves.toBeDefined();
+  });
+
+  it("accepts (never rejects) an image smaller than 1080x1920, returning a non-blocking warning instead", async () => {
+    mockGetWorldById.mockResolvedValueOnce(worldRow());
+    mockSetWorldBackgroundImageKey.mockResolvedValueOnce(worldRow());
+
+    const result = await uploadWorldBackgroundImage(ACTOR, "world_1", { body: SMALL_GIF_BYTES }, META);
+
+    expect(mockUploadObject).toHaveBeenCalled();
+    expect(result.dimensionWarning).toMatch(/358x475/);
+    expect(result.dimensionWarning).toMatch(/1080x1920/);
+  });
+
+  it("returns NOT_FOUND for a world that doesn't exist", async () => {
+    mockGetWorldById.mockResolvedValueOnce(null);
+
+    await expect(
+      uploadWorldBackgroundImage(ACTOR, "nope", { body: GIF_BYTES }, META),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(mockUploadObject).not.toHaveBeenCalled();
+  });
+
+  describe("permission tier depends on the world's status, same as uploadWorldCardMedia", () => {
+    it("blocks a published-world upload for an actor with only world.edit", async () => {
+      mockGetWorldById.mockResolvedValueOnce(worldRow({ status: "published" }));
+      mockRoleHasPermission.mockImplementation((_roleId: string, perm: string) =>
+        Promise.resolve(perm === "world.edit"),
+      );
+
+      await expect(
+        uploadWorldBackgroundImage(ACTOR, "world_1", { body: GIF_BYTES }, META),
+      ).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringMatching(/world\.delete/) });
+      expect(mockUploadObject).not.toHaveBeenCalled();
+    });
+
+    it("allows a draft-world upload for an actor with only world.edit", async () => {
+      mockGetWorldById.mockResolvedValueOnce(worldRow({ status: "draft" }));
+      mockRoleHasPermission.mockImplementation((_roleId: string, perm: string) =>
+        Promise.resolve(perm === "world.edit"),
+      );
+      mockSetWorldBackgroundImageKey.mockResolvedValueOnce(worldRow());
+
+      await expect(
+        uploadWorldBackgroundImage(ACTOR, "world_1", { body: GIF_BYTES }, META),
+      ).resolves.toBeDefined();
+    });
+
+    it("allows a published-world upload for an actor with world.delete", async () => {
+      mockGetWorldById.mockResolvedValueOnce(worldRow({ status: "published" }));
+      mockRoleHasPermission.mockResolvedValue(true);
+      mockSetWorldBackgroundImageKey.mockResolvedValueOnce(worldRow({ status: "published" }));
+
+      await expect(
+        uploadWorldBackgroundImage(ACTOR, "world_1", { body: GIF_BYTES }, META),
+      ).resolves.toBeDefined();
+    });
+  });
+});
+
+describe("removeWorldBackgroundImage", () => {
+  it("clears backgroundImageKey to null and logs the previous key", async () => {
+    mockGetWorldById.mockResolvedValueOnce(worldRow({ backgroundImageKey: "worlds/world_1/background/old.gif" }));
+    mockSetWorldBackgroundImageKey.mockResolvedValueOnce(worldRow({ backgroundImageKey: null }));
+
+    const result = await removeWorldBackgroundImage(ACTOR, "world_1", META);
+
+    expect(mockSetWorldBackgroundImageKey).toHaveBeenCalledWith("world_1", null);
+    expect(result.backgroundImageKey).toBeNull();
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "world.background_image_removed",
+        metadata: expect.objectContaining({ previousBackgroundImageKey: "worlds/world_1/background/old.gif" }),
+      }),
+    );
+  });
+
+  it("returns NOT_FOUND for a world that doesn't exist", async () => {
+    mockGetWorldById.mockResolvedValueOnce(null);
+
+    await expect(removeWorldBackgroundImage(ACTOR, "nope", META)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(mockSetWorldBackgroundImageKey).not.toHaveBeenCalled();
+  });
+
+  describe("permission tier depends on the world's status, same as uploadWorldBackgroundImage", () => {
+    it("blocks a published-world removal for an actor with only world.edit", async () => {
+      mockGetWorldById.mockResolvedValueOnce(worldRow({ status: "published" }));
+      mockRoleHasPermission.mockImplementation((_roleId: string, perm: string) =>
+        Promise.resolve(perm === "world.edit"),
+      );
+
+      await expect(
+        removeWorldBackgroundImage(ACTOR, "world_1", META),
+      ).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringMatching(/world\.delete/) });
+      expect(mockSetWorldBackgroundImageKey).not.toHaveBeenCalled();
+    });
+
+    it("allows a draft-world removal for an actor with only world.edit", async () => {
+      mockGetWorldById.mockResolvedValueOnce(worldRow({ status: "draft" }));
+      mockRoleHasPermission.mockImplementation((_roleId: string, perm: string) =>
+        Promise.resolve(perm === "world.edit"),
+      );
+      mockSetWorldBackgroundImageKey.mockResolvedValueOnce(worldRow({ backgroundImageKey: null }));
+
+      await expect(removeWorldBackgroundImage(ACTOR, "world_1", META)).resolves.toBeDefined();
     });
   });
 });
