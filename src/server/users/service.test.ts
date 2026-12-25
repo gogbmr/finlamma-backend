@@ -369,6 +369,51 @@ describe("getMe", () => {
     expect(result.isMinor).toBe(true);
     expect(result.parentConsentStatus).toBe("pending");
   });
+
+  it("returns the exact same response as before running the three independent lookups together (regression for the runWithConcurrencyLimit refactor)", async () => {
+    // Resolve out of call order (avatar first, consent state last) to prove
+    // the response is assembled from each call's own result, not from
+    // whichever happened to settle first.
+    mockGetMyAvatarUrl.mockImplementationOnce(() => Promise.resolve("https://cdn.example/avatar.png"));
+    mockGetMyHandle.mockImplementationOnce(
+      () => new Promise((resolve) => setTimeout(() => resolve(HANDLE_FIXTURE), 5)),
+    );
+    mockGetOnboardingConsentState.mockImplementationOnce(
+      () =>
+        new Promise((resolve) =>
+          setTimeout(
+            () => resolve({ dobSet: false, isMinor: null, parentConsentStatus: "not_required" }),
+            10,
+          ),
+        ),
+    );
+
+    const result = await getMe(USER_ROW);
+
+    expect(result).toEqual({
+      id: "u1",
+      firstName: "Chirag",
+      lastInitial: "B",
+      handle: HANDLE_FIXTURE,
+      avatarUrl: "https://cdn.example/avatar.png",
+      email: "chirag@example.com",
+      phone: null,
+      language: "en",
+      theme: "dark",
+      bio: null,
+      state: null,
+      preferences: { sound: true, haptics: true, dataSaver: false, cheersEnabled: true },
+      dobSet: false,
+      isMinor: null,
+      parentConsentStatus: "not_required",
+    });
+    expect(mockGetOnboardingConsentState).toHaveBeenCalledTimes(1);
+    expect(mockGetOnboardingConsentState).toHaveBeenCalledWith(USER_ROW);
+    expect(mockGetMyHandle).toHaveBeenCalledTimes(1);
+    expect(mockGetMyHandle).toHaveBeenCalledWith("u1");
+    expect(mockGetMyAvatarUrl).toHaveBeenCalledTimes(1);
+    expect(mockGetMyAvatarUrl).toHaveBeenCalledWith("u1");
+  });
 });
 
 const META = { ip: "203.0.113.5", userAgent: "FinlammaApp/1.0" };

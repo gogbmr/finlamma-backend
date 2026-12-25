@@ -1,6 +1,7 @@
 import type { WebhookEvent } from "@clerk/nextjs/server";
 import { logActivity } from "@/lib/activity-log";
 import { consumerClerkUserExists, deleteConsumerClerkUser } from "@/lib/auth";
+import { DB_CONCURRENCY_LIMIT, runWithConcurrencyLimit } from "@/lib/concurrency-limit";
 import { inngest } from "@/lib/inngest";
 import { logInternalError, type requestMeta } from "@/lib/http";
 import type { users } from "@/db/schema";
@@ -55,9 +56,17 @@ function toMeResponse(
 }
 
 export async function getMe(user: UserRow) {
-  const consentState = await getOnboardingConsentState(user);
-  const handle = await getMyHandle(user.id);
-  const avatarUrl = await getMyAvatarUrl(user.id);
+  // These three don't depend on each other's results, so they run together
+  // (bounded by DB_CONCURRENCY_LIMIT, never a bare Promise.all - rule 15/
+  // D13/D72) instead of paying three sequential round trips.
+  const [consentState, handle, avatarUrl] = await runWithConcurrencyLimit(
+    [
+      () => getOnboardingConsentState(user),
+      () => getMyHandle(user.id),
+      () => getMyAvatarUrl(user.id),
+    ],
+    DB_CONCURRENCY_LIMIT,
+  );
   return toMeResponse(user, consentState, handle, avatarUrl);
 }
 
