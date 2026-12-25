@@ -1,6 +1,6 @@
 # Finlamma API — Endpoint Reference
 
-> Generated from `openapi/openapi.json` (version 2.22.0) on 2026-12-21.
+> Generated from `openapi/openapi.json` (version 2.22.0) on 2026-12-25.
 > Do not edit by hand. Regenerate with the contract script.
 
 REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints.
@@ -1256,6 +1256,7 @@ The published worlds, ordered - staff decide how many exist, no fixed count. Eac
       "displayXpTarget": 5,
       "artUrl": "https://example.com",
       "cardMediaUrl": "https://example.com",
+      "backgroundImageUrl": "https://example.com",
       "mentorKey": "baby",
       "locked": false,
       "completedLessons": 3,

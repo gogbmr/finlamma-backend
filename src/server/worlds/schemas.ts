@@ -58,6 +58,14 @@ export const WorldPublicSchema = registry.register(
         "or null if none uploaded yet - the app should fall back to artUrl whenever this is null " +
         "or fails to load, never leave the card blank.",
     }),
+    backgroundImageUrl: z.string().url().nullable().openapi({
+      description:
+        "Short-lived signed URL to the full-bleed background for this world's lesson path " +
+        "screen (GIF, animated or still WebP, PNG or JPG), or null if staff haven't set one yet " +
+        "- the app should fall back to its own default background when this is null or fails " +
+        "to load. The URL itself changes only when staff replace the image (a fresh S3 key), " +
+        "not on every request, so it's safe to cache by this URL string.",
+    }),
     mentorKey: MentorKeySchema.openapi({
       description: "The mentor covering this world (see GET /api/v1/mentors for their details).",
     }),

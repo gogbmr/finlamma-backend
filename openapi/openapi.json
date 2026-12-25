@@ -1882,6 +1882,14 @@
             "format": "uri",
             "description": "Short-lived signed URL to the world's animated card background (GIF or animated WebP), or null if none uploaded yet - the app should fall back to artUrl whenever this is null or fails to load, never leave the card blank."
           },
+          "backgroundImageUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri",
+            "description": "Short-lived signed URL to the full-bleed background for this world's lesson path screen (GIF, animated or still WebP, PNG or JPG), or null if staff haven't set one yet - the app should fall back to its own default background when this is null or fails to load. The URL itself changes only when staff replace the image (a fresh S3 key), not on every request, so it's safe to cache by this URL string."
+          },
           "mentorKey": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]*$",
@@ -1915,6 +1923,7 @@
           "displayXpTarget",
           "artUrl",
           "cardMediaUrl",
+          "backgroundImageUrl",
           "mentorKey",
           "locked",
           "completedLessons",
