@@ -323,6 +323,12 @@ export const ContestDraftInputSchema = z
   });
 export type ContestDraftInputParsed = z.infer<typeof ContestDraftInputSchema>;
 
+// contest-images: shared by the image upload/remove admin actions - same
+// shape as every other bare-id admin input in this codebase (e.g. worlds'
+// WorldIdSchema).
+export const ContestIdSchema = z.object({ id: z.uuid() });
+export type ContestIdInput = z.infer<typeof ContestIdSchema>;
+
 // Phase 2's manual "force-settle with closing price" admin action - staff
 // supplies the exact price the automated sweep would otherwise have sourced
 // from the relay (e.g. the relay never had a price, or staff needs to
@@ -362,6 +368,12 @@ const ContestListItemSchema = z.object({
   }),
   myCriterionValue: z.number().int().nullable().openapi({
     description: "Scaled per this contest's own criterion - see ContestCriterionSchema.",
+  }),
+  imageUrl: z.string().url().nullable().openapi({
+    description:
+      "Short-lived signed URL to this contest's card image, or null if staff haven't uploaded one yet. " +
+      "The URL itself changes only when staff replace the image (a fresh S3 key), not on every request, " +
+      "so it's safe to cache by this URL string.",
   }),
 });
 
@@ -511,6 +523,9 @@ const MyContestRowSchema = z.object({
   }),
   myPrize: MyContestPrizeSchema.nullable().openapi({
     description: "Null until this contest is settled, or settled with no prize band reached.",
+  }),
+  imageUrl: z.string().url().nullable().openapi({
+    description: "Short-lived signed URL to this contest's card image, or null if staff haven't uploaded one yet.",
   }),
 });
 

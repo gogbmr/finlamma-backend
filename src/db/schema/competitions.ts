@@ -102,6 +102,16 @@ export const competitions = pgTable(
     // leaderboard/profile never needs to re-fetch or re-derive "the" closing
     // price again.
     settlementClosingPricePaise: bigint("settlement_closing_price_paise", { mode: "number" }),
+    // contest-images (founder decision, 2026-12-26): the app's contest-card
+    // image, admin-uploaded - same nullable-until-uploaded S3-object-key +
+    // signed-URL pattern as worlds.backgroundImageKey. Null for every
+    // 'sandbox' row (that model has no card and no admin upload path for
+    // this column at all) and for a 'trade_tab' row until staff upload one -
+    // a NEW contest can't publish without it (src/server/competitions/
+    // service.ts's publishCompetition), but an already-published contest
+    // with no image keeps working (the check only ever runs at the
+    // draft-to-published transition, never retroactively).
+    imageKey: text("image_key"),
   },
   (t) => [index("competitions_status_idx").on(t.status), index("competitions_window_end_idx").on(t.windowEnd)],
 ).enableRLS();

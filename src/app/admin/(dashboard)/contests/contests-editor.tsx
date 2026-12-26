@@ -1,5 +1,6 @@
 "use client";
 
+import { Images } from "lucide-react";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 import {
@@ -12,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { GLASS_PANEL, GLASS_PANEL_SUBTLE } from "@/components/admin/glass";
+import { GLASS_PANEL, GLASS_PANEL_SUBTLE, GlassIconChip } from "@/components/admin/glass";
 import { cn } from "@/lib/cn";
 import type { LocalizedText } from "@/server/shared/schemas";
 import { MAX_COMPETITION_PRIZE_VM, MAX_COMPETITION_PRIZE_XP } from "@/server/competitions/schemas";
@@ -20,7 +21,9 @@ import {
   createContestDraftAction,
   forceSettleContestAction,
   publishContestAction,
+  removeContestImageAction,
   updateContestDraftAction,
+  uploadContestImageAction,
 } from "./actions";
 import { ContestsTable } from "./contests-table";
 
@@ -43,6 +46,7 @@ type ContestRow = {
   settledAt: string | null;
   settlementClosingPricePaise: number | null;
   unsettledReason: "mock_provider_in_production" | "price_fetch_failed" | "missing_closing_bar" | "pending" | null;
+  imageUrl: string | null;
 };
 
 const UNSETTLED_REASON_COPY: Record<Exclude<ContestRow["unsettledReason"], null>, string> = {
@@ -187,6 +191,79 @@ function PrizeBandRow({
           Remove band {index + 1}
         </Button>
       )}
+    </div>
+  );
+}
+
+// contest-images: upload/preview/replace/remove for the app's contest-card
+// image. Only shown once a contest has been saved at least once (the
+// upload needs a real id, same reasoning worlds' art/background sections
+// only ever appear on WorldForm, never on the create-new form) - a brand
+// new, unsaved draft has nowhere to upload to yet. Previewed at a 16:9
+// landscape ratio (the actual shape a contest card is shown in), unlike
+// worlds' background section which previews in a tall phone frame. The
+// real checks (byte-sniffed still-image-only format, 2MB cap, non-blocking
+// 800x800 warning) live in uploadContestImage (src/server/competitions/
+// service.ts) - this is UI-only.
+function ImageSection({
+  imageUrl,
+  disabled,
+  onUpload,
+  onRemove,
+  isPending,
+}: {
+  imageUrl: string | null;
+  disabled: boolean;
+  onUpload: (file: File) => void;
+  onRemove: () => void;
+  isPending: boolean;
+}) {
+  return (
+    <div className={cn(GLASS_PANEL, "space-y-3 p-4")}>
+      <h3 className="flex items-center gap-2 text-xs font-semibold tracking-widest text-muted-foreground uppercase">
+        <GlassIconChip icon={Images} className="h-6 w-6 rounded-md" />
+        Contest card image
+      </h3>
+      <div className="flex items-start gap-4">
+        {imageUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element -- signed URL, not a static asset
+          <img
+            src={imageUrl}
+            alt=""
+            className="aspect-video w-48 rounded-lg border border-border object-cover shadow-sm"
+          />
+        ) : (
+          <div className="flex aspect-video w-48 items-center justify-center rounded-lg border border-dashed border-border bg-muted/30 text-center text-xs text-muted-foreground">
+            No image yet
+          </div>
+        )}
+        {!disabled && (
+          <div className="flex-1 space-y-2">
+            <div className="space-y-1">
+              <Input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                disabled={isPending}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) onUpload(file);
+                  e.target.value = "";
+                }}
+              />
+              <p className="text-xs text-muted-foreground">
+                PNG, JPG or WebP, still images only (no GIF, no SVG, no animated WebP/PNG), up to 2MB.
+                Any size is accepted - below 800x800 shows a blurriness warning after upload, but still
+                saves. A new contest can&apos;t be published without this image.
+              </p>
+            </div>
+            {imageUrl && (
+              <Button type="button" variant="outline" size="sm" onClick={onRemove} disabled={isPending}>
+                Remove image
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -339,6 +416,43 @@ function ContestForm({
     });
   }
 
+  // Deliberately does NOT call onSaved() (which resets the editor's
+  // selection back to "new") - revalidatePath inside the action already
+  // refreshes this contest's own imageUrl from the server, and the preview
+  // below reads `contest.imageUrl` straight from props (never copied into
+  // local state), so it updates in place without losing the staff's
+  // current selection.
+  function uploadImage(file: File) {
+    if (!contest) return;
+    startTransition(async () => {
+      const formData = new FormData();
+      formData.append("id", contest.id);
+      formData.append("file", file);
+      const result = await uploadContestImageAction(formData);
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+      if (result.warning) {
+        toast.warning(result.warning);
+      } else {
+        toast.success("Image uploaded");
+      }
+    });
+  }
+
+  function removeImage() {
+    if (!contest) return;
+    startTransition(async () => {
+      const result = await removeContestImageAction({ id: contest.id });
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success("Image removed");
+    });
+  }
+
   // Owner decision (Phase 2 publish dialog): show the maximum possible
   // total payout for BOTH VM and XP before committing - VM at the current
   // issuance multiplier (same as the sandbox model's publish dialog); XP is
@@ -361,6 +475,21 @@ function ContestForm({
           This contest&apos;s window has started - instrument, window, criterion, qualification settings and
           prizes are locked (real entries/orders already depend on them). Name and rules text stay editable.
         </p>
+      )}
+
+      {/* contest-images: only once a contest has actually been saved (an
+          upload needs a real id) - never shown on the "new contest" form.
+          Independent of structuralFieldsLocked above: the image can be
+          added or replaced at any contest status, including while running
+          or ended, without unlocking any other field. */}
+      {contest && (
+        <ImageSection
+          imageUrl={contest.imageUrl}
+          disabled={false}
+          onUpload={uploadImage}
+          onRemove={removeImage}
+          isPending={isPending}
+        />
       )}
 
       <div className="space-y-1">

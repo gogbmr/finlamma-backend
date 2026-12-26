@@ -75,6 +75,38 @@ export function sniffImageType(bytes: Buffer, options?: { allowGif?: boolean }):
   return null;
 }
 
+// contest-images (founder decision, 2026-12-26): a still-images-only caller
+// (contest cards) needs to reject an animated WebP or APNG even though
+// sniffImageType already happily recognizes both formats for animated OR
+// still content - GIF is handled separately (it's simply never passed
+// `allowGif: true` by such a caller, so sniffImageType already returns null
+// for it). Same "byte-sniff the real thing, never trust a container label"
+// stance as every other check in this file. `type` must already be the
+// value sniffImageType returned for these same bytes, never re-derived here.
+export function isAnimatedImage(bytes: Buffer, type: ImageType): boolean {
+  if (type === "webp") {
+    // Only the extended "VP8X" container can carry animation - its Flags
+    // byte (offset 20, right after the 12-byte RIFF/WEBP header + 4-byte
+    // "VP8X" fourCC + 4-byte chunk size) has the Animation bit at 0x02 per
+    // the WebP spec. A plain VP8/VP8L WebP has no VP8X chunk at all and so
+    // is never animated.
+    if (bytes.length < 21) return false;
+    const fourCc = bytes.subarray(12, 16).toString("ascii");
+    if (fourCc !== "VP8X") return false;
+    return (bytes[20]! & 0x02) !== 0;
+  }
+  if (type === "png") {
+    // APNG: an "acTL" (animation control) chunk appears somewhere before
+    // the first "IDAT" - its mere presence (not the frame count) is what
+    // marks the file as animated, per the APNG spec.
+    const acTlIndex = bytes.indexOf("acTL", 0, "ascii");
+    if (acTlIndex === -1) return false;
+    const idatIndex = bytes.indexOf("IDAT", 0, "ascii");
+    return idatIndex === -1 || acTlIndex < idatIndex;
+  }
+  return false; // jpeg has no animation concept; gif is rejected upstream by callers that care
+}
+
 export function imageContentType(type: ImageType): string {
   return IMAGE_CONTENT_TYPE[type];
 }

@@ -19,6 +19,8 @@ const mockCreateCompetitionDraft = vi.fn();
 const mockUpdateCompetitionDraft = vi.fn();
 const mockPublishCompetition = vi.fn();
 const mockForceSettleContest = vi.fn();
+const mockUploadContestImage = vi.fn();
+const mockRemoveContestImage = vi.fn();
 vi.mock("@/server/competitions/service", () => ({
   createCompetitionDraft: (actor: unknown, input: unknown, meta: unknown) =>
     mockCreateCompetitionDraft(actor, input, meta),
@@ -27,13 +29,18 @@ vi.mock("@/server/competitions/service", () => ({
   publishCompetition: (actor: unknown, id: unknown, meta: unknown) => mockPublishCompetition(actor, id, meta),
   forceSettleContest: (actor: unknown, id: unknown, price: unknown, meta: unknown) =>
     mockForceSettleContest(actor, id, price, meta),
+  uploadContestImage: (actor: unknown, id: unknown, file: unknown, meta: unknown) =>
+    mockUploadContestImage(actor, id, file, meta),
+  removeContestImage: (actor: unknown, id: unknown, meta: unknown) => mockRemoveContestImage(actor, id, meta),
 }));
 
 import {
   createContestDraftAction,
   forceSettleContestAction,
   publishContestAction,
+  removeContestImageAction,
   updateContestDraftAction,
+  uploadContestImageAction,
 } from "./actions";
 
 const ACTOR = { id: "staff_1" };
@@ -74,6 +81,27 @@ describe("wrong role is rejected", () => {
 
     expect(result.ok).toBe(false);
     expect(mockForceSettleContest).not.toHaveBeenCalled();
+  });
+
+  it("uploadContestImageAction requires competition.edit", async () => {
+    mockRequireStaff.mockRejectedValueOnce(new AppError("FORBIDDEN", "Missing permission: competition.edit"));
+    const formData = new FormData();
+    formData.set("id", CONTEST_ID);
+    formData.set("file", new File([new Uint8Array([1, 2, 3])], "x.png", { type: "image/png" }));
+
+    const result = await uploadContestImageAction(formData);
+
+    expect(result).toEqual({ ok: false, error: "Missing permission: competition.edit" });
+    expect(mockUploadContestImage).not.toHaveBeenCalled();
+  });
+
+  it("removeContestImageAction requires competition.edit", async () => {
+    mockRequireStaff.mockRejectedValueOnce(new AppError("FORBIDDEN", "Missing permission: competition.edit"));
+
+    const result = await removeContestImageAction({ id: CONTEST_ID });
+
+    expect(result.ok).toBe(false);
+    expect(mockRemoveContestImage).not.toHaveBeenCalled();
   });
 });
 
@@ -195,5 +223,55 @@ describe("happy path", () => {
     const result = await forceSettleContestAction(CONTEST_ID, { settlementClosingPricePaise: 15_000 });
 
     expect(result).toEqual({ ok: false, error: "Contest is already settled" });
+  });
+
+  it("uploadContestImageAction uploads the given file, revalidates, and surfaces a dimension warning", async () => {
+    mockUploadContestImage.mockResolvedValueOnce({ competition: { id: CONTEST_ID }, dimensionWarning: "too small" });
+    const formData = new FormData();
+    formData.set("id", CONTEST_ID);
+    const file = new File([new Uint8Array([1, 2, 3])], "x.png", { type: "image/png" });
+    formData.set("file", file);
+
+    const result = await uploadContestImageAction(formData);
+
+    expect(result).toEqual({ ok: true, warning: "too small" });
+    expect(mockUploadContestImage).toHaveBeenCalledWith(
+      ACTOR,
+      CONTEST_ID,
+      { body: expect.any(Buffer) },
+      expect.anything(),
+    );
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/admin/contests");
+  });
+
+  it("uploadContestImageAction rejects a missing file without calling the service", async () => {
+    const formData = new FormData();
+    formData.set("id", CONTEST_ID);
+
+    const result = await uploadContestImageAction(formData);
+
+    expect(result.ok).toBe(false);
+    expect(mockUploadContestImage).not.toHaveBeenCalled();
+  });
+
+  it("uploadContestImageAction surfaces a service validation error", async () => {
+    mockUploadContestImage.mockRejectedValueOnce(new AppError("VALIDATION_FAILED", "Image must be 2MB or smaller"));
+    const formData = new FormData();
+    formData.set("id", CONTEST_ID);
+    formData.set("file", new File([new Uint8Array([1, 2, 3])], "x.png", { type: "image/png" }));
+
+    const result = await uploadContestImageAction(formData);
+
+    expect(result).toEqual({ ok: false, error: "Image must be 2MB or smaller" });
+  });
+
+  it("removeContestImageAction removes the image and revalidates /admin/contests", async () => {
+    mockRemoveContestImage.mockResolvedValueOnce({ id: CONTEST_ID, imageKey: null });
+
+    const result = await removeContestImageAction({ id: CONTEST_ID });
+
+    expect(result).toEqual({ ok: true });
+    expect(mockRemoveContestImage).toHaveBeenCalledWith(ACTOR, CONTEST_ID, expect.anything());
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/admin/contests");
   });
 });

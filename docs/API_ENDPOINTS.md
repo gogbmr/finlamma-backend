@@ -1,6 +1,6 @@
 # Finlamma API — Endpoint Reference
 
-> Generated from `openapi/openapi.json` (version 2.23.0) on 2026-12-25.
+> Generated from `openapi/openapi.json` (version 2.24.0) on 2026-12-26.
 > Do not edit by hand. Regenerate with the contract script.
 
 REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints.
@@ -7131,7 +7131,8 @@ Every 'trade_tab' contest the caller has joined, newest-joined first, cursor-pag
           },
           "iconUrl": "https://example.com"
         }
-      }
+      },
+      "imageUrl": "https://example.com"
     }
   ],
   "nextCursor": "string"
@@ -7821,7 +7822,8 @@ Admin-run contests ranked on the learner's own real Trade-tab orders (CLAUDE.md 
       },
       "joined": true,
       "myRank": 0,
-      "myCriterionValue": 0
+      "myCriterionValue": 0,
+      "imageUrl": "https://example.com"
     }
   ]
 }
@@ -7910,6 +7912,7 @@ Everything the list endpoint has, plus prizes, rules, the entry-window deadline 
     "joined": true,
     "myRank": 0,
     "myCriterionValue": 0,
+    "imageUrl": "https://example.com",
     "prizes": [
       {
         "rankFrom": 0,

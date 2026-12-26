@@ -533,6 +533,13 @@
       "when": 1798191495657,
       "tag": "0075_cold_salo",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1798295478835,
+      "tag": "0076_polite_hobgoblin",
+      "breakpoints": true
     }
   ]
 }

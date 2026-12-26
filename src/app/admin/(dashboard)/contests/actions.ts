@@ -10,11 +10,14 @@ import {
   createCompetitionDraft,
   forceSettleContest,
   publishCompetition,
+  removeContestImage,
   updateCompetitionDraft,
+  uploadContestImage,
 } from "@/server/competitions/service";
-import { ContestDraftInputSchema, ForceSettleContestInputSchema } from "@/server/competitions/schemas";
+import { ContestDraftInputSchema, ContestIdSchema, ForceSettleContestInputSchema } from "@/server/competitions/schemas";
 
 type ActionResult = { ok: true } | { ok: false; error: string };
+type UploadContestImageActionResult = { ok: true; warning: string | null } | { ok: false; error: string };
 
 // Same trust bar as the sandbox model's actions.ts (competition.create/
 // competition.edit, D81) - a contest sets real VM/XP prize amounts directly.
@@ -85,6 +88,40 @@ export async function forceSettleContestAction(id: string, input: unknown): Prom
       parsed.settlementClosingPricePaise,
       requestMeta(await headers()),
     );
+    revalidatePath("/admin/contests");
+  });
+}
+
+// contest-images: can return a non-blocking dimension warning alongside
+// success (same reasoning as worlds' uploadWorldBackgroundImageAction), so
+// this can't reuse the shared runAction helper, which only ever returns
+// { ok: true } on success.
+export async function uploadContestImageAction(formData: FormData): Promise<UploadContestImageActionResult> {
+  try {
+    const actor = await requireStaff("competition.edit");
+    const id = ContestIdSchema.parse({ id: formData.get("id") }).id;
+    const file = formData.get("file");
+    if (!(file instanceof File)) {
+      throw new AppError("VALIDATION_FAILED", "No file provided");
+    }
+    const body = Buffer.from(await file.arrayBuffer());
+    const { dimensionWarning } = await uploadContestImage(actor, id, { body }, requestMeta(await headers()));
+    revalidatePath("/admin/contests");
+    return { ok: true, warning: dimensionWarning };
+  } catch (err) {
+    if (err instanceof AppError) return { ok: false, error: err.message };
+    if (err instanceof ZodError) {
+      return { ok: false, error: err.issues[0]?.message ?? "Invalid input" };
+    }
+    throw err;
+  }
+}
+
+export async function removeContestImageAction(input: unknown): Promise<ActionResult> {
+  return runAction(async () => {
+    const actor = await requireStaff("competition.edit");
+    const { id } = ContestIdSchema.parse(input);
+    await removeContestImage(actor, id, requestMeta(await headers()));
     revalidatePath("/admin/contests");
   });
 }
