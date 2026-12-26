@@ -2,6 +2,20 @@
 
 Plain-English record of what changed in `openapi/openapi.json`, published via `/publish-contract`.
 
+## 2026-12-26 — v2.24.0
+
+Admin-uploaded contest card image for Arena contests (contest-images). Minor bump: no new
+endpoints, 1 new nullable field added to 2 existing schemas (one of which another extends), no
+field removed or made more restrictive. Branch `contest-images`.
+
+**`GET /arena/competitions`, `GET /arena/competitions/{id}` and `GET /me/arena/contests` gain
+one new field**: `imageUrl` (nullable string - signed URL to this contest's card image, or
+`null` until staff upload one). Staff manage it from the contest admin editor (upload, replace,
+remove) - PNG, JPG or WebP, still images only (never SVG, GIF, or an animated WebP/APNG), up to
+2MB. The URL only changes when staff replace the image (a fresh S3 key), so the app can cache it
+by URL string. A new contest can't be published without one; an existing published contest with
+no image is unaffected.
+
 ## 2026-12-25 — v2.23.0
 
 Admin-managed lesson path background per world (world-backgrounds). Minor bump: no new
