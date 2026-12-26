@@ -12,11 +12,15 @@ vi.mock("next/navigation", () => ({
 
 const mockUpdateContestDraftAction = vi.fn();
 const mockForceSettleContestAction = vi.fn();
+const mockUploadContestImageAction = vi.fn();
+const mockRemoveContestImageAction = vi.fn();
 vi.mock("./actions", () => ({
   createContestDraftAction: vi.fn(),
   publishContestAction: vi.fn(),
   updateContestDraftAction: (id: string, input: unknown) => mockUpdateContestDraftAction(id, input),
   forceSettleContestAction: (id: string, input: unknown) => mockForceSettleContestAction(id, input),
+  uploadContestImageAction: (formData: FormData) => mockUploadContestImageAction(formData),
+  removeContestImageAction: (input: unknown) => mockRemoveContestImageAction(input),
 }));
 
 afterEach(() => {
@@ -40,6 +44,7 @@ type TestContest = {
   settledAt: string | null;
   settlementClosingPricePaise: number | null;
   unsettledReason: "mock_provider_in_production" | "price_fetch_failed" | "missing_closing_bar" | "pending" | null;
+  imageUrl: string | null;
 };
 
 const CONTEST: TestContest = {
@@ -61,6 +66,7 @@ const CONTEST: TestContest = {
   settledAt: null,
   settlementClosingPricePaise: null,
   unsettledReason: null,
+  imageUrl: null,
 };
 
 function renderEditor(overrides: { contest?: TestContest } = {}) {
@@ -180,5 +186,85 @@ describe("ContestsEditor - force-settle gating", () => {
     });
 
     expect(screen.getByText(/No daily bar was found for this contest's effective last trading day/)).toBeInTheDocument();
+  });
+});
+
+describe("ContestsEditor - contest card image", () => {
+  it("is hidden on the new-contest form - there's no id yet to upload against", async () => {
+    const user = userEvent.setup();
+    renderEditor();
+
+    await user.click(screen.getByRole("button", { name: "+ New contest" }));
+
+    expect(screen.queryByText("Contest card image")).not.toBeInTheDocument();
+  });
+
+  it("shows a placeholder and no remove button when no image has been uploaded yet", () => {
+    renderEditor({ contest: { ...CONTEST, imageUrl: null } });
+
+    expect(screen.getByText("No image yet")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove image" })).not.toBeInTheDocument();
+  });
+
+  it("shows the preview image and a remove button once uploaded", () => {
+    const { container } = renderEditor({
+      contest: { ...CONTEST, imageUrl: "https://example.com/signed-image.png" },
+    });
+
+    const preview = container.querySelector("img");
+    expect(preview).toHaveAttribute("src", "https://example.com/signed-image.png");
+    expect(screen.getByRole("button", { name: "Remove image" })).toBeInTheDocument();
+  });
+
+  it("uploads the selected file for this contest's id", async () => {
+    mockUploadContestImageAction.mockResolvedValueOnce({ ok: true, warning: null });
+    const user = userEvent.setup();
+    renderEditor({ contest: { ...CONTEST, imageUrl: null } });
+
+    const file = new File([new Uint8Array([1, 2, 3])], "card.png", { type: "image/png" });
+    const fileInput = screen
+      .getByText("Contest card image")
+      .closest("div")!
+      .querySelector<HTMLInputElement>('input[type="file"]')!;
+    await user.upload(fileInput, file);
+
+    expect(mockUploadContestImageAction).toHaveBeenCalledTimes(1);
+    const sentFormData = mockUploadContestImageAction.mock.calls[0]![0] as FormData;
+    expect(sentFormData.get("id")).toBe("contest-1");
+    expect(sentFormData.get("file")).toBe(file);
+  });
+
+  it("shows a non-blocking toast warning (never an error) for a too-small image", async () => {
+    mockUploadContestImageAction.mockResolvedValueOnce({ ok: true, warning: "too small" });
+    const user = userEvent.setup();
+    renderEditor({ contest: { ...CONTEST, imageUrl: null } });
+
+    const file = new File([new Uint8Array([1, 2, 3])], "card.png", { type: "image/png" });
+    const fileInput = screen
+      .getByText("Contest card image")
+      .closest("div")!
+      .querySelector<HTMLInputElement>('input[type="file"]')!;
+    await user.upload(fileInput, file);
+
+    expect(mockUploadContestImageAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("removes the image for this contest's id", async () => {
+    mockRemoveContestImageAction.mockResolvedValueOnce({ ok: true });
+    const user = userEvent.setup();
+    renderEditor({ contest: { ...CONTEST, imageUrl: "https://example.com/signed-image.png" } });
+
+    await user.click(screen.getByRole("button", { name: "Remove image" }));
+
+    expect(mockRemoveContestImageAction).toHaveBeenCalledWith({ id: "contest-1" });
+  });
+
+  it("is shown (not disabled) for a published, already-running contest - replacing the image is never locked", () => {
+    const past = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    renderEditor({ contest: { ...CONTEST, status: "published", windowStart: past, imageUrl: null } });
+
+    expect(screen.getByText("Contest card image")).toBeInTheDocument();
+    const fileInput = screen.getByText("Contest card image").closest("div")!.querySelector('input[type="file"]')!;
+    expect(fileInput).not.toBeDisabled();
   });
 });

@@ -415,6 +415,17 @@ export async function updateCompetitionNameAndRules(
   return row ?? null;
 }
 
+// contest-images: mirrors worlds/repo.ts's setWorldBackgroundImageKey -
+// accepts `null` so removeContestImage (service.ts) can clear it without a
+// separate SQL shape. Unscoped by model/status (same as updateCompetitionNameAndRules
+// above) - the service layer is what restricts this to 'trade_tab' rows;
+// a 'sandbox' row technically has the column too (one shared table) but no
+// code path ever calls this for one.
+export async function setContestImageKey(id: string, imageKey: string | null): Promise<CompetitionRow | null> {
+  const [row] = await db.update(competitions).set({ imageKey }).where(eq(competitions.id, id)).returning();
+  return row ?? null;
+}
+
 export async function publishCompetitionRow(id: string, staffId: string): Promise<CompetitionRow | null> {
   const [row] = await db
     .update(competitions)

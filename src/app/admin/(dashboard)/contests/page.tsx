@@ -4,6 +4,7 @@ import { AdminGlassBackground, glassPanel } from "@/components/admin/glass";
 import { getStaffMember } from "@/lib/auth";
 import { paginateRows, readPageParams } from "@/lib/admin/paginate";
 import { DB_CONCURRENCY_LIMIT, runWithConcurrencyLimit } from "@/lib/concurrency-limit";
+import { getSignedDownloadUrl } from "@/lib/s3";
 import { roleHasPermission } from "@/server/staff/repo";
 import { listAllBadges } from "@/server/badges/repo";
 import { listAllInstruments } from "@/server/trading/repo";
@@ -27,6 +28,7 @@ type ContestRow = {
   settledAt: string | null;
   settlementClosingPricePaise: number | null;
   unsettledReason: "mock_provider_in_production" | "price_fetch_failed" | "missing_closing_bar" | "pending" | null;
+  imageUrl: string | null;
 };
 
 const CONTEST_SORT_COMPARATORS: Record<string, (a: ContestRow, b: ContestRow) => number> = {
@@ -89,23 +91,28 @@ export default async function ContestsPage({
     .map((c) => c.id);
   const unsettledReasons = await getUnsettledContestReasons(unsettledIds);
 
-  const mappedContests: ContestRow[] = contestsOnly.map((c) => ({
-    id: c.id,
-    name: c.name,
-    instrumentId: c.instrumentId,
-    windowStart: c.windowStart.toISOString(),
-    windowEnd: c.windowEnd.toISOString(),
-    criterion: c.criterion ?? "total_realized_profit",
-    entryWindowPct: c.entryWindowPct ?? 100,
-    minQualifyingTrades: c.minQualifyingTrades ?? 1,
-    minInvestedVm: c.minInvestedVm ?? 0,
-    prizes: c.prizes,
-    rules: c.rules,
-    status: c.status,
-    settledAt: c.settledAt ? c.settledAt.toISOString() : null,
-    settlementClosingPricePaise: c.settlementClosingPricePaise,
-    unsettledReason: unsettledReasons.get(c.id) ?? null,
-  }));
+  // The only async work per row is getSignedDownloadUrl (S3, not Postgres).
+  // promise-all-db-concurrency-ok: S3-backed, not a Postgres query.
+  const mappedContests: ContestRow[] = await Promise.all(
+    contestsOnly.map(async (c) => ({
+      id: c.id,
+      name: c.name,
+      instrumentId: c.instrumentId,
+      windowStart: c.windowStart.toISOString(),
+      windowEnd: c.windowEnd.toISOString(),
+      criterion: c.criterion ?? "total_realized_profit",
+      entryWindowPct: c.entryWindowPct ?? 100,
+      minQualifyingTrades: c.minQualifyingTrades ?? 1,
+      minInvestedVm: c.minInvestedVm ?? 0,
+      prizes: c.prizes,
+      rules: c.rules,
+      status: c.status,
+      settledAt: c.settledAt ? c.settledAt.toISOString() : null,
+      settlementClosingPricePaise: c.settlementClosingPricePaise,
+      unsettledReason: unsettledReasons.get(c.id) ?? null,
+      imageUrl: c.imageKey ? await getSignedDownloadUrl(c.imageKey) : null,
+    })),
+  );
 
   const params = searchParams ? await searchParams : {};
   const pageState = readPageParams(params, {
