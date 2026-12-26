@@ -53,6 +53,7 @@ const {
   markContestSettledWithClosingPrice,
   getLatestContestSettlementSkipReason,
   listJoinedContestsForUserPage,
+  setContestImageKey,
 } = await import("./repo");
 const { db } = (await import("@/db/client")) as unknown as { db: TestDb };
 
@@ -513,6 +514,23 @@ describe("admin CRUD", () => {
     expect(firstPublish).not.toBeNull();
     expect(firstPublish!.status).toBe("published");
     expect(secondPublish).toBeNull();
+  });
+
+  it("setContestImageKey sets and clears imageKey without touching any other field", async () => {
+    const instrument = await makeInstrument();
+    const competition = await makeDraftCompetition(instrument.id);
+
+    const withImage = await setContestImageKey(competition.id, "contests/x/image/a.png");
+    expect(withImage!.imageKey).toBe("contests/x/image/a.png");
+    expect(withImage!.name).toEqual(competition.name);
+    expect(withImage!.status).toBe("draft");
+
+    const cleared = await setContestImageKey(competition.id, null);
+    expect(cleared!.imageKey).toBeNull();
+  });
+
+  it("setContestImageKey returns null for a nonexistent competition", async () => {
+    expect(await setContestImageKey(randomUUID(), "x")).toBeNull();
   });
 });
 

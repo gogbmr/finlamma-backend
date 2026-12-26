@@ -19548,6 +19548,14 @@
                               "badge"
                             ],
                             "description": "Null until this contest is settled, or settled with no prize band reached."
+                          },
+                          "imageUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "uri",
+                            "description": "Short-lived signed URL to this contest's card image, or null if staff haven't uploaded one yet."
                           }
                         },
                         "required": [
@@ -19562,7 +19570,8 @@
                           "myRank",
                           "qualified",
                           "myMetricValue",
-                          "myPrize"
+                          "myPrize",
+                          "imageUrl"
                         ]
                       }
                     },
@@ -21279,6 +21288,14 @@
                               "null"
                             ],
                             "description": "Scaled per this contest's own criterion - see ContestCriterionSchema."
+                          },
+                          "imageUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "uri",
+                            "description": "Short-lived signed URL to this contest's card image, or null if staff haven't uploaded one yet. The URL itself changes only when staff replace the image (a fresh S3 key), not on every request, so it's safe to cache by this URL string."
                           }
                         },
                         "required": [
@@ -21295,7 +21312,8 @@
                           "rewards",
                           "joined",
                           "myRank",
-                          "myCriterionValue"
+                          "myCriterionValue",
+                          "imageUrl"
                         ]
                       }
                     }
@@ -21525,6 +21543,14 @@
                           ],
                           "description": "Scaled per this contest's own criterion - see ContestCriterionSchema."
                         },
+                        "imageUrl": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "uri",
+                          "description": "Short-lived signed URL to this contest's card image, or null if staff haven't uploaded one yet. The URL itself changes only when staff replace the image (a fresh S3 key), not on every request, so it's safe to cache by this URL string."
+                        },
                         "prizes": {
                           "type": "array",
                           "items": {
@@ -21629,6 +21655,7 @@
                         "joined",
                         "myRank",
                         "myCriterionValue",
+                        "imageUrl",
                         "prizes",
                         "rules",
                         "minQualifyingTrades",

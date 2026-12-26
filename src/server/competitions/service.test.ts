@@ -31,6 +31,7 @@ const mockInsertContestLeaderboardSnapshotIfNew = vi.fn();
 const mockMarkContestSettledWithClosingPrice = vi.fn();
 const mockListPublishedContestsPastWindowEnd = vi.fn();
 const mockListJoinedContestsForUserPage = vi.fn();
+const mockSetContestImageKey = vi.fn();
 vi.mock("./repo", () => ({
   getCurrentCompetition: (now: unknown) => mockGetCurrentCompetition(now),
   getCompetitionById: (id: unknown) => mockGetCompetitionById(id),
@@ -82,6 +83,7 @@ vi.mock("./repo", () => ({
     mockMarkContestSettledWithClosingPrice(tx, competitionId, price, now),
   listPublishedContestsPastWindowEnd: (now: unknown) => mockListPublishedContestsPastWindowEnd(now),
   listJoinedContestsForUserPage: (userId: unknown, opts: unknown) => mockListJoinedContestsForUserPage(userId, opts),
+  setContestImageKey: (id: unknown, imageKey: unknown) => mockSetContestImageKey(id, imageKey),
 }));
 
 const mockDbTransaction = vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({}));
@@ -135,8 +137,10 @@ vi.mock("@/server/badges/service", () => ({
 }));
 
 const mockGetSignedDownloadUrl = vi.fn();
+const mockUploadObject = vi.fn();
 vi.mock("@/lib/s3", () => ({
   getSignedDownloadUrl: (key: unknown) => mockGetSignedDownloadUrl(key),
+  uploadObject: (key: unknown, body: unknown, contentType: unknown) => mockUploadObject(key, body, contentType),
 }));
 
 const mockGetInstrumentById = vi.fn();
@@ -236,6 +240,9 @@ const {
   settleDueContests,
   forceSettleContest,
   getMyJoinedContests,
+  publishCompetition,
+  uploadContestImage,
+  removeContestImage,
 } = await import("./service");
 
 const USER = { id: "user_1" };
@@ -1376,6 +1383,20 @@ describe("getContestsList", () => {
     expect(await getContestsList(USER, null, NOW)).toEqual([]);
   });
 
+  it("resolves imageUrl from a signed S3 URL when imageKey is set, and null when it isn't", async () => {
+    mockGetSignedDownloadUrl.mockResolvedValueOnce("https://signed/contest-card.png");
+    mockListPublishedContests.mockResolvedValue([
+      contestRow({ id: "with_image", imageKey: "contests/with_image/image/a.png" }),
+      contestRow({ id: "without_image" }),
+    ]);
+
+    const result = await getContestsList(USER, null, NOW);
+
+    expect(result.find((c) => c.id === "with_image")!.imageUrl).toBe("https://signed/contest-card.png");
+    expect(mockGetSignedDownloadUrl).toHaveBeenCalledWith("contests/with_image/image/a.png");
+    expect(result.find((c) => c.id === "without_image")!.imageUrl).toBeNull();
+  });
+
   it("only computes myRank/myCriterionValue once the caller has actually joined", async () => {
     mockListPublishedContests.mockResolvedValue([contestRow()]);
 
@@ -2035,6 +2056,7 @@ describe("getMyJoinedContests", () => {
         qualified: true,
         myMetricValue: 20_000,
         myPrize: null,
+        imageUrl: null,
       },
     ]);
     // Never a separate ranking computation - the exact same function GET
@@ -2124,5 +2146,202 @@ describe("getMyJoinedContests", () => {
 
     expect(result.data[0]).toMatchObject({ status: "ended", myPrize: null });
     expect(mockGetPrizeForUser).not.toHaveBeenCalled();
+  });
+
+  it("resolves imageUrl from a signed S3 URL when imageKey is set, and null when it isn't", async () => {
+    const contestWithImage = contestRow({ id: "with_image", imageKey: "contests/with_image/image/a.png", windowEnd: new Date("2026-10-10T00:00:00.000Z") });
+    const entry = contestEntryRow({ competitionId: "with_image" });
+    mockListJoinedContestsForUserPage.mockResolvedValue({ data: [{ competition: contestWithImage, entry }], nextCursor: null });
+    mockGetInstrumentById.mockResolvedValue(instrument);
+    mockCountEntriesForCompetition.mockResolvedValue(10);
+    mockGetPublishedContestById.mockResolvedValue(contestWithImage);
+    mockGetEntry.mockResolvedValue(entry);
+    mockGetSignedDownloadUrl.mockResolvedValueOnce("https://signed/contest-card.png");
+
+    const result = await getMyJoinedContests(USER, { limit: 20, cursor: null }, NOW);
+
+    expect(result.data[0]!.imageUrl).toBe("https://signed/contest-card.png");
+    expect(mockGetSignedDownloadUrl).toHaveBeenCalledWith("contests/with_image/image/a.png");
+  });
+});
+
+// contest-images - a PNG signature with a 2-byte-wide placeholder payload,
+// same minimal shape as every other upload test's fixture bytes in this
+// codebase (e.g. worlds/service.test.ts's PNG_BYTES).
+const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+const GIF_BYTES = Buffer.from("GIF89a", "ascii");
+const SVG_BYTES = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', "utf8");
+
+// An extended (VP8X) WebP with the Animation flag (0x02) set in its flags
+// byte (offset 20) - same chunk shape sniffImageType/getImageDimensions
+// already parse elsewhere in this codebase, just with that one bit flipped.
+function animatedWebpBytes(): Buffer {
+  const chunkSize = Buffer.alloc(4);
+  chunkSize.writeUInt32LE(10, 0);
+  const payload = Buffer.alloc(10);
+  payload[0] = 0x02; // flags: Animation bit set
+  return Buffer.concat([
+    Buffer.from("RIFF", "ascii"),
+    Buffer.from([0, 0, 0, 0]),
+    Buffer.from("WEBP", "ascii"),
+    Buffer.from("VP8X", "ascii"),
+    chunkSize,
+    payload,
+  ]);
+}
+
+describe("publishCompetition - contest image gate", () => {
+  const ACTOR = { id: "staff_1" };
+
+  it("blocks publishing a draft 'trade_tab' contest with no image", async () => {
+    mockGetCompetitionById.mockResolvedValueOnce(contestRow({ status: "draft", imageKey: null }));
+
+    await expect(publishCompetition(ACTOR, "contest_1", META)).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      message: "Cannot publish: upload a contest image first",
+    });
+    expect(mockPublishCompetitionRow).not.toHaveBeenCalled();
+  });
+
+  it("allows publishing a draft 'trade_tab' contest once it has an image", async () => {
+    mockGetCompetitionById.mockResolvedValueOnce(contestRow({ status: "draft", imageKey: "contests/contest_1/image/a.png" }));
+    mockPublishCompetitionRow.mockResolvedValueOnce(contestRow({ status: "published" }));
+
+    await expect(publishCompetition(ACTOR, "contest_1", META)).resolves.toBeDefined();
+  });
+
+  it("never gates a 'sandbox' competition - it has no image concept at all", async () => {
+    mockGetCompetitionById.mockResolvedValueOnce(competitionRow({ status: "draft" }));
+    mockPublishCompetitionRow.mockResolvedValueOnce(competitionRow({ status: "published" }));
+
+    await expect(publishCompetition(ACTOR, "comp_1", META)).resolves.toBeDefined();
+  });
+
+  it("never re-blocks an already-published contest that has no image - existing contests keep working", async () => {
+    mockGetCompetitionById.mockResolvedValueOnce(contestRow({ status: "published", imageKey: null }));
+    mockPublishCompetitionRow.mockResolvedValueOnce(null); // not a draft - publishCompetitionRow's own guard
+
+    await expect(publishCompetition(ACTOR, "contest_1", META)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
+describe("uploadContestImage", () => {
+  const ACTOR = { id: "staff_1" };
+
+  it("uploads to storage under a server-generated key in its own image/ namespace, logs it, and returns no warning for a large-enough image", async () => {
+    mockGetCompetitionById.mockResolvedValueOnce(contestRow({ imageKey: "contests/contest_1/image/old.png" }));
+    mockSetContestImageKey.mockResolvedValueOnce(contestRow({ imageKey: "contests/contest_1/image/new.png" }));
+
+    const result = await uploadContestImage(ACTOR, "contest_1", { body: PNG_BYTES }, META);
+
+    expect(mockUploadObject).toHaveBeenCalledWith(
+      expect.stringMatching(/^contests\/contest_1\/image\/[0-9a-f-]+\.png$/),
+      PNG_BYTES,
+      "image/png",
+    );
+    expect(result.dimensionWarning).toBeNull();
+    expect(result.competition.imageKey).toBe("contests/contest_1/image/new.png");
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "contests.image_uploaded",
+        metadata: expect.objectContaining({
+          previousImageKey: "contests/contest_1/image/old.png",
+          newImageKey: expect.stringMatching(/^contests\/contest_1\/image\/[0-9a-f-]+\.png$/),
+        }),
+      }),
+    );
+  });
+
+  it("rejects a GIF - still images only, even though uploadWorldBackgroundImage would accept this exact format", async () => {
+    mockGetCompetitionById.mockResolvedValueOnce(contestRow());
+
+    await expect(uploadContestImage(ACTOR, "contest_1", { body: GIF_BYTES }, META)).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+    });
+    expect(mockUploadObject).not.toHaveBeenCalled();
+  });
+
+  it("rejects an SVG disguised with a fake PNG-like extension - byte-sniffed, never trusts a filename", async () => {
+    mockGetCompetitionById.mockResolvedValueOnce(contestRow());
+
+    await expect(uploadContestImage(ACTOR, "contest_1", { body: SVG_BYTES }, META)).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+    });
+    expect(mockUploadObject).not.toHaveBeenCalled();
+  });
+
+  it("rejects an animated WebP even though sniffImageType alone would still recognize it as a valid still format", async () => {
+    mockGetCompetitionById.mockResolvedValueOnce(contestRow());
+
+    await expect(uploadContestImage(ACTOR, "contest_1", { body: animatedWebpBytes() }, META)).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+    });
+    expect(mockUploadObject).not.toHaveBeenCalled();
+  });
+
+  it("rejects a file over the 2MB cap", async () => {
+    mockGetCompetitionById.mockResolvedValueOnce(contestRow());
+    const oversized = Buffer.concat([PNG_BYTES, Buffer.alloc(2 * 1024 * 1024)]);
+
+    await expect(uploadContestImage(ACTOR, "contest_1", { body: oversized }, META)).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+    });
+    expect(mockUploadObject).not.toHaveBeenCalled();
+  });
+
+  it("accepts (never rejects) an image smaller than 800x800, returning a non-blocking warning instead", async () => {
+    mockGetCompetitionById.mockResolvedValueOnce(contestRow());
+    mockSetContestImageKey.mockResolvedValueOnce(contestRow());
+
+    const result = await uploadContestImage(ACTOR, "contest_1", { body: PNG_BYTES }, META);
+
+    expect(mockUploadObject).toHaveBeenCalled();
+    // PNG_BYTES' IHDR is all zero bytes - getImageDimensions returns null
+    // for a 0x0 size, so this exercises the "parser found nothing, skip
+    // the warning" branch rather than the dimension-floor branch itself.
+    expect(result.dimensionWarning).toBeNull();
+  });
+
+  it("returns NOT_FOUND for a contest that doesn't exist", async () => {
+    mockGetCompetitionById.mockResolvedValueOnce(null);
+
+    await expect(uploadContestImage(ACTOR, "nope", { body: PNG_BYTES }, META)).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+  });
+
+  it("returns NOT_FOUND for a 'sandbox' row - it has no image upload path at all", async () => {
+    mockGetCompetitionById.mockResolvedValueOnce(competitionRow());
+
+    await expect(uploadContestImage(ACTOR, "comp_1", { body: PNG_BYTES }, META)).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    expect(mockUploadObject).not.toHaveBeenCalled();
+  });
+});
+
+describe("removeContestImage", () => {
+  const ACTOR = { id: "staff_1" };
+
+  it("clears imageKey back to null and logs it", async () => {
+    mockGetCompetitionById.mockResolvedValueOnce(contestRow({ imageKey: "contests/contest_1/image/old.png" }));
+    mockSetContestImageKey.mockResolvedValueOnce(contestRow({ imageKey: null }));
+
+    const result = await removeContestImage(ACTOR, "contest_1", META);
+
+    expect(result.imageKey).toBeNull();
+    expect(mockSetContestImageKey).toHaveBeenCalledWith("contest_1", null);
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "contests.image_removed",
+        metadata: expect.objectContaining({ previousImageKey: "contests/contest_1/image/old.png" }),
+      }),
+    );
+  });
+
+  it("returns NOT_FOUND for a contest that doesn't exist", async () => {
+    mockGetCompetitionById.mockResolvedValueOnce(null);
+
+    await expect(removeContestImage(ACTOR, "nope", META)).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 });

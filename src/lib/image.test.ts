@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getImageDimensions, imageContentType, imageExtension, sniffImageType } from "./image";
+import { getImageDimensions, imageContentType, imageExtension, isAnimatedImage, sniffImageType } from "./image";
 
 const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
 const JPEG_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]);
@@ -233,5 +233,54 @@ describe("getImageDimensions", () => {
   it("rejects an empty/short buffer for either type", () => {
     expect(getImageDimensions(Buffer.alloc(0), "png")).toBeNull();
     expect(getImageDimensions(Buffer.alloc(0), "webp")).toBeNull();
+  });
+});
+
+// Flags byte for an extended ("VP8X") WebP - same payload shape
+// makeWebpVp8x above builds, just with the Animation bit (0x02) set.
+function makeWebpVp8xAnimated(width: number, height: number): Buffer {
+  const still = makeWebpVp8x(width, height);
+  const animated = Buffer.from(still);
+  animated[20] = 0x02; // flags byte: Animation bit set, everything else 0
+  return animated;
+}
+
+// A minimal APNG: a real PNG (IHDR), an "acTL" chunk (contents irrelevant -
+// only its presence before IDAT matters), then an "IDAT" marker.
+function makeApng(width: number, height: number): Buffer {
+  return Buffer.concat([
+    makePng(width, height),
+    Buffer.from([0, 0, 0, 8]), // acTL chunk length (arbitrary)
+    Buffer.from("acTL", "ascii"),
+    Buffer.alloc(8),
+    Buffer.from([0, 0, 0, 0]),
+    Buffer.from("IDAT", "ascii"),
+  ]);
+}
+
+describe("isAnimatedImage", () => {
+  it("recognizes an extended (VP8X) WebP with the Animation flag set", () => {
+    expect(isAnimatedImage(makeWebpVp8xAnimated(100, 100), "webp")).toBe(true);
+  });
+
+  it("does not flag a still extended (VP8X) WebP", () => {
+    expect(isAnimatedImage(makeWebpVp8x(100, 100), "webp")).toBe(false);
+  });
+
+  it("does not flag a plain VP8/VP8L WebP - neither sub-format has a VP8X container at all", () => {
+    expect(isAnimatedImage(makeWebpVp8Lossy(100, 100), "webp")).toBe(false);
+    expect(isAnimatedImage(makeWebpVp8Lossless(100, 100), "webp")).toBe(false);
+  });
+
+  it("recognizes an APNG by its acTL chunk appearing before IDAT", () => {
+    expect(isAnimatedImage(makeApng(100, 100), "png")).toBe(true);
+  });
+
+  it("does not flag a plain PNG with no acTL chunk", () => {
+    expect(isAnimatedImage(makePng(100, 100), "png")).toBe(false);
+  });
+
+  it("never flags a JPEG (no animation concept)", () => {
+    expect(isAnimatedImage(makeJpeg(100, 100), "jpeg")).toBe(false);
   });
 });

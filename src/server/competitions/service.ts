@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { db } from "@/db/client";
 import type { LocalizedText } from "@/db/schema/_helpers";
 import { AppError } from "@/lib/errors";
@@ -8,6 +9,14 @@ import { checkRateLimit, getOrSetJsonCache, TRADE_ORDER_RATE_LIMIT } from "@/lib
 import { getSettingNumber, setSettingJson } from "@/lib/settings";
 import { istDateStartUtc, istDateString } from "@/lib/ist-date";
 import { isRealProductionDeployment } from "@/lib/email";
+import {
+  getImageDimensions,
+  imageContentType,
+  imageExtension,
+  isAnimatedImage,
+  MAX_IMAGE_BYTES,
+  sniffImageType,
+} from "@/lib/image";
 import { resolveAvatarUrlsForUserIds } from "@/server/avatars/service";
 import { getHandlesForUserIds } from "@/server/peer-handles/service";
 import { insertVmoneyLedgerEntryIfNew, insertXpEventIfNew } from "@/server/economy/repo";
@@ -16,7 +25,7 @@ import { getVmIssuanceMultiplier } from "@/server/economy/service";
 import { getBadgeById, insertUserBadgeIfAbsent } from "@/server/badges/repo";
 import { normalizeBadgeCriteria } from "@/server/badges/schemas";
 import { CONTEST_SETTLEMENT_METRICS, evaluateBadgesForUser } from "@/server/badges/service";
-import { getSignedDownloadUrl } from "@/lib/s3";
+import { getSignedDownloadUrl, uploadObject } from "@/lib/s3";
 import { ARENA_TOP_N } from "@/server/arena/constants";
 import { getCachedQuote } from "@/server/market/cache";
 import { getMarketServiceClosingPrice } from "@/server/market/market-service-client";
@@ -55,6 +64,7 @@ import {
   markContestSettledWithClosingPrice,
   placeCompetitionTradeTx,
   publishCompetitionRow,
+  setContestImageKey,
   updateCompetitionNameAndRules,
   updateDraftCompetition,
   updatePublishedCompetitionBeforeStart,
@@ -960,6 +970,19 @@ export async function updateCompetitionDraft(
 }
 
 export async function publishCompetition(actor: { id: string }, id: string, meta: RequestMeta) {
+  // contest-images: a NEW 'trade_tab' contest can't publish without a card
+  // image - checked only here, at the draft-to-published transition, never
+  // retroactively against a contest that's already published (so an
+  // existing published contest with no image keeps working exactly as
+  // before). 'sandbox' rows (no card, no image concept) are untouched. Read
+  // before the actual claim below so staff get a clear VALIDATION_FAILED
+  // instead of the generic NOT_FOUND a stale/already-published id would
+  // also produce from publishCompetitionRow.
+  const existing = await getCompetitionById(id);
+  if (existing && existing.status === "draft" && existing.model === "trade_tab" && !existing.imageKey) {
+    throw new AppError("VALIDATION_FAILED", "Cannot publish: upload a contest image first");
+  }
+
   const published = await publishCompetitionRow(id, actor.id);
   if (!published) throw new AppError("NOT_FOUND", "Draft competition not found (or already published)");
   await logActivity({
@@ -1026,6 +1049,122 @@ export async function getUnsettledCompetitionReasons(competitionIds: string[]): 
 // getContestRanking below) and read from a permanent snapshot once a
 // contest has actually settled (Phase 2 builds settlement itself).
 // ============================================================================
+
+// contest-images (founder decision, 2026-12-26): the app's contest-card
+// image. Reuses the world-backgrounds upload pattern almost exactly (S3 key
+// under a per-contest namespace, byte-sniffed format check, never trust a
+// client Content-Type/filename, "never delete the previous object" policy,
+// a non-blocking dimension warning rather than a hard floor) - differs in
+// three ways, all owner decisions for this feature: a smaller 2MB cap
+// (reuses the shared MAX_IMAGE_BYTES constant rather than a new one), still
+// images ONLY (PNG/JPEG/WebP, never GIF - sniffImageType's default
+// `allowGif: false` already rejects GIF/SVG; isAnimatedImage additionally
+// rejects an animated WebP or APNG, which sniffImageType alone would still
+// recognize as a valid still format), and a single flat permission
+// (competition.edit) rather than worlds' draft/published tiering - contests
+// have no "stronger" permission tier at all (no competition.delete exists),
+// so every contest edit, published or not, already goes through
+// competition.edit today (createContestDraftAction/updateContestDraftAction/
+// publishContestAction). Uploading or removing the image never touches any
+// other field (joining/ranking/settlement/prizes/XP/VM are all untouched),
+// and works at any contest status - draft, published-upcoming,
+// published-active or published-ended.
+const CONTEST_IMAGE_MIN_WIDTH = 800;
+const CONTEST_IMAGE_MIN_HEIGHT = 800;
+
+export type UploadContestImageResult = { competition: CompetitionRow; dimensionWarning: string | null };
+
+export async function uploadContestImage(
+  actor: { id: string },
+  id: string,
+  file: { body: Buffer },
+  meta: RequestMeta,
+): Promise<UploadContestImageResult> {
+  const competition = await getCompetitionById(id);
+  if (!competition || competition.model !== "trade_tab") throw new AppError("NOT_FOUND", "Contest not found");
+
+  if (file.body.byteLength > MAX_IMAGE_BYTES) {
+    throw new AppError("VALIDATION_FAILED", "Image must be 2MB or smaller");
+  }
+
+  // Never trusts a client-supplied Content-Type or filename extension - see
+  // src/lib/image.ts. SVG and GIF are never in sniffImageType's default
+  // recognized set, so both are rejected here the same way any other
+  // unrecognized format is.
+  const detectedType = sniffImageType(file.body);
+  if (!detectedType) {
+    throw new AppError(
+      "VALIDATION_FAILED",
+      "Image must be a valid PNG, JPG or WebP image - GIF and SVG aren't accepted",
+    );
+  }
+  if (isAnimatedImage(file.body, detectedType)) {
+    throw new AppError("VALIDATION_FAILED", "Animated images aren't accepted - upload a still PNG, JPG or WebP");
+  }
+
+  // Best-effort only - a format this parser can't fully read just skips the
+  // warning rather than blocking the upload, per "accept any size" above.
+  const dimensions = getImageDimensions(file.body, detectedType);
+  const dimensionWarning =
+    dimensions && (dimensions.width < CONTEST_IMAGE_MIN_WIDTH || dimensions.height < CONTEST_IMAGE_MIN_HEIGHT)
+      ? `This image is ${dimensions.width}x${dimensions.height} - smaller than the recommended ` +
+        `${CONTEST_IMAGE_MIN_WIDTH}x${CONTEST_IMAGE_MIN_HEIGHT} and may look blurry on some phones.`
+      : null;
+
+  // A unique key per upload, not a fixed per-contest path - same
+  // revertable-without-deleting-the-previous-object reasoning as
+  // uploadWorldBackgroundImage.
+  const imageKey = `contests/${id}/image/${randomUUID()}.${imageExtension(detectedType)}`;
+  await uploadObject(imageKey, file.body, imageContentType(detectedType));
+  const updated = await setContestImageKey(id, imageKey);
+  if (!updated) throw new AppError("NOT_FOUND", "Contest not found");
+
+  await logActivity({
+    actorType: "staff",
+    actorId: actor.id,
+    action: "contests.image_uploaded",
+    targetType: "competitions",
+    targetId: id,
+    metadata: {
+      name: competition.name.en,
+      previousImageKey: competition.imageKey,
+      newImageKey: imageKey,
+      dimensions,
+    },
+    ip: meta.ip,
+    userAgent: meta.userAgent,
+  });
+  return { competition: updated, dimensionWarning };
+}
+
+// Clears imageKey back to null - same "never delete the S3 object" policy
+// as the upload above (a revertible no-op in storage terms, cheap to leave
+// orphaned). Same permission as the upload (competition.edit, checked at
+// the action layer) - never re-checked here, matching every other contest
+// mutation in this file.
+export async function removeContestImage(
+  actor: { id: string },
+  id: string,
+  meta: RequestMeta,
+): Promise<CompetitionRow> {
+  const competition = await getCompetitionById(id);
+  if (!competition || competition.model !== "trade_tab") throw new AppError("NOT_FOUND", "Contest not found");
+
+  const updated = await setContestImageKey(id, null);
+  if (!updated) throw new AppError("NOT_FOUND", "Contest not found");
+
+  await logActivity({
+    actorType: "staff",
+    actorId: actor.id,
+    action: "contests.image_removed",
+    targetType: "competitions",
+    targetId: id,
+    metadata: { name: competition.name.en, previousImageKey: competition.imageKey },
+    ip: meta.ip,
+    userAgent: meta.userAgent,
+  });
+  return updated;
+}
 
 export type ContestCriterion = "roi_pct" | "win_rate_pct" | "total_realized_profit";
 // round2 (whole-number-safe 2-decimal rounding) already exists above, from
@@ -1372,6 +1511,7 @@ export type ContestListItem = {
   joined: boolean;
   myRank: number | null;
   myCriterionValue: number | null;
+  imageUrl: string | null;
 };
 
 // Shared by getContestsList (one per row) and getContestDetail (the same
@@ -1419,6 +1559,9 @@ async function buildContestListItem(
     joined: myEntry !== null,
     myRank,
     myCriterionValue,
+    // contest-images: a signed S3 URL, same stable-until-replaced contract
+    // as worlds.backgroundImageUrl - null until staff upload one.
+    imageUrl: competition.imageKey ? await getSignedDownloadUrl(competition.imageKey) : null,
   };
 }
 
@@ -2067,6 +2210,7 @@ export type MyContestRow = {
   qualified: boolean;
   myMetricValue: number | null;
   myPrize: MyContestPrize | null;
+  imageUrl: string | null;
 };
 
 async function buildMyContestPrize(competitionId: string, userId: string): Promise<MyContestPrize | null> {
@@ -2119,6 +2263,7 @@ async function buildMyContestRow(
     qualified: status.qualifies,
     myMetricValue: status.criterionValue,
     myPrize,
+    imageUrl: competition.imageKey ? await getSignedDownloadUrl(competition.imageKey) : null,
   };
 }
 
