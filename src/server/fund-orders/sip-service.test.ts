@@ -34,6 +34,12 @@ vi.mock("@/lib/activity-log", () => ({
   logActivity: (input: unknown) => mockLogActivity(input),
 }));
 
+const mockEvaluateHomePopupsForUser = vi.fn();
+vi.mock("@/server/home-popups/service", () => ({
+  SIP_CREATE_HOME_POPUP_METRICS: ["sip_plans_created"],
+  evaluateHomePopupsForUser: (user: unknown, opts: unknown) => mockEvaluateHomePopupsForUser(user, opts),
+}));
+
 const mockCheckRateLimit = vi.fn();
 vi.mock("@/lib/redis", () => ({
   checkRateLimit: (id: unknown, config: unknown, failOpen: unknown) => mockCheckRateLimit(id, config, failOpen),

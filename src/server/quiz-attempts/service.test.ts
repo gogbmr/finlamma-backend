@@ -131,6 +131,14 @@ vi.mock("@/server/badges/service", () => ({
   evaluateBadgesForUser: (user: unknown, meta: unknown, opts: unknown) => mockEvaluateBadgesForUser(user, meta, opts),
 }));
 
+const mockEvaluateHomePopupsForUser = vi.fn();
+const mockSyncBadgeEarnedPopupsForUser = vi.fn();
+vi.mock("@/server/home-popups/service", () => ({
+  QUIZ_COMPLETION_HOME_POPUP_METRICS: ["lessons_completed", "chapters_cleared", "worlds_cleared", "xp_total", "vmoney_earned_total", "streak_days_current", "perfect_quizzes"],
+  evaluateHomePopupsForUser: (user: unknown, opts: unknown) => mockEvaluateHomePopupsForUser(user, opts),
+  syncBadgeEarnedPopupsForUser: (userId: unknown, badges: unknown) => mockSyncBadgeEarnedPopupsForUser(userId, badges),
+}));
+
 const mockLogInternalError = vi.fn();
 vi.mock("@/lib/http", () => ({
   logInternalError: (errorId: unknown, err: unknown) => mockLogInternalError(errorId, err),

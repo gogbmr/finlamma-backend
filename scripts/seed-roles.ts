@@ -117,6 +117,10 @@ const PERMISSIONS = [
   { key: "badge.create", description: "Create a new badge draft." },
   { key: "badge.edit", description: "Edit, publish or unpublish a badge." },
 
+  { key: "home_popup.view", description: "View the Home Popups admin page." },
+  { key: "home_popup.create", description: "Create a new home popup rule draft." },
+  { key: "home_popup.edit", description: "Edit, publish or turn off a home popup rule." },
+
   { key: "avatar.view", description: "View the Avatars admin page." },
   { key: "avatar.create", description: "Upload a new predefined avatar." },
   {

@@ -63,6 +63,11 @@ vi.mock("@/server/doubt-zone/service", () => ({
   scrubDoubtZoneContentForUser: (userId: unknown) => mockScrubDoubtZoneContentForUser(userId),
 }));
 
+const mockDeleteHomePopupDataForUser = vi.fn();
+vi.mock("@/server/home-popups/service", () => ({
+  deleteHomePopupDataForUser: (userId: unknown) => mockDeleteHomePopupDataForUser(userId),
+}));
+
 const mockAssignRandomHandleIfMissing = vi.fn();
 const mockGetMyHandle = vi.fn();
 vi.mock("@/server/peer-handles/service", () => ({
@@ -319,7 +324,7 @@ const USER_ROW = {
   theme: "dark" as const,
   bio: null,
   state: null,
-  preferences: { sound: true, haptics: true, dataSaver: false, cheersEnabled: true },
+  preferences: { sound: true, haptics: true, dataSaver: false, cheersEnabled: true, homePopupsEnabled: true },
   clerkUpdatedAt: new Date("2026-01-01T00:00:00.000Z"),
   deletedAt: null,
   deletionRequestedAt: null,
@@ -347,7 +352,7 @@ describe("getMe", () => {
       theme: "dark",
       bio: null,
       state: null,
-      preferences: { sound: true, haptics: true, dataSaver: false, cheersEnabled: true },
+      preferences: { sound: true, haptics: true, dataSaver: false, cheersEnabled: true, homePopupsEnabled: true },
       dobSet: false,
       isMinor: null,
       parentConsentStatus: "not_required",
@@ -402,7 +407,7 @@ describe("getMe", () => {
       theme: "dark",
       bio: null,
       state: null,
-      preferences: { sound: true, haptics: true, dataSaver: false, cheersEnabled: true },
+      preferences: { sound: true, haptics: true, dataSaver: false, cheersEnabled: true, homePopupsEnabled: true },
       dobSet: false,
       isMinor: null,
       parentConsentStatus: "not_required",
@@ -478,7 +483,13 @@ describe("updateMe", () => {
   });
 
   it("logs every changed field name when several fields change at once", async () => {
-    const preferences = { sound: false, haptics: false, dataSaver: true, cheersEnabled: false };
+    const preferences = {
+      sound: false,
+      haptics: false,
+      dataSaver: true,
+      cheersEnabled: false,
+      homePopupsEnabled: false,
+    };
     mockUpdatePrefs.mockResolvedValueOnce({ ...USER_ROW, preferences, theme: "light" as const });
     mockLogActivity.mockResolvedValueOnce(undefined);
     mockGetOnboardingConsentState.mockResolvedValueOnce({

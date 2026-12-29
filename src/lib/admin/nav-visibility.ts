@@ -14,6 +14,7 @@ export type AdminNavVisibility = {
   legal: boolean;
   settings: boolean;
   badges: boolean;
+  homePopups: boolean;
   rewards: boolean;
   coachNotes: boolean;
   instruments: boolean;
@@ -55,6 +56,7 @@ export async function computeAdminNavVisibility(
     legal: grantedKeys.has("legal.view"),
     settings: grantedKeys.has("settings.view"),
     badges: grantedKeys.has("badge.view"),
+    homePopups: grantedKeys.has("home_popup.view"),
     rewards: grantedKeys.has("reward.view"),
     competitions: grantedKeys.has("competition.view"),
     // arena-contests Phase 2: contests are still rows in the `competitions`
@@ -98,6 +100,7 @@ export const ADMIN_LANDING_PRIORITY: {
   { key: "activityLog", href: "/admin/activity-log" },
   { key: "legal", href: "/admin/legal" },
   { key: "badges", href: "/admin/badges" },
+  { key: "homePopups", href: "/admin/home-popups" },
   { key: "rewards", href: "/admin/rewards" },
   // Contests (trade_tab, the current model) takes priority over the legacy
   // sandbox Competitions page for landing too - same reasoning as

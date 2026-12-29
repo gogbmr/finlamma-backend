@@ -26,6 +26,12 @@ const PreferencesSchema = z
         "Off hides this learner's cheer button from every other learner's Arena view - no " +
         "cheers can be sent to them while off. Never affects cheers they've already received.",
     }),
+    homePopupsEnabled: z.boolean().openapi({
+      example: true,
+      description:
+        "Off stops every home popup - both milestone celebrations and the daily news popup - " +
+        "from ever being shown to this learner. Default true.",
+    }),
   })
   .openapi({ example: DEFAULT_USER_PREFERENCES });
 

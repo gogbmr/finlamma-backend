@@ -7,6 +7,7 @@ import { imageContentType, imageExtension, sniffImageType } from "@/lib/image";
 import { istDateString } from "@/lib/ist-date";
 import { deleteObject, getCachedSignedDownloadUrl, uploadObject } from "@/lib/s3";
 import { getSettingJson, setSettingJson } from "@/lib/settings";
+import { evaluateHomePopupsForUser, NEWS_READ_HOME_POPUP_METRICS } from "@/server/home-popups/service";
 import { LlmRateLimitedError } from "@/server/llm/types";
 import { notifyUser } from "@/server/notifications/service";
 import { publishQuestionRowBySystem } from "@/server/questions/repo";
@@ -435,6 +436,14 @@ export async function markNewsStoryRead(user: { id: string }, storyId: string, d
     ip: meta.ip,
     userAgent: meta.userAgent,
   });
+  // Home popups: same best-effort/isolated reasoning as every other
+  // evaluateHomePopupsForUser call site - a popup-evaluation failure must
+  // never surface as a failed news-read.
+  try {
+    await evaluateHomePopupsForUser(user, { relevantMetrics: NEWS_READ_HOME_POPUP_METRICS });
+  } catch (err) {
+    logInternalError("home_popups.evaluate_failed", err);
+  }
   return { read: true, alreadyRead: false };
 }
 
@@ -804,7 +813,11 @@ type ResolvedNewsImage = {
 // request, not per story - getCachedSignedDownloadUrl is already Redis-
 // cached, but a feed page can have several stories sharing one category's
 // default, so this avoids even the cache round-trip being repeated.
-async function resolveNewsImage(
+// Exported (was module-private) so home-popups' daily news popup
+// (src/server/home-popups/service.ts) can resolve the exact same picture a
+// learner would see on the News tab for this story - "same picture rules
+// as the News tab" per the founder's spec, not a second implementation.
+export async function resolveNewsImage(
   story: { imageUrl: string | null; outlet: string; category: NewsCategory },
   settings: NewsImageSettings,
   signedUrlCache: Map<string, Promise<string>>,

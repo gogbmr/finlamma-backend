@@ -496,6 +496,21 @@ export async function countEntriesForCompetition(competitionId: string): Promise
 // explicit 0 - qtyHeld/avgPricePaise already default to 0, cashPaise has no
 // default and must be stated). Same insert-and-treat-conflict-as-done shape
 // as insertEntryIfNew above (D26).
+// home-popups "contest_joined" metric.
+export async function countJoinedContestsForUser(userId: string, since?: Date): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(competitionEntries)
+    .where(
+      and(
+        eq(competitionEntries.userId, userId),
+        isNotNull(competitionEntries.joinedAt),
+        since ? gte(competitionEntries.joinedAt, since) : undefined,
+      ),
+    );
+  return row?.n ?? 0;
+}
+
 export async function insertContestEntryIfNew(
   competitionId: string,
   userId: string,

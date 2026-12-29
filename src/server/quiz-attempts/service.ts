@@ -4,6 +4,11 @@ import { AppError } from "@/lib/errors";
 import { logInternalError } from "@/lib/http";
 import type { requestMeta } from "@/lib/http";
 import { evaluateBadgesForUser, QUIZ_COMPLETION_METRICS } from "@/server/badges/service";
+import {
+  evaluateHomePopupsForUser,
+  QUIZ_COMPLETION_HOME_POPUP_METRICS,
+  syncBadgeEarnedPopupsForUser,
+} from "@/server/home-popups/service";
 import { issueCertificateIfEligible } from "@/server/certificates/service";
 import { creditLessonCompletion } from "@/server/economy/service";
 import { getPublishedLesson } from "@/server/lessons/repo";
@@ -413,10 +418,19 @@ export async function submitAnswer(
       // (src/server/badges/service.ts), so re-running it here on a retry
       // never re-awards or re-credits anything.
       if (credited) {
+        let newlyUnlockedBadges: Awaited<ReturnType<typeof evaluateBadgesForUser>> = [];
         try {
-          await evaluateBadgesForUser(user, meta, { relevantMetrics: QUIZ_COMPLETION_METRICS });
+          newlyUnlockedBadges = await evaluateBadgesForUser(user, meta, { relevantMetrics: QUIZ_COMPLETION_METRICS });
         } catch (err) {
           logInternalError("badges.evaluate_failed", err);
+        }
+        // Home popups: same best-effort/isolated reasoning as the badges
+        // call right above.
+        try {
+          await evaluateHomePopupsForUser(user, { relevantMetrics: QUIZ_COMPLETION_HOME_POPUP_METRICS });
+          await syncBadgeEarnedPopupsForUser(user.id, newlyUnlockedBadges);
+        } catch (err) {
+          logInternalError("home_popups.evaluate_failed", err);
         }
       }
     } else {

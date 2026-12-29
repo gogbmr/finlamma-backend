@@ -1,4 +1,9 @@
 import { evaluateBadgesForUser, PULSE_CHECK_COMPLETION_METRICS } from "@/server/badges/service";
+import {
+  evaluateHomePopupsForUser,
+  PULSE_CHECK_HOME_POPUP_METRICS,
+  syncBadgeEarnedPopupsForUser,
+} from "@/server/home-popups/service";
 import { VM_TO_LEDGER_PAISE } from "@/server/economy/schemas";
 import { getNewsQuizGeneratorSettings } from "@/server/news/service";
 import { answerSchemaForFormat, type QuestionFormat } from "@/server/questions/schemas";
@@ -673,10 +678,17 @@ export async function finishAttempt(user: { id: string }, attemptId: string, met
     // transaction already committed - best-effort, same isolated reasoning
     // as every other evaluateBadgesForUser call site, so a badge-
     // evaluation failure never surfaces as a failed Pulse Check finish.
+    let newlyUnlockedBadges: Awaited<ReturnType<typeof evaluateBadgesForUser>> = [];
     try {
-      await evaluateBadgesForUser(user, meta, { relevantMetrics: PULSE_CHECK_COMPLETION_METRICS });
+      newlyUnlockedBadges = await evaluateBadgesForUser(user, meta, { relevantMetrics: PULSE_CHECK_COMPLETION_METRICS });
     } catch (err) {
       logInternalError("badges.evaluate_failed", err);
+    }
+    try {
+      await evaluateHomePopupsForUser(user, { relevantMetrics: PULSE_CHECK_HOME_POPUP_METRICS });
+      await syncBadgeEarnedPopupsForUser(user.id, newlyUnlockedBadges);
+    } catch (err) {
+      logInternalError("home_popups.evaluate_failed", err);
     }
   }
 

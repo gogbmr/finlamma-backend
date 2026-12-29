@@ -136,6 +136,15 @@ vi.mock("@/server/badges/service", () => ({
     mockEvaluateBadgesForUser(user, meta, opts),
 }));
 
+const mockEvaluateHomePopupsForUser = vi.fn();
+const mockSyncBadgeEarnedPopupsForUser = vi.fn();
+vi.mock("@/server/home-popups/service", () => ({
+  CONTEST_JOIN_HOME_POPUP_METRICS: ["contest_joined"],
+  CONTEST_SETTLEMENT_HOME_POPUP_METRICS: ["contest_top_n_finish", "xp_total", "vmoney_earned_total"],
+  evaluateHomePopupsForUser: (user: unknown, opts: unknown) => mockEvaluateHomePopupsForUser(user, opts),
+  syncBadgeEarnedPopupsForUser: (userId: unknown, badges: unknown) => mockSyncBadgeEarnedPopupsForUser(userId, badges),
+}));
+
 const mockGetSignedDownloadUrl = vi.fn();
 const mockUploadObject = vi.fn();
 vi.mock("@/lib/s3", () => ({

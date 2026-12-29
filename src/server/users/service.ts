@@ -5,6 +5,7 @@ import { DB_CONCURRENCY_LIMIT, runWithConcurrencyLimit } from "@/lib/concurrency
 import { inngest } from "@/lib/inngest";
 import { logInternalError, type requestMeta } from "@/lib/http";
 import type { users } from "@/db/schema";
+import { deleteHomePopupDataForUser } from "@/server/home-popups/service";
 import { deleteAllPushTokensForUser } from "@/server/notifications/service";
 import { scrubDoubtZoneContentForUser } from "@/server/doubt-zone/service";
 import {
@@ -164,6 +165,8 @@ export async function deleteMe(user: UserRow, meta: RequestMeta): Promise<void> 
 // - deleteAllPushTokensForUser / scrubDoubtZoneContentForUser /
 //   scrubDobCorrectionsForUser (app asks batch, section C3): deleting/
 //   overwriting already-gone rows is a harmless no-op either way.
+// - deleteHomePopupDataForUser (home-popups): same harmless-no-op-on-retry
+//   shape - deleting already-gone home_popup_instances rows is a no-op.
 // Activity-log metadata here is deliberately userId-only, never an email or
 // name, per the founder's explicit instruction for this reconciliation path.
 export async function reconcileAccountDeletion(
@@ -183,6 +186,7 @@ export async function reconcileAccountDeletion(
   await deleteAllPushTokensForUser(userId);
   await scrubDoubtZoneContentForUser(userId);
   await scrubDobCorrectionsForUser(userId);
+  await deleteHomePopupDataForUser(userId);
 
   await logActivity({
     actorType: "system",

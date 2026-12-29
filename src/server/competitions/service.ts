@@ -25,6 +25,12 @@ import { getVmIssuanceMultiplier } from "@/server/economy/service";
 import { getBadgeById, insertUserBadgeIfAbsent } from "@/server/badges/repo";
 import { normalizeBadgeCriteria } from "@/server/badges/schemas";
 import { CONTEST_SETTLEMENT_METRICS, evaluateBadgesForUser } from "@/server/badges/service";
+import {
+  CONTEST_JOIN_HOME_POPUP_METRICS,
+  CONTEST_SETTLEMENT_HOME_POPUP_METRICS,
+  evaluateHomePopupsForUser,
+  syncBadgeEarnedPopupsForUser,
+} from "@/server/home-popups/service";
 import { getSignedDownloadUrl, uploadObject } from "@/lib/s3";
 import { ARENA_TOP_N } from "@/server/arena/constants";
 import { getCachedQuote } from "@/server/market/cache";
@@ -838,10 +844,19 @@ async function settleOneCompetition(competitionId: string, now: Date): Promise<b
   // affect another's, and never un-settle a competition that already
   // committed.
   for (const userId of rankedUserIds) {
+    let newlyUnlockedBadges: Awaited<ReturnType<typeof evaluateBadgesForUser>> = [];
     try {
-      await evaluateBadgesForUser({ id: userId }, SYSTEM_META, { relevantMetrics: CONTEST_SETTLEMENT_METRICS });
+      newlyUnlockedBadges = await evaluateBadgesForUser({ id: userId }, SYSTEM_META, {
+        relevantMetrics: CONTEST_SETTLEMENT_METRICS,
+      });
     } catch (err) {
       logInternalError("badges.evaluate_failed", err);
+    }
+    try {
+      await evaluateHomePopupsForUser({ id: userId }, { relevantMetrics: CONTEST_SETTLEMENT_HOME_POPUP_METRICS });
+      await syncBadgeEarnedPopupsForUser(userId, newlyUnlockedBadges);
+    } catch (err) {
+      logInternalError("home_popups.evaluate_failed", err);
     }
   }
 
@@ -1759,6 +1774,14 @@ export async function joinContest(
     ip: meta.ip,
     userAgent: meta.userAgent,
   });
+  // Home popups: same best-effort/isolated reasoning as every other
+  // evaluateHomePopupsForUser call site - a popup-evaluation failure must
+  // never surface as a failed contest join.
+  try {
+    await evaluateHomePopupsForUser(user, { relevantMetrics: CONTEST_JOIN_HOME_POPUP_METRICS });
+  } catch (err) {
+    logInternalError("home_popups.evaluate_failed", err);
+  }
   return entry;
 }
 
@@ -2072,10 +2095,19 @@ async function settleOneContest(
     // already committed - one entrant at a time (rule 15), a failure for
     // one never affects another's or un-settles this contest.
     for (const r of ranked) {
+      let newlyUnlockedBadges: Awaited<ReturnType<typeof evaluateBadgesForUser>> = [];
       try {
-        await evaluateBadgesForUser({ id: r.userId }, SYSTEM_META, { relevantMetrics: CONTEST_SETTLEMENT_METRICS });
+        newlyUnlockedBadges = await evaluateBadgesForUser({ id: r.userId }, SYSTEM_META, {
+          relevantMetrics: CONTEST_SETTLEMENT_METRICS,
+        });
       } catch (err) {
         logInternalError("badges.evaluate_failed", err);
+      }
+      try {
+        await evaluateHomePopupsForUser({ id: r.userId }, { relevantMetrics: CONTEST_SETTLEMENT_HOME_POPUP_METRICS });
+        await syncBadgeEarnedPopupsForUser(r.userId, newlyUnlockedBadges);
+      } catch (err) {
+        logInternalError("home_popups.evaluate_failed", err);
       }
     }
   }

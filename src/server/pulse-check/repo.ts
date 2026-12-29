@@ -557,3 +557,22 @@ export async function countNonPracticePulseCheckCompletionsForUser(userId: strin
     );
   return row?.n ?? 0;
 }
+
+// home-popups "perfect_pulse_checks" metric - never the dead
+// all_correct_bonus_awarded column (always false post-D51), the real
+// accuracyPct value instead.
+export async function countPerfectPulseCheckCompletionsForUser(userId: string, since?: Date): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(pulseCheckAttempts)
+    .where(
+      and(
+        eq(pulseCheckAttempts.userId, userId),
+        eq(pulseCheckAttempts.status, "completed"),
+        eq(pulseCheckAttempts.isPractice, false),
+        eq(pulseCheckAttempts.accuracyPct, 100),
+        since ? gte(pulseCheckAttempts.completedAt, since) : undefined,
+      ),
+    );
+  return row?.n ?? 0;
+}
