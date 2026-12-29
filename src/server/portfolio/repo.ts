@@ -59,6 +59,21 @@ export async function sumRealizedPnlPaise(userId: string): Promise<number> {
   return toNumber(row?.total ?? 0);
 }
 
+// home-popups "booked_profit_one_sale" metric's fallback path (the daily
+// backstop sweep, which has no specific just-filled order to check directly
+// the way the real-time order-fill trigger does) - the single most
+// profitable sell fill ever, or 0 if none/all losses. Never negative: a
+// profit popup must never fire off a loss, so a negative max is clamped to
+// 0 here rather than left for the evaluator to compare against.
+export async function maxSingleSaleProfitPaise(userId: string): Promise<number> {
+  const [row] = await db
+    .select({ max: sql<string | number | null>`max(${orders.realizedPnlPaise})` })
+    .from(orders)
+    .where(and(eq(orders.userId, userId), eq(orders.side, "sell"), eq(orders.status, "filled")));
+  const max = row?.max == null ? 0 : toNumber(row.max);
+  return Math.max(max, 0);
+}
+
 // --- Equity curve (Portfolio summary's sparkline) ---
 
 export type FilledOrderForReplay = {

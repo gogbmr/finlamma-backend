@@ -112,6 +112,8 @@ import "../src/app/api/v1/me/notifications/mark-read/route";
 import "../src/app/api/v1/me/notifications/unread-count/route";
 import "../src/app/api/webhooks/revenuecat/route";
 import "../src/app/api/v1/me/entitlements/route";
+import "../src/app/api/v1/me/home-popup/route";
+import "../src/app/api/v1/me/home-popup/event/route";
 import "../src/app/api/track/route";
 
 const generator = new OpenApiGeneratorV31(registry.definitions);
@@ -120,7 +122,7 @@ const document = generator.generateDocument({
   openapi: "3.1.0",
   info: {
     title: "Finlamma API",
-    version: "2.24.0",
+    version: "2.25.0",
     description:
       "REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints.",
   },

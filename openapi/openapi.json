@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Finlamma API",
-    "version": "2.24.0",
+    "version": "2.25.0",
     "description": "REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints."
   },
   "components": {
@@ -513,19 +513,26 @@
                 "type": "boolean",
                 "example": true,
                 "description": "Off hides this learner's cheer button from every other learner's Arena view - no cheers can be sent to them while off. Never affects cheers they've already received."
+              },
+              "homePopupsEnabled": {
+                "type": "boolean",
+                "example": true,
+                "description": "Off stops every home popup - both milestone celebrations and the daily news popup - from ever being shown to this learner. Default true."
               }
             },
             "required": [
               "sound",
               "haptics",
               "dataSaver",
-              "cheersEnabled"
+              "cheersEnabled",
+              "homePopupsEnabled"
             ],
             "example": {
               "sound": true,
               "haptics": true,
               "dataSaver": false,
-              "cheersEnabled": true
+              "cheersEnabled": true,
+              "homePopupsEnabled": true
             }
           },
           "dobSet": {
@@ -683,19 +690,26 @@
                 "type": "boolean",
                 "example": true,
                 "description": "Off hides this learner's cheer button from every other learner's Arena view - no cheers can be sent to them while off. Never affects cheers they've already received."
+              },
+              "homePopupsEnabled": {
+                "type": "boolean",
+                "example": true,
+                "description": "Off stops every home popup - both milestone celebrations and the daily news popup - from ever being shown to this learner. Default true."
               }
             },
             "required": [
               "sound",
               "haptics",
               "dataSaver",
-              "cheersEnabled"
+              "cheersEnabled",
+              "homePopupsEnabled"
             ],
             "example": {
               "sound": true,
               "haptics": true,
               "dataSaver": false,
-              "cheersEnabled": true
+              "cheersEnabled": true,
+              "homePopupsEnabled": true
             }
           }
         }
@@ -1115,6 +1129,306 @@
         },
         "required": [
           "count"
+        ]
+      },
+      "DailyGoalsResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "study_minutes",
+                    "lesson_completed",
+                    "pulse_check"
+                  ],
+                  "example": "study_minutes"
+                },
+                "target": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "example": 20
+                },
+                "current": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "example": 12
+                },
+                "completed": {
+                  "type": "boolean",
+                  "example": false
+                }
+              },
+              "required": [
+                "type",
+                "target",
+                "current",
+                "completed"
+              ]
+            },
+            "description": "Only the goal types staff have turned on right now - renders however many come back, never assumes a fixed count."
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
+      "HomePopup": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Opaque token - pass back exactly as received to POST /me/home-popup/event. Not necessarily a UUID (a combined popup or the daily news popup encode extra state here).",
+            "example": "eyJraW5kIjoiaW5zdGFuY2UiLCJpZCI6Ii4uLiJ9"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "milestone",
+              "news"
+            ]
+          },
+          "position": {
+            "type": "string",
+            "enum": [
+              "top",
+              "bottom"
+            ]
+          },
+          "title": {
+            "type": "object",
+            "properties": {
+              "en": {
+                "type": "string"
+              },
+              "hi": {
+                "type": "string"
+              },
+              "hx": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "en",
+              "hi",
+              "hx"
+            ]
+          },
+          "text": {
+            "type": "object",
+            "properties": {
+              "en": {
+                "type": "string"
+              },
+              "hi": {
+                "type": "string"
+              },
+              "hx": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "en",
+              "hi",
+              "hx"
+            ]
+          },
+          "buttonLabel": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "en": {
+                "type": "string"
+              },
+              "hi": {
+                "type": "string"
+              },
+              "hx": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "en",
+              "hi",
+              "hx"
+            ]
+          },
+          "pictureUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri"
+          },
+          "buttonDestination": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "home",
+              "lessons",
+              "world_map",
+              "quiz",
+              "trade",
+              "portfolio",
+              "badges",
+              "arena_contests",
+              "pulse_check",
+              "news_feed",
+              "settings",
+              "none",
+              null
+            ]
+          },
+          "newsStoryId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Set only for a news popup - deep-link straight to this story, not the news list."
+          },
+          "params": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "count": {
+                "type": "integer",
+                "example": 10
+              },
+              "amount": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "integer",
+                    "example": 100000,
+                    "description": "In the unit named below, never converted."
+                  },
+                  "unit": {
+                    "type": "string",
+                    "enum": [
+                      "paise",
+                      "whole"
+                    ],
+                    "example": "paise"
+                  }
+                },
+                "required": [
+                  "value",
+                  "unit"
+                ]
+              },
+              "badgeName": {
+                "type": "object",
+                "properties": {
+                  "en": {
+                    "type": "string"
+                  },
+                  "hi": {
+                    "type": "string"
+                  },
+                  "hx": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "en",
+                  "hi",
+                  "hx"
+                ]
+              },
+              "badgePictureUrl": {
+                "type": "string",
+                "format": "uri"
+              }
+            }
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "position",
+          "title",
+          "text",
+          "buttonLabel",
+          "pictureUrl",
+          "buttonDestination",
+          "newsStoryId",
+          "params"
+        ]
+      },
+      "HomePopupResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/HomePopup"
+              },
+              {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
+      "RecordHomePopupEventRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The `id` field from GET /me/home-popup."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "shown",
+              "tapped",
+              "closed"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "type"
+        ]
+      },
+      "RecordHomePopupEventResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              }
+            },
+            "required": [
+              "ok"
+            ]
+          }
+        },
+        "required": [
+          "data"
         ]
       },
       "DoubtZoneThread": {
@@ -5183,52 +5497,6 @@
             "required": [
               "url"
             ]
-          }
-        },
-        "required": [
-          "data"
-        ]
-      },
-      "DailyGoalsResponse": {
-        "type": "object",
-        "properties": {
-          "data": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "type": {
-                  "type": "string",
-                  "enum": [
-                    "study_minutes",
-                    "lesson_completed",
-                    "pulse_check"
-                  ],
-                  "example": "study_minutes"
-                },
-                "target": {
-                  "type": "integer",
-                  "exclusiveMinimum": 0,
-                  "example": 20
-                },
-                "current": {
-                  "type": "integer",
-                  "minimum": 0,
-                  "example": 12
-                },
-                "completed": {
-                  "type": "boolean",
-                  "example": false
-                }
-              },
-              "required": [
-                "type",
-                "target",
-                "current",
-                "completed"
-              ]
-            },
-            "description": "Only the goal types staff have turned on right now - renders however many come back, never assumes a fixed count."
           }
         },
         "required": [
@@ -23480,6 +23748,131 @@
                   "error": {
                     "code": "UNAUTHENTICATED",
                     "message": "Sign-in required"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/home-popup": {
+      "get": {
+        "summary": "Get the next home popup to show, if any",
+        "description": "One popup (a milestone celebration, several combined into one, or the day's top news story) or null - fast, and never marks anything as shown itself (only POST /me/home-popup/event does that). Respects the learner's own popups-on/off setting and the admin-configured delivery limits (max per day, minutes between two, pending expiry, and a close-streak throttle).",
+        "tags": [
+          "Home"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The next popup to show, or null if none right now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomePopupResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "Sign-in required"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Onboarding, parental consent or legal acceptance is incomplete",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "Complete onboarding before using this feature"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/home-popup/event": {
+      "post": {
+        "summary": "Record a home popup shown/tapped/closed event",
+        "description": "Safe to call twice for the same popup and event type (the first call wins, a repeat is a silent no-op) - and only ever for the caller's OWN popup; any other id is rejected as NOT_FOUND, never distinguished from a genuinely unknown id.",
+        "tags": [
+          "Home"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordHomePopupEventRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Recorded (or already was - idempotent)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordHomePopupEventResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "UNAUTHENTICATED",
+                    "message": "Sign-in required"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such popup for this user",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "No such popup for this user"
                   }
                 },
                 "schema": {

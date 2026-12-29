@@ -24,6 +24,15 @@ vi.mock("@/server/trading/advice-language", () => ({
   findAdviceLikePhrases: (text: unknown) => mockFindAdviceLikePhrases(text),
 }));
 
+// home-popups: markNewsStoryRead's post-read evaluateHomePopupsForUser call -
+// mocked for the same "don't pull in the real db-backed module, unrelated
+// to news reads" reasoning as the other mocks in this file.
+const mockEvaluateHomePopupsForUser = vi.fn();
+vi.mock("@/server/home-popups/service", () => ({
+  NEWS_READ_HOME_POPUP_METRICS: ["news_stories_read"],
+  evaluateHomePopupsForUser: (user: unknown, opts: unknown) => mockEvaluateHomePopupsForUser(user, opts),
+}));
+
 const mockPublishQuestionRowBySystem = vi.fn();
 vi.mock("@/server/questions/repo", () => ({
   publishQuestionRowBySystem: (id: unknown) => mockPublishQuestionRowBySystem(id),

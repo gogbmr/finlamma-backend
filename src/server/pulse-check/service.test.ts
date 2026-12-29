@@ -53,6 +53,14 @@ vi.mock("@/server/badges/service", () => ({
   evaluateBadgesForUser: (user: unknown, meta: unknown, opts: unknown) => mockEvaluateBadgesForUser(user, meta, opts),
 }));
 
+const mockEvaluateHomePopupsForUser = vi.fn();
+const mockSyncBadgeEarnedPopupsForUser = vi.fn();
+vi.mock("@/server/home-popups/service", () => ({
+  PULSE_CHECK_HOME_POPUP_METRICS: ["pulse_checks_done", "perfect_pulse_checks", "xp_total"],
+  evaluateHomePopupsForUser: (user: unknown, opts: unknown) => mockEvaluateHomePopupsForUser(user, opts),
+  syncBadgeEarnedPopupsForUser: (userId: unknown, badges: unknown) => mockSyncBadgeEarnedPopupsForUser(userId, badges),
+}));
+
 const mockGetActiveUserCount = vi.fn();
 const mockGetAnswerByStep = vi.fn();
 const mockGetAttemptById = vi.fn();

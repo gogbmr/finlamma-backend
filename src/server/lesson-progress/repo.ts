@@ -130,6 +130,57 @@ export async function countCompletedLessonsForUser(userId: string): Promise<numb
   return row?.n ?? 0;
 }
 
+// home-popups "chapters_cleared" metric: a chapter (worldId, chapter) is
+// cleared once every PUBLISHED lesson in it is completed - two CTEs (total
+// published steps per chapter, this user's completed steps per chapter),
+// joined so only a chapter where completed >= total counts. A draft lesson
+// added to an already-partly-cleared chapter never retroactively un-clears
+// it for a user who'd already finished every lesson that existed at the
+// time - it simply isn't counted in `total` until it's published.
+export async function countClearedChaptersForUser(userId: string): Promise<number> {
+  const chapterTotals = db.$with("chapter_totals").as(
+    db
+      .select({
+        worldId: lessons.worldId,
+        chapter: lessons.chapter,
+        total: count().as("total"),
+      })
+      .from(lessons)
+      .where(eq(lessons.status, "published"))
+      .groupBy(lessons.worldId, lessons.chapter),
+  );
+  const chapterCompleted = db.$with("chapter_completed").as(
+    db
+      .select({
+        worldId: lessons.worldId,
+        chapter: lessons.chapter,
+        completed: count().as("completed"),
+      })
+      .from(lessonProgress)
+      .innerJoin(lessons, eq(lessons.id, lessonProgress.lessonId))
+      .where(
+        and(
+          eq(lessonProgress.userId, userId),
+          eq(lessonProgress.status, "completed"),
+          eq(lessons.status, "published"),
+        ),
+      )
+      .groupBy(lessons.worldId, lessons.chapter),
+  );
+
+  const rows = await db
+    .with(chapterTotals, chapterCompleted)
+    .select({ worldId: chapterTotals.worldId })
+    .from(chapterTotals)
+    .innerJoin(
+      chapterCompleted,
+      and(eq(chapterCompleted.worldId, chapterTotals.worldId), eq(chapterCompleted.chapter, chapterTotals.chapter)),
+    )
+    .where(gte(chapterCompleted.completed, chapterTotals.total));
+
+  return rows.length;
+}
+
 // PR-08 (Profile Overview - 7-day activity dot calendar): raw completion
 // timestamps since `since`, bucketed into IST calendar dates by the caller
 // (src/lib/ist-date.ts's istDateString) rather than in SQL - same "compute

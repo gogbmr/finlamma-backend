@@ -253,6 +253,21 @@ export async function getNewsDraftFailureCounts() {
   };
 }
 
+// home-popups daily news popup: today's (IST) single top story - featured
+// first, then most recently published. `todayStartUtc` is the caller's own
+// IST-midnight boundary (src/lib/ist-date.ts's istDateStartUtc), never
+// computed here, same "compute IST in application code" convention every
+// other IST-aware query in this codebase follows.
+export async function getTodaysTopStory(todayStartUtc: Date) {
+  const [row] = await db
+    .select()
+    .from(newsStories)
+    .where(and(eq(newsStories.status, "published"), gte(newsStories.publishedAt, todayStartUtc)))
+    .orderBy(desc(newsStories.featured), desc(newsStories.publishedAt))
+    .limit(1);
+  return row ?? null;
+}
+
 export type NewsFeedCursor = { publishedAt: string; id: string };
 
 // Learner-facing feed (NW-01..07): published only, newest first,
@@ -326,6 +341,15 @@ export async function getExistingRead(userId: string, storyId: string) {
 // a no-op (returns null from the conflict), same insert-and-
 // onConflictDoNothing shape as every other idempotent write in this
 // codebase (D26/D37/D46).
+// home-popups "news_stories_read" metric.
+export async function countNewsReadsForUser(userId: string, since?: Date): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(newsReads)
+    .where(and(eq(newsReads.userId, userId), since ? gte(newsReads.readAt, since) : undefined));
+  return row?.n ?? 0;
+}
+
 export async function insertReadIfNew(userId: string, storyId: string, dwellSeconds: number) {
   const [row] = await db
     .insert(newsReads)

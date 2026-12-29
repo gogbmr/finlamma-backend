@@ -8,6 +8,7 @@ import { badgePublishBackfillJob } from "./badge-publish-backfill";
 import { competitionSettlementJob } from "./competition-settlement";
 import { contestSettlementJob } from "./contest-settlement";
 import { devLivePriceSweepJob } from "./dev-live-price-sweep";
+import { homePopupDailyEvaluationJob } from "./home-popup-daily-evaluation";
 import { legalReapprovalEmailsJob } from "./legal-reapproval-emails";
 import { limitOrderEodCancelJob } from "./limit-order-eod-cancel";
 import { limitOrderMatchingJob } from "./limit-order-matching";
@@ -37,6 +38,7 @@ export const functions = [
   arenaLeagueSettlementJob,
   badgeDailyEvaluationJob,
   badgePublishBackfillJob,
+  homePopupDailyEvaluationJob,
   competitionSettlementJob,
   contestSettlementJob,
   newsNotificationBroadcastJob,

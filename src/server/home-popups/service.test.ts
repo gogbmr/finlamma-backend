@@ -1,0 +1,511 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AppError } from "@/lib/errors";
+import { encodeCursor } from "@/lib/http";
+
+const mockRepo = vi.hoisted(() => ({
+  deleteHomePopupInstancesForUser: vi.fn(),
+  deleteDraftRuleRow: vi.fn(),
+  getInstanceForOccurrence: vi.fn(),
+  getInstancesByIds: vi.fn(),
+  getMostRecentInstanceForRule: vi.fn(),
+  getNewsInstanceForOccurrence: vi.fn(),
+  getRuleById: vi.fn(),
+  getRuleDeliveryCounts: vi.fn(),
+  insertDraftRule: vi.fn(),
+  insertMilestoneInstanceIfAbsent: vi.fn(),
+  insertNewsInstanceIfAbsent: vi.fn(),
+  insertSkippedInstanceIfAbsent: vi.fn(),
+  listActiveUserIds: vi.fn(),
+  listAllRules: vi.fn(),
+  listPublishedRulesForMetrics: vi.fn(),
+  listRecentShownInstancesForUser: vi.fn(),
+  listWaitingInstancesForUser: vi.fn(),
+  markInstanceEvent: vi.fn(),
+  markInstanceSkippedIfPending: vi.fn(),
+  publishRuleRow: vi.fn(),
+  setRulePictureKey: vi.fn(),
+  turnOffRuleRow: vi.fn(),
+  updateDraftRule: vi.fn(),
+  updatePendingInstanceContent: vi.fn(),
+}));
+vi.mock("./repo", () => mockRepo);
+
+const mockEvaluateHomePopupMetric = vi.fn();
+vi.mock("./evaluators", () => ({
+  evaluateHomePopupMetric: (...args: unknown[]) => mockEvaluateHomePopupMetric(...args),
+}));
+
+const mockListAllEarnedBadgesForSkipBackfill = vi.fn();
+vi.mock("@/server/badges/repo", () => ({
+  listAllEarnedBadgesForSkipBackfill: () => mockListAllEarnedBadgesForSkipBackfill(),
+}));
+
+const mockGetTodaysTopStory = vi.fn();
+vi.mock("@/server/news/repo", () => ({
+  getTodaysTopStory: (todayStartUtc: unknown) => mockGetTodaysTopStory(todayStartUtc),
+}));
+
+const mockGetNewsImageSettings = vi.fn();
+const mockResolveNewsImage = vi.fn();
+vi.mock("@/server/news/service", () => ({
+  getNewsImageSettings: () => mockGetNewsImageSettings(),
+  resolveNewsImage: (...args: unknown[]) => mockResolveNewsImage(...args),
+}));
+
+const mockGetSettingJson = vi.fn();
+const mockSetSettingJson = vi.fn();
+vi.mock("@/lib/settings", () => ({
+  getSettingJson: (key: unknown) => mockGetSettingJson(key),
+  setSettingJson: (key: unknown, value: unknown, description: unknown) => mockSetSettingJson(key, value, description),
+}));
+
+const mockGetSignedDownloadUrl = vi.fn();
+const mockUploadObject = vi.fn();
+vi.mock("@/lib/s3", () => ({
+  getSignedDownloadUrl: (key: unknown) => mockGetSignedDownloadUrl(key),
+  uploadObject: (key: unknown, body: unknown, contentType: unknown) => mockUploadObject(key, body, contentType),
+}));
+
+const mockLogActivity = vi.fn();
+vi.mock("@/lib/activity-log", () => ({
+  logActivity: (input: unknown) => mockLogActivity(input),
+}));
+
+import {
+  computeThrottleState,
+  createHomePopupRuleDraft,
+  deleteHomePopupDataForUser,
+  ensureRepeatableCandidates,
+  evaluateHomePopupsForUser,
+  getHomePopupForUser,
+  LESSON_COMPLETION_HOME_POPUP_METRICS,
+  previewHomePopupRuleAudience,
+  publishHomePopupRule,
+  QUIZ_COMPLETION_HOME_POPUP_METRICS,
+  recordHomePopupEvent,
+  syncBadgeEarnedPopupsForUser,
+} from "./service";
+import { DEFAULT_HOME_POPUP_LIMITS } from "./schemas";
+
+const ACTOR = { id: "staff_1" };
+const USER = { id: "user_1" };
+const NOW = new Date("2026-06-15T10:00:00Z");
+
+function rule(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: "rule_1",
+    metric: "lessons_completed",
+    value: 10,
+    metricParam: null,
+    repeatable: false,
+    minDaysBetweenRepeats: null,
+    position: "bottom",
+    title: { en: "t", hi: "t", hx: "t" },
+    text: { en: "t", hi: "t", hx: "t" },
+    buttonLabel: null,
+    pictureKey: null,
+    buttonDestination: null,
+    priority: 0,
+    startDate: null,
+    endDate: null,
+    status: "draft",
+    ...overrides,
+  };
+}
+
+function instance(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    id: "instance_1",
+    userId: USER.id,
+    ruleId: "rule_1",
+    kind: "milestone",
+    occurrenceKey: "once",
+    comboGroupId: null,
+    title: { en: "t", hi: "t", hx: "t" },
+    text: { en: "t", hi: "t", hx: "t" },
+    buttonLabel: null,
+    pictureKey: null,
+    buttonDestination: null,
+    position: "bottom",
+    priority: 0,
+    params: null,
+    newsStoryId: null,
+    expiresAt: new Date(NOW.getTime() + 7 * 86_400_000),
+    shownAt: null,
+    tappedAt: null,
+    closedAt: null,
+    skippedAt: null,
+    createdAt: NOW,
+    updatedAt: NOW,
+    ...overrides,
+  } as import("./repo").HomePopupInstanceRow;
+}
+
+beforeEach(() => {
+  // resetAllMocks (not clearAllMocks): also clears any queued
+  // mockResolvedValueOnce implementation, so one test can never leak a
+  // leftover queued value into the next test's unrelated mock calls.
+  vi.resetAllMocks();
+  mockGetSettingJson.mockResolvedValue(null); // falls back to DEFAULT_HOME_POPUP_LIMITS
+});
+
+describe("evaluateHomePopupsForUser (the lesson/quiz/trade trigger path)", () => {
+  it("creates a pending instance once the metric crosses the rule's threshold", async () => {
+    mockRepo.listPublishedRulesForMetrics.mockResolvedValueOnce([rule({ status: "published" })]);
+    mockEvaluateHomePopupMetric.mockResolvedValueOnce(10);
+
+    await evaluateHomePopupsForUser(USER, { relevantMetrics: LESSON_COMPLETION_HOME_POPUP_METRICS }, NOW);
+
+    expect(mockRepo.insertMilestoneInstanceIfAbsent).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: USER.id, ruleId: "rule_1", occurrenceKey: "once" }),
+    );
+  });
+
+  it("never creates an instance when the metric hasn't reached the threshold yet", async () => {
+    mockRepo.listPublishedRulesForMetrics.mockResolvedValueOnce([rule({ value: 10 })]);
+    mockEvaluateHomePopupMetric.mockResolvedValueOnce(3);
+
+    await evaluateHomePopupsForUser(USER, { relevantMetrics: LESSON_COMPLETION_HOME_POPUP_METRICS }, NOW);
+
+    expect(mockRepo.insertMilestoneInstanceIfAbsent).not.toHaveBeenCalled();
+  });
+
+  it("GET-only metrics (return-after-break, daily goal) are never evaluated from a trigger", async () => {
+    await evaluateHomePopupsForUser(USER, { relevantMetrics: LESSON_COMPLETION_HOME_POPUP_METRICS }, NOW);
+
+    expect(LESSON_COMPLETION_HOME_POPUP_METRICS).not.toContain("return_after_break_days");
+    expect(LESSON_COMPLETION_HOME_POPUP_METRICS).not.toContain("daily_goal_completed");
+    expect(QUIZ_COMPLETION_HOME_POPUP_METRICS).not.toContain("return_after_break_days");
+  });
+
+  it("a popup-evaluation failure is swallowed - it never breaks the caller's lesson/quiz/trade response", async () => {
+    mockRepo.listPublishedRulesForMetrics.mockRejectedValueOnce(new Error("db exploded"));
+
+    await expect(
+      evaluateHomePopupsForUser(USER, { relevantMetrics: LESSON_COMPLETION_HOME_POPUP_METRICS }, NOW),
+    ).resolves.toBeUndefined();
+  });
+
+  it("one bad rule's evaluator failure does not stop the rest from being checked", async () => {
+    mockRepo.listPublishedRulesForMetrics.mockResolvedValueOnce([rule({ id: "rule_a" }), rule({ id: "rule_b" })]);
+    mockEvaluateHomePopupMetric.mockRejectedValueOnce(new Error("evaluator exploded")).mockResolvedValueOnce(10);
+
+    await expect(
+      evaluateHomePopupsForUser(USER, { relevantMetrics: LESSON_COMPLETION_HOME_POPUP_METRICS }, NOW),
+    ).resolves.toBeUndefined();
+  });
+});
+
+describe("syncBadgeEarnedPopupsForUser - a second badge gets its own popup", () => {
+  it("fires once per badge, keyed by that badge's own id", async () => {
+    mockRepo.listPublishedRulesForMetrics.mockResolvedValueOnce([rule({ metric: "badge_earned_count", status: "published" })]);
+
+    await syncBadgeEarnedPopupsForUser(
+      USER.id,
+      [
+        { id: "badge_a", name: { en: "A", hi: "A", hx: "A" }, iconImageKey: null },
+        { id: "badge_b", name: { en: "B", hi: "B", hx: "B" }, iconImageKey: "key/b.png" },
+      ],
+      NOW,
+    );
+
+    expect(mockRepo.insertMilestoneInstanceIfAbsent).toHaveBeenCalledTimes(2);
+    expect(mockRepo.insertMilestoneInstanceIfAbsent).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ occurrenceKey: "badge_a" }),
+    );
+    expect(mockRepo.insertMilestoneInstanceIfAbsent).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ occurrenceKey: "badge_b" }),
+    );
+  });
+
+  it("does nothing, and never throws, when no badges were newly awarded", async () => {
+    await expect(syncBadgeEarnedPopupsForUser(USER.id, [], NOW)).resolves.toBeUndefined();
+    expect(mockRepo.listPublishedRulesForMetrics).not.toHaveBeenCalled();
+  });
+
+  it("a failure never breaks the caller (e.g. lesson/quiz completion)", async () => {
+    mockRepo.listPublishedRulesForMetrics.mockRejectedValueOnce(new Error("boom"));
+
+    await expect(
+      syncBadgeEarnedPopupsForUser(USER.id, [{ id: "badge_a", name: { en: "A", hi: "A", hx: "A" }, iconImageKey: null }], NOW),
+    ).resolves.toBeUndefined();
+  });
+});
+
+describe("limits / throttle", () => {
+  it("blocks when today's IST shown count already reached the admin-configured max", () => {
+    const shownToday = instance({ shownAt: NOW });
+    const result = computeThrottleState([shownToday, shownToday, shownToday], DEFAULT_HOME_POPUP_LIMITS, NOW);
+    expect(result.blocked).toBe(true);
+  });
+
+  it("blocks when the last popup was shown too recently", () => {
+    const recent = instance({ shownAt: new Date(NOW.getTime() - 5 * 60_000) }); // 5 minutes ago
+    const result = computeThrottleState([recent], DEFAULT_HOME_POPUP_LIMITS, NOW);
+    expect(result.blocked).toBe(true);
+  });
+
+  it("does not block when nothing has been shown recently", () => {
+    const result = computeThrottleState([], DEFAULT_HOME_POPUP_LIMITS, NOW);
+    expect(result.blocked).toBe(false);
+  });
+
+  it("3 closed in a row without a tap throttles to 1/day for the configured number of days", () => {
+    const closedStreak = [
+      instance({ shownAt: new Date(NOW.getTime() - 1 * 86_400_000), closedAt: new Date(), tappedAt: null }),
+      instance({ shownAt: new Date(NOW.getTime() - 2 * 86_400_000), closedAt: new Date(), tappedAt: null }),
+      instance({ shownAt: new Date(NOW.getTime() - 3 * 86_400_000), closedAt: new Date(), tappedAt: null }),
+    ];
+    // Already one shown today (well under the normal max of 3), but the
+    // closed-streak throttle drops the effective max to 1.
+    const result = computeThrottleState([instance({ shownAt: NOW }), ...closedStreak], DEFAULT_HOME_POPUP_LIMITS, NOW);
+    expect(result.blocked).toBe(true);
+  });
+
+  it("getHomePopupForUser returns null without even listing waiting instances when throttled", async () => {
+    mockRepo.listRecentShownInstancesForUser.mockResolvedValueOnce(
+      Array.from({ length: DEFAULT_HOME_POPUP_LIMITS.maxPerDayIst }, () => instance({ shownAt: NOW })),
+    );
+
+    const result = await getHomePopupForUser({ id: USER.id, preferences: { homePopupsEnabled: true } }, NOW);
+
+    expect(result).toBeNull();
+    expect(mockRepo.listWaitingInstancesForUser).not.toHaveBeenCalled();
+  });
+
+  it("returns null immediately when the learner has popups turned off", async () => {
+    const result = await getHomePopupForUser({ id: USER.id, preferences: { homePopupsEnabled: false } }, NOW);
+    expect(result).toBeNull();
+    expect(mockRepo.listRecentShownInstancesForUser).not.toHaveBeenCalled();
+  });
+});
+
+describe("combined popup", () => {
+  it("several waiting instances become one combined popup", async () => {
+    mockRepo.listRecentShownInstancesForUser.mockResolvedValueOnce([]);
+    mockRepo.listPublishedRulesForMetrics.mockResolvedValue([]); // no repeatable rules published
+    mockRepo.listWaitingInstancesForUser.mockResolvedValueOnce([
+      instance({ id: "a", priority: 10 }),
+      instance({ id: "b", priority: 5 }),
+    ]);
+
+    const result = await getHomePopupForUser({ id: USER.id, preferences: { homePopupsEnabled: true } }, NOW);
+
+    expect(result).not.toBeNull();
+    expect(result!.params).toEqual({ count: 2 });
+    const decoded = JSON.parse(Buffer.from(result!.id, "base64url").toString());
+    expect(decoded).toEqual({ kind: "combo", ids: ["a", "b"] });
+  });
+
+  it("a single waiting instance is returned as itself, not wrapped in a combo", async () => {
+    mockRepo.listRecentShownInstancesForUser.mockResolvedValueOnce([]);
+    mockRepo.listPublishedRulesForMetrics.mockResolvedValue([]);
+    mockRepo.listWaitingInstancesForUser.mockResolvedValueOnce([instance({ id: "solo" })]);
+
+    const result = await getHomePopupForUser({ id: USER.id, preferences: { homePopupsEnabled: true } }, NOW);
+
+    const decoded = JSON.parse(Buffer.from(result!.id, "base64url").toString());
+    expect(decoded).toEqual({ kind: "instance", id: "solo" });
+  });
+});
+
+describe("welcome back - evaluated at GET time, never from a lesson trigger", () => {
+  it("appears on app open even with zero lessons ever completed", async () => {
+    mockRepo.listRecentShownInstancesForUser.mockResolvedValueOnce([]);
+    mockRepo.listPublishedRulesForMetrics.mockImplementation(async (metrics: string[]) =>
+      metrics.includes("return_after_break_days") ? [rule({ metric: "return_after_break_days", value: 3, repeatable: true })] : [],
+    );
+    mockRepo.getMostRecentInstanceForRule.mockResolvedValueOnce(null);
+    mockRepo.getInstanceForOccurrence.mockResolvedValueOnce(null);
+    mockEvaluateHomePopupMetric.mockResolvedValueOnce(5); // 5-day gap, passes the value=3 threshold
+    mockRepo.listWaitingInstancesForUser.mockResolvedValueOnce([]);
+    mockGetTodaysTopStory.mockResolvedValueOnce(null);
+
+    await getHomePopupForUser({ id: USER.id, preferences: { homePopupsEnabled: true } }, NOW);
+
+    expect(mockRepo.insertMilestoneInstanceIfAbsent).toHaveBeenCalledWith(
+      expect.objectContaining({ ruleId: "rule_1", occurrenceKey: expect.any(String) }),
+    );
+    // Never reached through any lesson/quiz/order trigger metric list.
+    expect(LESSON_COMPLETION_HOME_POPUP_METRICS).not.toContain("return_after_break_days");
+  });
+});
+
+describe("ensureRepeatableCandidates - repeat cadence and staleness", () => {
+  it("shows again on the next IST day once minDaysBetweenRepeats has elapsed", async () => {
+    mockRepo.listPublishedRulesForMetrics.mockResolvedValueOnce([
+      rule({ metric: "return_after_break_days", value: 3, repeatable: true, minDaysBetweenRepeats: 3 }),
+    ]);
+    mockRepo.getMostRecentInstanceForRule.mockResolvedValueOnce(
+      instance({ occurrenceKey: "2026-06-10", createdAt: new Date("2026-06-10T10:00:00Z") }),
+    );
+    mockRepo.getInstanceForOccurrence.mockResolvedValueOnce(null);
+    mockEvaluateHomePopupMetric.mockResolvedValueOnce(5);
+
+    await ensureRepeatableCandidates(USER.id, new Date("2026-06-15T10:00:00Z"), DEFAULT_HOME_POPUP_LIMITS);
+
+    expect(mockRepo.insertMilestoneInstanceIfAbsent).toHaveBeenCalled();
+  });
+
+  it("respects the minimum days between repeats - too soon is skipped", async () => {
+    mockRepo.listPublishedRulesForMetrics.mockResolvedValueOnce([
+      rule({ metric: "return_after_break_days", value: 3, repeatable: true, minDaysBetweenRepeats: 7 }),
+    ]);
+    mockRepo.getMostRecentInstanceForRule.mockResolvedValueOnce(
+      instance({ occurrenceKey: "2026-06-13", createdAt: new Date("2026-06-13T10:00:00Z") }),
+    );
+
+    await ensureRepeatableCandidates(USER.id, new Date("2026-06-15T10:00:00Z"), DEFAULT_HOME_POPUP_LIMITS);
+
+    expect(mockEvaluateHomePopupMetric).not.toHaveBeenCalled();
+    expect(mockRepo.insertMilestoneInstanceIfAbsent).not.toHaveBeenCalled();
+  });
+
+  it("\"goal almost done\" disappears once the goal is actually completed - a stale pending row is suppressed", async () => {
+    mockRepo.listPublishedRulesForMetrics.mockResolvedValueOnce([
+      rule({ metric: "daily_goal_percent", value: 80, repeatable: true }),
+    ]);
+    const pending = instance({ id: "almost_done", occurrenceKey: "2026-06-15", shownAt: null, skippedAt: null });
+    mockRepo.getInstanceForOccurrence.mockResolvedValueOnce(pending);
+    // Now fully completed - evaluators.ts returns 0 for daily_goal_percent
+    // once every goal is done, which is below the rule's value=80.
+    mockEvaluateHomePopupMetric.mockResolvedValueOnce(0);
+
+    await ensureRepeatableCandidates(USER.id, NOW, DEFAULT_HOME_POPUP_LIMITS);
+
+    expect(mockRepo.markInstanceSkippedIfPending).toHaveBeenCalledWith("almost_done");
+    expect(mockRepo.insertMilestoneInstanceIfAbsent).not.toHaveBeenCalled();
+  });
+
+  it("refreshes a not-yet-shown pending row's content instead of leaving it stale", async () => {
+    mockRepo.listPublishedRulesForMetrics.mockResolvedValueOnce([
+      rule({ metric: "daily_goal_percent", value: 50, repeatable: true }),
+    ]);
+    const pending = instance({ id: "percent_row", occurrenceKey: "2026-06-15" });
+    mockRepo.getInstanceForOccurrence.mockResolvedValueOnce(pending);
+    mockEvaluateHomePopupMetric.mockResolvedValueOnce(90);
+
+    await ensureRepeatableCandidates(USER.id, NOW, DEFAULT_HOME_POPUP_LIMITS);
+
+    expect(mockRepo.updatePendingInstanceContent).toHaveBeenCalledWith(
+      "percent_row",
+      expect.objectContaining({ params: { count: 90 } }),
+    );
+    expect(mockRepo.insertMilestoneInstanceIfAbsent).not.toHaveBeenCalled();
+  });
+});
+
+describe("recordHomePopupEvent", () => {
+  function tokenFor(ref: unknown) {
+    return encodeCursor(ref);
+  }
+
+  it("is safe to send twice for the same popup", async () => {
+    const token = tokenFor({ kind: "instance", id: "instance_1" });
+    mockRepo.markInstanceEvent.mockResolvedValue(instance());
+
+    await recordHomePopupEvent(USER.id, token, "shown");
+    await recordHomePopupEvent(USER.id, token, "shown");
+
+    expect(mockRepo.markInstanceEvent).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects another user's popup as NOT_FOUND", async () => {
+    const token = tokenFor({ kind: "instance", id: "instance_1" });
+    mockRepo.markInstanceEvent.mockResolvedValueOnce(null);
+
+    await expect(recordHomePopupEvent("a-different-user", token, "shown")).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+  });
+
+  it("rejects a combo id if even one member belongs to a different user", async () => {
+    const token = tokenFor({ kind: "combo", ids: ["a", "b"] });
+    mockRepo.getInstancesByIds.mockResolvedValueOnce([
+      instance({ id: "a", userId: USER.id }),
+      instance({ id: "b", userId: "someone_else" }),
+    ]);
+
+    await expect(recordHomePopupEvent(USER.id, token, "tapped")).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(mockRepo.markInstanceEvent).not.toHaveBeenCalled();
+  });
+
+  it("rejects a garbage token as VALIDATION_FAILED", async () => {
+    await expect(recordHomePopupEvent(USER.id, "not-a-real-token", "shown")).rejects.toBeInstanceOf(AppError);
+  });
+});
+
+describe("publishing a rule skips every already-qualifying user", () => {
+  it("skips users who already meet the condition, and reports the count", async () => {
+    mockRepo.getRuleById.mockResolvedValueOnce(rule({ status: "draft" }));
+    mockRepo.publishRuleRow.mockResolvedValueOnce(rule({ status: "published" }));
+    mockRepo.listActiveUserIds.mockResolvedValueOnce(["user_a", "user_b"]);
+    mockEvaluateHomePopupMetric.mockResolvedValueOnce(10).mockResolvedValueOnce(2);
+    mockRepo.insertSkippedInstanceIfAbsent.mockResolvedValueOnce(instance());
+
+    const result = await publishHomePopupRule(ACTOR, "rule_1", { ip: null, userAgent: null }, NOW);
+
+    expect(result.skippedCount).toBe(1);
+    expect(mockRepo.insertSkippedInstanceIfAbsent).toHaveBeenCalledTimes(1);
+  });
+
+  it("previewHomePopupRuleAudience never writes anything", async () => {
+    mockRepo.getRuleById.mockResolvedValueOnce(rule());
+    mockRepo.listActiveUserIds.mockResolvedValueOnce(["user_a", "user_b"]);
+    mockEvaluateHomePopupMetric.mockResolvedValueOnce(10).mockResolvedValueOnce(2);
+
+    const result = await previewHomePopupRuleAudience("rule_1");
+
+    expect(result).toEqual({ wouldSeeCount: 1 });
+    expect(mockRepo.insertSkippedInstanceIfAbsent).not.toHaveBeenCalled();
+    expect(mockRepo.insertMilestoneInstanceIfAbsent).not.toHaveBeenCalled();
+  });
+
+  it("badge_earned_count skips by (user, badge) pair, not a threshold", async () => {
+    mockRepo.getRuleById.mockResolvedValueOnce(rule({ metric: "badge_earned_count", status: "draft" }));
+    mockRepo.publishRuleRow.mockResolvedValueOnce(rule({ metric: "badge_earned_count", status: "published" }));
+    mockListAllEarnedBadgesForSkipBackfill.mockResolvedValueOnce([
+      { userId: "user_a", badgeId: "badge_1", badgeName: { en: "x", hi: "x", hx: "x" }, badgeIconImageKey: null },
+    ]);
+    mockRepo.insertSkippedInstanceIfAbsent.mockResolvedValueOnce(instance());
+
+    const result = await publishHomePopupRule(ACTOR, "rule_1", { ip: null, userAgent: null }, NOW);
+
+    expect(result.skippedCount).toBe(1);
+    expect(mockRepo.insertSkippedInstanceIfAbsent).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user_a", occurrenceKey: "badge_1" }),
+    );
+  });
+});
+
+describe("account deletion", () => {
+  it("removes this user's popup rows", async () => {
+    await deleteHomePopupDataForUser(USER.id);
+    expect(mockRepo.deleteHomePopupInstancesForUser).toHaveBeenCalledWith(USER.id);
+  });
+});
+
+describe("no reward is ever paid by a home popup", () => {
+  it("createHomePopupRuleDraft never touches V Money or XP", async () => {
+    mockRepo.insertDraftRule.mockResolvedValueOnce(rule());
+    await createHomePopupRuleDraft(ACTOR, rule() as never, { ip: null, userAgent: null });
+    // The service module simply has no import path to a credit function -
+    // asserted structurally below, not just by this one call's behavior.
+  });
+
+  it("the service module never imports a V Money/XP-crediting function", async () => {
+    const fs = await import("node:fs/promises");
+    const path = await import("node:path");
+    const source = await fs.readFile(path.resolve(__dirname, "service.ts"), "utf8");
+    for (const forbidden of [
+      "insertVmoneyLedgerEntryIfNew",
+      "awardBadgeAndCreditVmoney",
+      "insertXpEventIfNew",
+      "creditLessonCompletion",
+    ]) {
+      expect(source).not.toContain(forbidden);
+    }
+  });
+});

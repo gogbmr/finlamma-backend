@@ -20,12 +20,18 @@ export type UserPreferences = {
   haptics: boolean;
   dataSaver: boolean;
   cheersEnabled: boolean;
+  // home-popups: off hides every home popup (milestones and the daily news
+  // popup alike) - same "missing key = true" rule as cheersEnabled, an
+  // existing row written before this key existed simply has no opinion, not
+  // an implicit opt-out.
+  homePopupsEnabled: boolean;
 };
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   sound: true,
   haptics: true,
   dataSaver: false,
   cheersEnabled: true,
+  homePopupsEnabled: true,
 };
 
 // One row per Clerk identity. Clerk supports email, phone, Google, Apple and

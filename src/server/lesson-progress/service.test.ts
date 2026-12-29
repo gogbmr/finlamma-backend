@@ -77,6 +77,17 @@ vi.mock("@/server/badges/service", () => ({
   evaluateBadgesForUser: (user: unknown, meta: unknown, opts: unknown) => mockEvaluateBadgesForUser(user, meta, opts),
 }));
 
+// home-popups: same best-effort hook right after the badges one above -
+// mocked for the same "don't pull in the real db-backed module, unrelated
+// to lesson completion" reasoning.
+const mockEvaluateHomePopupsForUser = vi.fn();
+const mockSyncBadgeEarnedPopupsForUser = vi.fn();
+vi.mock("@/server/home-popups/service", () => ({
+  LESSON_COMPLETION_HOME_POPUP_METRICS: ["lessons_completed", "chapters_cleared", "worlds_cleared", "xp_total", "vmoney_earned_total", "streak_days_current"],
+  evaluateHomePopupsForUser: (user: unknown, opts: unknown) => mockEvaluateHomePopupsForUser(user, opts),
+  syncBadgeEarnedPopupsForUser: (userId: unknown, badges: unknown) => mockSyncBadgeEarnedPopupsForUser(userId, badges),
+}));
+
 const mockLogActivity = vi.fn();
 vi.mock("@/lib/activity-log", () => ({
   logActivity: (input: unknown) => mockLogActivity(input),

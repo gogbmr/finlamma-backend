@@ -1,6 +1,6 @@
 # Finlamma API — Endpoint Reference
 
-> Generated from `openapi/openapi.json` (version 2.24.0) on 2026-12-26.
+> Generated from `openapi/openapi.json` (version 2.25.0) on 2026-12-29.
 > Do not edit by hand. Regenerate with the contract script.
 
 REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints.
@@ -165,6 +165,11 @@ REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endp
 
 - `GET /api/v1/me/entitlements` — Get my entitlements and ad/subscription eligibility
 
+**Home**
+
+- `GET /api/v1/me/home-popup` — Get the next home popup to show, if any
+- `POST /api/v1/me/home-popup/event` — Record a home popup shown/tapped/closed event
+
 **Analytics**
 
 - `POST /api/track` — Homepage analytics beacon (public, anonymous)
@@ -315,7 +320,8 @@ Returns the signed-in user's own profile, including read-only onboarding/consent
       "sound": true,
       "haptics": true,
       "dataSaver": false,
-      "cheersEnabled": true
+      "cheersEnabled": true,
+      "homePopupsEnabled": true
     },
     "dobSet": true,
     "isMinor": false,
@@ -370,6 +376,7 @@ Updates language, theme, bio, state and/or sound/haptics/data-saver preferences 
 | `preferences.haptics` | boolean | yes | Haptic feedback on/off. |
 | `preferences.dataSaver` | boolean | yes | Serves lower-resolution lesson videos when on. |
 | `preferences.cheersEnabled` | boolean | yes | Off hides this learner's cheer button from every other learner's Arena view - no cheers can be sent to them while off. Never affects cheers they've already received. |
+| `preferences.homePopupsEnabled` | boolean | yes | Off stops every home popup - both milestone celebrations and the daily news popup - from ever being shown to this learner. Default true. |
 
 ```json
 {
@@ -381,7 +388,8 @@ Updates language, theme, bio, state and/or sound/haptics/data-saver preferences 
     "sound": true,
     "haptics": true,
     "dataSaver": false,
-    "cheersEnabled": true
+    "cheersEnabled": true,
+    "homePopupsEnabled": true
   }
 }
 ```
@@ -412,7 +420,8 @@ Updates language, theme, bio, state and/or sound/haptics/data-saver preferences 
       "sound": true,
       "haptics": true,
       "dataSaver": false,
-      "cheersEnabled": true
+      "cheersEnabled": true,
+      "homePopupsEnabled": true
     },
     "dobSet": true,
     "isMinor": false,
@@ -8961,6 +8970,145 @@ Returns the caller's current entitlements (e.g. ad_free), whether ads should sho
   "error": {
     "code": "UNAUTHENTICATED",
     "message": "Sign-in required"
+  }
+}
+```
+
+
+---
+
+## Home
+
+### `GET /api/v1/me/home-popup`
+
+**Get the next home popup to show, if any**
+
+One popup (a milestone celebration, several combined into one, or the day's top news story) or null - fast, and never marks anything as shown itself (only POST /me/home-popup/event does that). Respects the learner's own popups-on/off setting and the admin-configured delivery limits (max per day, minutes between two, pending expiry, and a close-streak throttle).
+
+**Auth:** bearerAuth
+
+**Responses**
+
+- **200** — The next popup to show, or null if none right now
+
+```json
+{
+  "data": {
+    "id": "eyJraW5kIjoiaW5zdGFuY2UiLCJpZCI6Ii4uLiJ9",
+    "kind": "milestone",
+    "position": "top",
+    "title": {
+      "en": "string",
+      "hi": "string",
+      "hx": "string"
+    },
+    "text": {
+      "en": "string",
+      "hi": "string",
+      "hx": "string"
+    },
+    "buttonLabel": {
+      "en": "string",
+      "hi": "string",
+      "hx": "string"
+    },
+    "pictureUrl": "https://example.com",
+    "buttonDestination": "home",
+    "newsStoryId": "00000000-0000-0000-0000-000000000000",
+    "params": {
+      "count": 10,
+      "amount": {
+        "value": 100000,
+        "unit": "paise"
+      },
+      "badgeName": {
+        "en": "string",
+        "hi": "string",
+        "hx": "string"
+      },
+      "badgePictureUrl": "https://example.com"
+    }
+  }
+}
+```
+
+- **401** — Not signed in
+
+```json
+{
+  "error": {
+    "code": "UNAUTHENTICATED",
+    "message": "Sign-in required"
+  }
+}
+```
+
+- **403** — Onboarding, parental consent or legal acceptance is incomplete
+
+```json
+{
+  "error": {
+    "code": "FORBIDDEN",
+    "message": "Complete onboarding before using this feature"
+  }
+}
+```
+
+
+---
+
+### `POST /api/v1/me/home-popup/event`
+
+**Record a home popup shown/tapped/closed event**
+
+Safe to call twice for the same popup and event type (the first call wins, a repeat is a silent no-op) - and only ever for the caller's OWN popup; any other id is rejected as NOT_FOUND, never distinguished from a genuinely unknown id.
+
+**Auth:** bearerAuth
+
+**Request body**
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | string | yes | The `id` field from GET /me/home-popup. |
+| `type` | string (shown, tapped, closed) | yes |  |
+
+```json
+{
+  "id": "string",
+  "type": "shown"
+}
+```
+
+**Responses**
+
+- **200** — Recorded (or already was - idempotent)
+
+```json
+{
+  "data": {
+    "ok": true
+  }
+}
+```
+
+- **401** — Not signed in
+
+```json
+{
+  "error": {
+    "code": "UNAUTHENTICATED",
+    "message": "Sign-in required"
+  }
+}
+```
+
+- **404** — No such popup for this user
+
+```json
+{
+  "error": {
+    "code": "NOT_FOUND",
+    "message": "No such popup for this user"
   }
 }
 ```

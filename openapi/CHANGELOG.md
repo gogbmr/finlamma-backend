@@ -2,6 +2,29 @@
 
 Plain-English record of what changed in `openapi/openapi.json`, published via `/publish-contract`.
 
+## 2026-12-29 — v2.25.0
+
+Home popups: milestone celebrations (streaks, lessons, worlds, quizzes, Pulse Checks, V Money/XP
+totals, badges, contests, trades, SIPs, booked profit) plus a once-per-day top-news popup. Minor
+bump: 2 new endpoints, no existing endpoint changed or removed. Branch `home-popups`.
+
+**`GET /api/v1/me/home-popup`** (new) - the next popup to show, or `null`. Returns an opaque
+`id` (pass it back unchanged), `kind` (`milestone`/`news`), `position` (`top`/`bottom`),
+`title`/`text`/`buttonLabel` in `{en, hi, hx}`, a `pictureUrl`, `buttonDestination` (a fixed app
+screen) and typed `params` (`count`, or `amount` as `{value, unit}` so the app draws its own
+currency symbol, or a badge's name/picture) for the `{{count}}`/`{{amount}}` placeholders a
+popup's own text may use. Several milestones waiting at once come back as one combined popup.
+Never marks anything as shown itself.
+
+**`POST /api/v1/me/home-popup/event`** (new) - records a `shown`/`tapped`/`closed` event for the
+`id` from the GET above. Safe to call twice (the first call wins); any id that isn't the caller's
+own popup is rejected as `NOT_FOUND`.
+
+**`PATCH /api/v1/me`'s `preferences` schema gains one new required field**: `homePopupsEnabled`
+(boolean, default `true`) - off stops every home popup, milestone and news alike, for that
+learner. An existing stored preferences row with no such key is read as `true` (missing = opted
+in), never as an implicit opt-out.
+
 ## 2026-12-26 — v2.24.0
 
 Admin-uploaded contest card image for Arena contests (contest-images). Minor bump: no new

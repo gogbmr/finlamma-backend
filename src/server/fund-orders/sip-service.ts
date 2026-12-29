@@ -1,10 +1,11 @@
 import { logActivity } from "@/lib/activity-log";
 import { DB_CONCURRENCY_LIMIT, runWithConcurrencyLimit } from "@/lib/concurrency-limit";
 import { AppError } from "@/lib/errors";
-import type { requestMeta } from "@/lib/http";
+import { logInternalError, type requestMeta } from "@/lib/http";
 import { istDateString } from "@/lib/ist-date";
 import { checkRateLimit, SIP_CREATE_RATE_LIMIT } from "@/lib/redis";
 import { getFundByIdInternal } from "@/server/funds/repo";
+import { evaluateHomePopupsForUser, SIP_CREATE_HOME_POPUP_METRICS } from "@/server/home-popups/service";
 import { isTradingUnlocked } from "@/server/worlds/service";
 import {
   cancelSipPlan,
@@ -132,6 +133,15 @@ export async function createSip(
     ip: meta.ip,
     userAgent: meta.userAgent,
   });
+
+  // Home popups: same best-effort/isolated reasoning as every other
+  // evaluateHomePopupsForUser call site - a popup-evaluation failure must
+  // never surface as a failed SIP setup.
+  try {
+    await evaluateHomePopupsForUser(user, { relevantMetrics: SIP_CREATE_HOME_POPUP_METRICS });
+  } catch (err) {
+    logInternalError("home_popups.evaluate_failed", err);
+  }
 
   return shapeSipPlan(plan, now, false);
 }

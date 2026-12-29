@@ -61,6 +61,14 @@ vi.mock("@/server/badges/service", () => ({
   evaluateBadgesForUser: (user: unknown, meta: unknown, opts: unknown) => mockEvaluateBadgesForUser(user, meta, opts),
 }));
 
+const mockEvaluateHomePopupsForUser = vi.fn();
+const mockSyncBadgeEarnedPopupsForUser = vi.fn();
+vi.mock("@/server/home-popups/service", () => ({
+  ORDER_FILL_HOME_POPUP_METRICS: ["trades_filled", "booked_profit_total", "booked_profit_one_sale"],
+  evaluateHomePopupsForUser: (user: unknown, opts: unknown) => mockEvaluateHomePopupsForUser(user, opts),
+  syncBadgeEarnedPopupsForUser: (userId: unknown, badges: unknown) => mockSyncBadgeEarnedPopupsForUser(userId, badges),
+}));
+
 const { placeOrder, listMyOrders, cancelMyOrder } = await import("./service");
 
 const USER = { id: "user_1" };

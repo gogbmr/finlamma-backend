@@ -231,6 +231,22 @@ export async function countCompletedQuizAttemptsForUser(userId: string, since?: 
   return row?.n ?? 0;
 }
 
+// home-popups "perfect_quizzes" metric: a 100%-accuracy completed attempt.
+export async function countPerfectQuizAttemptsForUser(userId: string, since?: Date): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(quizAttempts)
+    .where(
+      and(
+        eq(quizAttempts.userId, userId),
+        eq(quizAttempts.status, "completed"),
+        eq(quizAttempts.accuracyPct, 100),
+        since ? gte(quizAttempts.completedAt, since) : undefined,
+      ),
+    );
+  return row?.n ?? 0;
+}
+
 // badge-conditions: the worlds_cleared metric's windowed form - one row per
 // world, timestamped at the EARLIEST completed boss-quiz attempt that
 // passed (accuracyPct >= passMarkPct), filtered to worlds first cleared at
