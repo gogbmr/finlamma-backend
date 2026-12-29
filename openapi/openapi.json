@@ -1177,6 +1177,119 @@
           "data"
         ]
       },
+      "HomePopupCombinedItem": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "object",
+            "properties": {
+              "en": {
+                "type": "string"
+              },
+              "hi": {
+                "type": "string"
+              },
+              "hx": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "en",
+              "hi",
+              "hx"
+            ]
+          },
+          "text": {
+            "type": "object",
+            "properties": {
+              "en": {
+                "type": "string"
+              },
+              "hi": {
+                "type": "string"
+              },
+              "hx": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "en",
+              "hi",
+              "hx"
+            ]
+          },
+          "params": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "count": {
+                "type": "integer",
+                "example": 10
+              },
+              "amount": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "integer",
+                    "example": 100000,
+                    "description": "In the unit named below, never converted."
+                  },
+                  "unit": {
+                    "type": "string",
+                    "enum": [
+                      "paise",
+                      "whole"
+                    ],
+                    "example": "paise"
+                  }
+                },
+                "required": [
+                  "value",
+                  "unit"
+                ]
+              },
+              "badgeName": {
+                "type": "object",
+                "properties": {
+                  "en": {
+                    "type": "string"
+                  },
+                  "hi": {
+                    "type": "string"
+                  },
+                  "hx": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "en",
+                  "hi",
+                  "hx"
+                ]
+              },
+              "badgePictureUrl": {
+                "type": "string",
+                "format": "uri"
+              }
+            }
+          },
+          "pictureUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri"
+          }
+        },
+        "required": [
+          "title",
+          "text",
+          "params",
+          "pictureUrl"
+        ]
+      },
       "HomePopup": {
         "type": "object",
         "properties": {
@@ -1351,6 +1464,16 @@
                 "format": "uri"
               }
             }
+          },
+          "items": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/HomePopupCombinedItem"
+            },
+            "description": "Set only for a combined popup (several milestones waiting at once), in priority order - each item's own title/text/params/pictureUrl, so {{count}}/{{amount}}/{{badgeName}} resolve against that item's own params, never the combined popup's own params (which only ever holds the total count). At most 4 items even if more are waiting - the combined popup's own params.count always reflects the true total either way. null for a single milestone or a news popup."
           }
         },
         "required": [
@@ -1363,7 +1486,8 @@
           "pictureUrl",
           "buttonDestination",
           "newsStoryId",
-          "params"
+          "params",
+          "items"
         ]
       },
       "HomePopupResponse": {

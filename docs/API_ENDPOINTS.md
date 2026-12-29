@@ -9027,7 +9027,35 @@ One popup (a milestone celebration, several combined into one, or the day's top 
         "hx": "string"
       },
       "badgePictureUrl": "https://example.com"
-    }
+    },
+    "items": [
+      {
+        "title": {
+          "en": "string",
+          "hi": "string",
+          "hx": "string"
+        },
+        "text": {
+          "en": "string",
+          "hi": "string",
+          "hx": "string"
+        },
+        "params": {
+          "count": 10,
+          "amount": {
+            "value": null,
+            "unit": null
+          },
+          "badgeName": {
+            "en": null,
+            "hi": null,
+            "hx": null
+          },
+          "badgePictureUrl": "https://example.com"
+        },
+        "pictureUrl": "https://example.com"
+      }
+    ]
   }
 }
 ```
