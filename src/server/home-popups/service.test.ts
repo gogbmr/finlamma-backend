@@ -348,6 +348,131 @@ describe("combined popup", () => {
 
     const decoded = JSON.parse(Buffer.from(result!.id, "base64url").toString());
     expect(decoded).toEqual({ kind: "instance", id: "solo" });
+    expect(result!.items).toBeNull();
+  });
+
+  it("a news popup also returns items: null", async () => {
+    mockRepo.listRecentShownInstancesForUser.mockResolvedValueOnce([]);
+    mockRepo.listPublishedRulesForMetrics.mockResolvedValue([]);
+    mockRepo.listWaitingInstancesForUser.mockResolvedValueOnce([]);
+    mockRepo.getNewsInstanceForOccurrence.mockResolvedValueOnce(null);
+    mockGetTodaysTopStory.mockResolvedValueOnce({
+      id: "story_1",
+      content: { headline: { en: "h", hi: "h", hx: "h" }, summary: { en: "s", hi: "s", hx: "s" } },
+    });
+    mockGetNewsImageSettings.mockResolvedValueOnce({});
+    mockResolveNewsImage.mockResolvedValueOnce({ imageUrl: null });
+    mockRepo.insertNewsInstanceIfAbsent.mockResolvedValueOnce(
+      instance({ id: "news_1", kind: "news", newsStoryId: "story_1", pictureKey: null }),
+    );
+
+    const result = await getHomePopupForUser({ id: USER.id, preferences: { homePopupsEnabled: true } }, NOW);
+
+    expect(result!.kind).toBe("news");
+    expect(result!.items).toBeNull();
+  });
+});
+
+describe("combined popup - each item carries its own correctly-filled content", () => {
+  it("streak + badge + V Money combined: each item's params match ITS OWN rule, never the combo's", async () => {
+    mockRepo.listRecentShownInstancesForUser.mockResolvedValueOnce([]);
+    mockRepo.listPublishedRulesForMetrics.mockResolvedValue([]);
+    mockGetSignedDownloadUrl.mockResolvedValue("https://signed.example/badge.png");
+
+    const streakItem = instance({
+      id: "streak",
+      priority: 30,
+      title: { en: "10-day streak!", hi: "x", hx: "x" },
+      text: { en: "{{count}} days in a row of showing up.", hi: "x", hx: "x" },
+      params: { count: 10 },
+      pictureKey: null,
+    });
+    const badgeItem = instance({
+      id: "badge",
+      priority: 20,
+      title: { en: "New badge!", hi: "x", hx: "x" },
+      text: { en: "You've unlocked {{badgeName}}.", hi: "x", hx: "x" },
+      params: { badgeName: { en: "Market Rookie", hi: "x", hx: "x" }, badgePictureKey: "badges/1/icon.png" },
+      pictureKey: null,
+    });
+    const vmoneyItem = instance({
+      id: "vmoney",
+      priority: 10,
+      title: { en: "{{amount}} earned!", hi: "x", hx: "x" },
+      text: { en: "You've earned {{amount}} so far.", hi: "x", hx: "x" },
+      params: { amount: { value: 10000, unit: "paise" } },
+      pictureKey: null,
+    });
+
+    mockRepo.listWaitingInstancesForUser.mockResolvedValueOnce([streakItem, badgeItem, vmoneyItem]);
+
+    const result = await getHomePopupForUser({ id: USER.id, preferences: { homePopupsEnabled: true } }, NOW);
+
+    expect(result!.items).toHaveLength(3);
+    expect(result!.items![0]).toEqual({
+      title: streakItem.title,
+      text: streakItem.text,
+      params: { count: 10 },
+      pictureUrl: null,
+    });
+    expect(result!.items![1]).toEqual({
+      title: badgeItem.title,
+      text: badgeItem.text,
+      params: { badgeName: { en: "Market Rookie", hi: "x", hx: "x" }, badgePictureUrl: "https://signed.example/badge.png" },
+      pictureUrl: null,
+    });
+    expect(result!.items![2]).toEqual({
+      title: vmoneyItem.title,
+      text: vmoneyItem.text,
+      params: { amount: { value: 10000, unit: "paise" } },
+      pictureUrl: null,
+    });
+
+    // The combined popup's OWN title/text/button are fixed, generic copy -
+    // never built from (and never confused with) any item's own content.
+    expect(result!.title).toEqual({
+      en: "{{count}} wins today!",
+      hi: "आज {{count}} उपलब्धियां!",
+      hx: "Aaj {{count}} wins ho gaye!",
+    });
+    expect(result!.text).toEqual({
+      en: "Look what you achieved!",
+      hi: "देखिए आपने क्या-क्या हासिल किया!",
+      hx: "Dekho aapne kya-kya achieve kiya!",
+    });
+    expect(result!.buttonLabel).toEqual({ en: "Nice", hi: "बढ़िया", hx: "Mast" });
+    expect(result!.buttonDestination).toBe("none");
+    expect(result!.params).toEqual({ count: 3 });
+  });
+
+  it("no combined popup text contains an unfilled {{...}} placeholder", async () => {
+    mockRepo.listRecentShownInstancesForUser.mockResolvedValueOnce([]);
+    mockRepo.listPublishedRulesForMetrics.mockResolvedValue([]);
+    mockRepo.listWaitingInstancesForUser.mockResolvedValueOnce([
+      instance({ id: "a", priority: 2, text: { en: "{{count}} days in a row.", hi: "x", hx: "x" } }),
+      instance({ id: "b", priority: 1, text: { en: "{{amount}} earned!", hi: "x", hx: "x" } }),
+    ]);
+
+    const result = await getHomePopupForUser({ id: USER.id, preferences: { homePopupsEnabled: true } }, NOW);
+
+    for (const lang of ["en", "hi", "hx"] as const) {
+      expect(result!.text[lang]).not.toMatch(/\{\{/);
+    }
+  });
+
+  it("more than 4 waiting: at most 4 items are detailed, but the title's count and the \"mark all shown\" id cover every one of them", async () => {
+    mockRepo.listRecentShownInstancesForUser.mockResolvedValueOnce([]);
+    mockRepo.listPublishedRulesForMetrics.mockResolvedValue([]);
+    const waiting = Array.from({ length: 6 }, (_, i) => instance({ id: `item_${i}`, priority: 6 - i }));
+    mockRepo.listWaitingInstancesForUser.mockResolvedValueOnce(waiting);
+
+    const result = await getHomePopupForUser({ id: USER.id, preferences: { homePopupsEnabled: true } }, NOW);
+
+    expect(result!.items).toHaveLength(4);
+    expect(result!.params).toEqual({ count: 6 });
+
+    const decoded = JSON.parse(Buffer.from(result!.id, "base64url").toString());
+    expect(decoded.ids).toEqual(["item_0", "item_1", "item_2", "item_3", "item_4", "item_5"]);
   });
 });
 
