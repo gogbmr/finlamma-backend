@@ -2,6 +2,24 @@
 
 Plain-English record of what changed in `openapi/openapi.json`, published via `/publish-contract`.
 
+## 2026-12-29 — v2.26.0
+
+Combined home popup fix: when several milestones are waiting at once, the combined popup now
+carries each one's own correctly-filled content instead of joining raw, unfilled text. Minor
+bump: no endpoint added, changed or removed - one new field on an existing response, one new
+schema. Branch `home-popup-combined`.
+
+**`GET /api/v1/me/home-popup`'s `HomePopup` schema gains one new field**: `items` (nullable
+array of `{title, text, params, pictureUrl}`, each in the same shape as the top-level fields).
+Set only for a combined popup, in priority order - each item's own `{{count}}`/`{{amount}}`/
+`{{badgeName}}` placeholders resolve against *that item's* `params`, never the combined popup's
+own `params` (which only ever holds the total count, e.g. `{"count": 3}`). `null` for a single
+milestone or a news popup - unchanged from before. At most 4 items are included even when more
+are waiting; the combined popup's own `title`'s `{{count}}` and the id passed to `POST /me/
+home-popup/event` still cover every waiting item, not just the 4 shown. The combined popup's own
+`title`/`text`/`buttonLabel` are now fixed, generic, placeholder-free copy (previously `text` was
+a join of each item's own text, which could contain an unfilled placeholder).
+
 ## 2026-12-29 — v2.25.0
 
 Home popups: milestone celebrations (streaks, lessons, worlds, quizzes, Pulse Checks, V Money/XP

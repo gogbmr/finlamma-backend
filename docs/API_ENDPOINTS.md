@@ -1,6 +1,6 @@
 # Finlamma API — Endpoint Reference
 
-> Generated from `openapi/openapi.json` (version 2.25.0) on 2026-12-29.
+> Generated from `openapi/openapi.json` (version 2.26.0) on 2026-12-29.
 > Do not edit by hand. Regenerate with the contract script.
 
 REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints.
@@ -9027,7 +9027,35 @@ One popup (a milestone celebration, several combined into one, or the day's top 
         "hx": "string"
       },
       "badgePictureUrl": "https://example.com"
-    }
+    },
+    "items": [
+      {
+        "title": {
+          "en": "string",
+          "hi": "string",
+          "hx": "string"
+        },
+        "text": {
+          "en": "string",
+          "hi": "string",
+          "hx": "string"
+        },
+        "params": {
+          "count": 10,
+          "amount": {
+            "value": null,
+            "unit": null
+          },
+          "badgeName": {
+            "en": null,
+            "hi": null,
+            "hx": null
+          },
+          "badgePictureUrl": "https://example.com"
+        },
+        "pictureUrl": "https://example.com"
+      }
+    ]
   }
 }
 ```

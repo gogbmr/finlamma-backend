@@ -405,6 +405,13 @@ type HomePopupParamsView = {
   badgePictureUrl?: string;
 } | null;
 
+export type HomePopupCombinedItem = {
+  title: LocalizedText;
+  text: LocalizedText;
+  params: HomePopupParamsView;
+  pictureUrl: string | null;
+};
+
 export type HomePopupView = {
   id: string;
   kind: "milestone" | "news";
@@ -416,6 +423,14 @@ export type HomePopupView = {
   buttonDestination: string | null;
   newsStoryId: string | null;
   params: HomePopupParamsView;
+  // Only set for a combined popup (several milestones waiting at once) -
+  // each constituent's own title/text/params/pictureUrl, in priority
+  // order, so the app can render {{count}}/{{amount}}/{{badgeName}}
+  // correctly per item instead of against the combined popup's own single
+  // params (which only ever holds the combined COUNT, not any one
+  // constituent's real values - the bug this field exists to fix). null
+  // for a single milestone or a news popup.
+  items: HomePopupCombinedItem[] | null;
 };
 
 type HomePopupRef = { kind: "instance"; id: string } | { kind: "combo"; ids: string[] };
@@ -448,36 +463,71 @@ async function shapeInstance(instance: HomePopupInstanceRow): Promise<HomePopupV
     buttonDestination: instance.buttonDestination,
     newsStoryId: instance.newsStoryId,
     params: await shapeParams(instance.params as HomePopupParamsValue | null),
+    items: null,
   };
 }
 
+// A combined popup's own title/text/button are fixed, generic copy - never
+// built from any constituent's own text (that was the bug: concatenating
+// per-item text left every {{count}}/{{amount}}/{{badgeName}} unfilled,
+// since the combined popup's own params only ever holds the total count).
+// Each constituent's real, correctly-filled content instead travels in
+// `items` (see MAX_COMBINED_ITEMS below for the display cap).
 const COMBINED_POPUP_TITLE: LocalizedText = {
   en: "{{count}} wins today!",
-  hi: "आज {{count}} जीत!",
+  hi: "आज {{count}} उपलब्धियां!",
   hx: "Aaj {{count}} wins ho gaye!",
 };
+const COMBINED_POPUP_TEXT: LocalizedText = {
+  en: "Look what you achieved!",
+  hi: "देखिए आपने क्या-क्या हासिल किया!",
+  hx: "Dekho aapne kya-kya achieve kiya!",
+};
+const COMBINED_POPUP_BUTTON_LABEL: LocalizedText = {
+  en: "Nice",
+  hi: "बढ़िया",
+  hx: "Mast",
+};
+
+// The app only ever shows a handful of items in a combined popup's detail
+// list - founder's explicit cap. `params.count` (the {{count}} in the
+// title) always reflects EVERY waiting instance, even past this cap - see
+// shapeCombined below.
+const MAX_COMBINED_ITEMS = 4;
+
+async function shapeCombinedItem(instance: HomePopupInstanceRow): Promise<HomePopupCombinedItem> {
+  return {
+    title: instance.title,
+    text: instance.text,
+    params: await shapeParams(instance.params as HomePopupParamsValue | null),
+    pictureUrl: await resolvePictureUrl(instance),
+  };
+}
 
 // Several waiting milestones become ONE combined popup, shown together -
 // `instances` is already ordered highest-priority-first (see
-// listWaitingInstancesForUser), so the top one's picture/button lead the
-// combined card.
+// listWaitingInstancesForUser). The combo id (and so the event endpoint's
+// "mark all as shown") always covers EVERY waiting instance, never just
+// the ones actually detailed in `items` - a learner with 6 things waiting
+// sees "6 wins today!" with the top 4 detailed, and tapping/closing it
+// marks all 6 shown, not just those 4.
 async function shapeCombined(instances: HomePopupInstanceRow[]): Promise<HomePopupView> {
   const top = instances[0]!;
+  const shown = instances.slice(0, MAX_COMBINED_ITEMS);
+  // promise-all-db-concurrency-ok: shapeCombinedItem only calls getSignedDownloadUrl (S3), never a Postgres query, and is capped at MAX_COMBINED_ITEMS (4)
+  const items = await Promise.all(shown.map((instance) => shapeCombinedItem(instance)));
   return {
     id: encodeCursor({ kind: "combo", ids: instances.map((i) => i.id) } satisfies HomePopupRef),
     kind: "milestone",
     position: "bottom",
     title: COMBINED_POPUP_TITLE,
-    text: {
-      en: instances.map((i) => i.text.en).join(" "),
-      hi: instances.map((i) => i.text.hi).join(" "),
-      hx: instances.map((i) => i.text.hx).join(" "),
-    },
-    buttonLabel: top.buttonLabel,
+    text: COMBINED_POPUP_TEXT,
+    buttonLabel: COMBINED_POPUP_BUTTON_LABEL,
     pictureUrl: await resolvePictureUrl(top),
-    buttonDestination: top.buttonDestination,
+    buttonDestination: "none",
     newsStoryId: null,
     params: { count: instances.length },
+    items,
   };
 }
 

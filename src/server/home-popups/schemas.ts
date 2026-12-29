@@ -161,6 +161,16 @@ export const HomePopupParamsSchema = z
   })
   .nullable();
 
+export const HomePopupCombinedItemSchema = registry.register(
+  "HomePopupCombinedItem",
+  z.object({
+    title: LocalizedTextSchema,
+    text: LocalizedTextSchema,
+    params: HomePopupParamsSchema,
+    pictureUrl: z.url().nullable(),
+  }),
+);
+
 export const HomePopupViewSchema = registry.register(
   "HomePopup",
   z.object({
@@ -181,6 +191,15 @@ export const HomePopupViewSchema = registry.register(
       description: "Set only for a news popup - deep-link straight to this story, not the news list.",
     }),
     params: HomePopupParamsSchema,
+    items: z.array(HomePopupCombinedItemSchema).nullable().openapi({
+      description:
+        "Set only for a combined popup (several milestones waiting at once), in priority order - " +
+        "each item's own title/text/params/pictureUrl, so {{count}}/{{amount}}/{{badgeName}} resolve " +
+        "against that item's own params, never the combined popup's own params (which only ever " +
+        "holds the total count). At most 4 items even if more are waiting - the combined popup's " +
+        "own params.count always reflects the true total either way. null for a single milestone or " +
+        "a news popup.",
+    }),
   }),
 );
 
