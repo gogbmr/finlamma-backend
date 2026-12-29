@@ -4,6 +4,11 @@ import { AppError } from "@/lib/errors";
 import type { requestMeta } from "@/lib/http";
 import { logInternalError } from "@/lib/http";
 import { evaluateBadgesForUser, LESSON_COMPLETION_METRICS } from "@/server/badges/service";
+import {
+  evaluateHomePopupsForUser,
+  LESSON_COMPLETION_HOME_POPUP_METRICS,
+  syncBadgeEarnedPopupsForUser,
+} from "@/server/home-popups/service";
 import { creditLessonCompletion } from "@/server/economy/service";
 import { getPublishedLesson } from "@/server/lessons/repo";
 import { assertLessonUnlocked } from "@/server/lessons/service";
@@ -152,10 +157,21 @@ export async function completeUngradedLesson(user: { id: string }, lessonId: str
   // evaluation failure must never surface as a failed lesson-completion
   // response, and evaluateBadgesForUser is itself idempotent.
   if (credited) {
+    let newlyUnlockedBadges: Awaited<ReturnType<typeof evaluateBadgesForUser>> = [];
     try {
-      await evaluateBadgesForUser(user, meta, { relevantMetrics: LESSON_COMPLETION_METRICS });
+      newlyUnlockedBadges = await evaluateBadgesForUser(user, meta, { relevantMetrics: LESSON_COMPLETION_METRICS });
     } catch (err) {
       logInternalError("badges.evaluate_failed", err);
+    }
+    // Home popups: same best-effort/isolated reasoning as the badges call
+    // right above - a popup-evaluation failure must never surface as a
+    // failed lesson-completion response. syncBadgeEarnedPopupsForUser
+    // fires one "new badge" popup per badge just unlocked above, if any.
+    try {
+      await evaluateHomePopupsForUser(user, { relevantMetrics: LESSON_COMPLETION_HOME_POPUP_METRICS });
+      await syncBadgeEarnedPopupsForUser(user.id, newlyUnlockedBadges);
+    } catch (err) {
+      logInternalError("home_popups.evaluate_failed", err);
     }
   }
 

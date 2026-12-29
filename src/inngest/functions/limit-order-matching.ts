@@ -1,6 +1,11 @@
 import { logInternalError } from "@/lib/http";
 import { inngest } from "@/lib/inngest";
 import { evaluateBadgesForUser, ORDER_FILL_METRICS } from "@/server/badges/service";
+import {
+  evaluateHomePopupsForUser,
+  ORDER_FILL_HOME_POPUP_METRICS,
+  syncBadgeEarnedPopupsForUser,
+} from "@/server/home-popups/service";
 import { listOpenLimitOrdersWithInstrument, matchOpenLimitOrderTx } from "@/server/orders/repo";
 import { listForceDisabledUserIds } from "@/server/trading/repo";
 
@@ -69,10 +74,25 @@ export const limitOrderMatchingJob = inngest.createFunction(
       // transaction already committed the fill - best-effort, same
       // isolated reasoning as every other evaluateBadgesForUser call site.
       if (result.status === "filled") {
+        let newlyUnlockedBadges: Awaited<ReturnType<typeof evaluateBadgesForUser>> = [];
         try {
-          await evaluateBadgesForUser({ id: order.userId }, SYSTEM_META, { relevantMetrics: ORDER_FILL_METRICS });
+          newlyUnlockedBadges = await evaluateBadgesForUser({ id: order.userId }, SYSTEM_META, {
+            relevantMetrics: ORDER_FILL_METRICS,
+          });
         } catch (err) {
           logInternalError("badges.evaluate_failed", err);
+        }
+        try {
+          await evaluateHomePopupsForUser(
+            { id: order.userId },
+            {
+              relevantMetrics: ORDER_FILL_HOME_POPUP_METRICS,
+              trigger: { filledOrder: { side: result.order.side, realizedPnlPaise: result.order.realizedPnlPaise } },
+            },
+          );
+          await syncBadgeEarnedPopupsForUser(order.userId, newlyUnlockedBadges);
+        } catch (err) {
+          logInternalError("home_popups.evaluate_failed", err);
         }
       }
     }

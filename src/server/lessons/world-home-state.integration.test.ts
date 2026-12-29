@@ -31,6 +31,12 @@ vi.mock(import("@/server/economy/service"), async (importOriginal) => {
 });
 vi.mock("@/server/certificates/service", () => ({ issueCertificateIfEligible: vi.fn() }));
 vi.mock("@/server/badges/service", () => ({ evaluateBadgesForUser: vi.fn() }));
+vi.mock("@/server/home-popups/service", () => ({
+  evaluateHomePopupsForUser: vi.fn(),
+  syncBadgeEarnedPopupsForUser: vi.fn(),
+  LESSON_COMPLETION_HOME_POPUP_METRICS: [],
+  QUIZ_COMPLETION_HOME_POPUP_METRICS: [],
+}));
 vi.mock("@/server/notifications/service", () => ({ notifyUser: vi.fn() }));
 
 const { serveStep } = await import("@/server/quiz-attempts/service");

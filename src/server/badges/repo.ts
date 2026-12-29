@@ -82,6 +82,27 @@ export async function listActiveUserIds(): Promise<string[]> {
   return rows.map((r) => r.id);
 }
 
+// home-popups' badge_earned_count publish-time skip backfill: every
+// (user, badge) pair that already exists, with just enough of the badge's
+// own data to build that popup's params (name/picture) - never the full
+// badges row, and never a Promise.all over per-user queries (this is
+// already one query for every pair at once).
+type BadgeRow = typeof badges.$inferSelect;
+
+export async function listAllEarnedBadgesForSkipBackfill(): Promise<
+  { userId: string; badgeId: string; badgeName: BadgeRow["name"]; badgeIconImageKey: string | null }[]
+> {
+  return db
+    .select({
+      userId: userBadges.userId,
+      badgeId: userBadges.badgeId,
+      badgeName: badges.name,
+      badgeIconImageKey: badges.iconImageKey,
+    })
+    .from(userBadges)
+    .innerJoin(badges, eq(badges.id, userBadges.badgeId));
+}
+
 export async function listUnlockedBadgeIdsForUser(userId: string): Promise<Set<string>> {
   const rows = await db.select({ badgeId: userBadges.badgeId }).from(userBadges).where(eq(userBadges.userId, userId));
   return new Set(rows.map((r) => r.badgeId));

@@ -1,6 +1,6 @@
 # Finlamma API — Endpoint Reference
 
-> Generated from `openapi/openapi.json` (version 2.24.0) on 2026-12-26.
+> Generated from `openapi/openapi.json` (version 2.24.0) on 2026-12-29.
 > Do not edit by hand. Regenerate with the contract script.
 
 REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints.
@@ -315,7 +315,8 @@ Returns the signed-in user's own profile, including read-only onboarding/consent
       "sound": true,
       "haptics": true,
       "dataSaver": false,
-      "cheersEnabled": true
+      "cheersEnabled": true,
+      "homePopupsEnabled": true
     },
     "dobSet": true,
     "isMinor": false,
@@ -370,6 +371,7 @@ Updates language, theme, bio, state and/or sound/haptics/data-saver preferences 
 | `preferences.haptics` | boolean | yes | Haptic feedback on/off. |
 | `preferences.dataSaver` | boolean | yes | Serves lower-resolution lesson videos when on. |
 | `preferences.cheersEnabled` | boolean | yes | Off hides this learner's cheer button from every other learner's Arena view - no cheers can be sent to them while off. Never affects cheers they've already received. |
+| `preferences.homePopupsEnabled` | boolean | yes | Off stops every home popup - both milestone celebrations and the daily news popup - from ever being shown to this learner. Default true. |
 
 ```json
 {
@@ -381,7 +383,8 @@ Updates language, theme, bio, state and/or sound/haptics/data-saver preferences 
     "sound": true,
     "haptics": true,
     "dataSaver": false,
-    "cheersEnabled": true
+    "cheersEnabled": true,
+    "homePopupsEnabled": true
   }
 }
 ```
@@ -412,7 +415,8 @@ Updates language, theme, bio, state and/or sound/haptics/data-saver preferences 
       "sound": true,
       "haptics": true,
       "dataSaver": false,
-      "cheersEnabled": true
+      "cheersEnabled": true,
+      "homePopupsEnabled": true
     },
     "dobSet": true,
     "isMinor": false,

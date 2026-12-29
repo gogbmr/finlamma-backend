@@ -4,6 +4,11 @@ import { AppError } from "@/lib/errors";
 import { decodeCursor, logInternalError, type requestMeta } from "@/lib/http";
 import { checkRateLimit, TRADE_ORDER_RATE_LIMIT } from "@/lib/redis";
 import { evaluateBadgesForUser, ORDER_FILL_METRICS } from "@/server/badges/service";
+import {
+  evaluateHomePopupsForUser,
+  ORDER_FILL_HOME_POPUP_METRICS,
+  syncBadgeEarnedPopupsForUser,
+} from "@/server/home-popups/service";
 import { getInstrumentById, getInstrumentBySymbol } from "@/server/trading/repo";
 import { isTradingUnlocked } from "@/server/worlds/service";
 import { ensureFreshRelayPrice } from "./ensure-fresh-price";
@@ -213,10 +218,23 @@ export async function placeOrder(
       // as every other evaluateBadgesForUser call site, so a badge-
       // evaluation failure never surfaces as a failed order placement.
       if (result.status === "filled") {
+        let newlyUnlockedBadges: Awaited<ReturnType<typeof evaluateBadgesForUser>> = [];
         try {
-          await evaluateBadgesForUser(user, meta, { relevantMetrics: ORDER_FILL_METRICS });
+          newlyUnlockedBadges = await evaluateBadgesForUser(user, meta, { relevantMetrics: ORDER_FILL_METRICS });
         } catch (err) {
           logInternalError("badges.evaluate_failed", err);
+        }
+        // Home popups: same best-effort/isolated reasoning as the badges
+        // call right above. The filled order itself is passed through so
+        // booked_profit_one_sale can check THIS exact sale, not re-query.
+        try {
+          await evaluateHomePopupsForUser(user, {
+            relevantMetrics: ORDER_FILL_HOME_POPUP_METRICS,
+            trigger: { filledOrder: { side: result.order.side, realizedPnlPaise: result.order.realizedPnlPaise } },
+          });
+          await syncBadgeEarnedPopupsForUser(user.id, newlyUnlockedBadges);
+        } catch (err) {
+          logInternalError("home_popups.evaluate_failed", err);
         }
       }
       return shapeOrder(result.order, instrument.symbol, false);

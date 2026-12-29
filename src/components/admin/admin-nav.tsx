@@ -16,6 +16,7 @@ import {
   KeyRound,
   MessageSquareText,
   Newspaper,
+  PartyPopper,
   ScrollText,
   Settings,
   ShieldCheck,
@@ -89,6 +90,7 @@ function navGroups(v: AdminNavVisibility): { label: string; items: NavItem[] }[]
       label: "Economy",
       items: [
         { href: "/admin/badges", label: "Badges", icon: Award, visible: v.badges },
+        { href: "/admin/home-popups", label: "Home Popups", icon: PartyPopper, visible: v.homePopups },
         { href: "/admin/rewards", label: "Rewards", icon: Gift, visible: v.rewards },
         // Contests (trade_tab, the current model) is listed before the
         // legacy sandbox Competitions page - owner's explicit ask, so a new
