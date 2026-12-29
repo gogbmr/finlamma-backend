@@ -1,8 +1,11 @@
-// home-popups starter set: ~20 friendly, no-pressure milestone rules,
+// home-popups starter set: ~25 friendly, no-pressure milestone rules,
 // created as DRAFTS only (never published by this script - a staff member
 // reviews and publishes each one from /admin/home-popups). Tone rules
 // (founder's explicit spec): no pressure, no guilt, no countdown, never
-// "trade more", never investment advice.
+// "trade more", never investment advice. {{amount}}/{{count}} are typed
+// placeholders the app substitutes itself (see src/server/home-popups/
+// service.ts's buildParams) - copy here never spells out "V Money"/"VM"
+// right after one, since the app already draws the virtual-rupee symbol.
 //
 // SAFE BY DEFAULT: only writes when run with --apply, same convention as
 // scripts/oneoff/upload-world-backgrounds.ts / scripts/teardown-dev-users.ts.
@@ -20,9 +23,9 @@ import { and, eq, isNull } from "drizzle-orm";
 import { VM_TO_LEDGER_PAISE } from "../src/server/economy/schemas";
 import type { HomePopupMetric, HomePopupScreen } from "../src/server/home-popups/schemas";
 
-type LocalizedText = { en: string; hi: string; hx: string };
+export type LocalizedText = { en: string; hi: string; hx: string };
 
-type StarterRule = {
+export type StarterRule = {
   metric: HomePopupMetric;
   value: number;
   metricParam?: number;
@@ -36,12 +39,12 @@ type StarterRule = {
 
 const VM = (whole: number) => Math.round(whole * VM_TO_LEDGER_PAISE);
 
-const STARTER_RULES: StarterRule[] = [
+export const STARTER_RULES: StarterRule[] = [
   {
     metric: "streak_days_current",
     value: 3,
     buttonDestination: "home",
-    title: { en: "3-day streak!", hi: "3 दिन की लकीर!", hx: "3-din ki streak chal gayi!" },
+    title: { en: "3-day streak!", hi: "3 दिन की स्ट्रीक!", hx: "3-din ki streak chal gayi!" },
     text: {
       en: "You've shown up {{count}} days in a row. Nice and steady.",
       hi: "आप लगातार {{count}} दिनों से आ रहे हैं। बहुत बढ़िया।",
@@ -53,11 +56,11 @@ const STARTER_RULES: StarterRule[] = [
     metric: "streak_days_current",
     value: 5,
     buttonDestination: "home",
-    title: { en: "5-day streak!", hi: "5 दिन की लकीर!", hx: "5-din ki streak!" },
+    title: { en: "5-day streak!", hi: "5 दिन की स्ट्रीक!", hx: "5-din ki streak!" },
     text: {
       en: "{{count}} days in a row - you're building a real habit.",
       hi: "लगातार {{count}} दिन - आप एक असली आदत बना रहे हैं।",
-      hx: "{{count}} din lagatar - ek sachhi habit ban rahi hai.",
+      hx: "{{count}} din lagatar - ek achhi habit ban rahi hai.",
     },
     buttonLabel: { en: "Nice", hi: "बढ़िया", hx: "Mast" },
   },
@@ -65,11 +68,11 @@ const STARTER_RULES: StarterRule[] = [
     metric: "streak_days_current",
     value: 10,
     buttonDestination: "home",
-    title: { en: "10-day streak!", hi: "10 दिन की लकीर!", hx: "10-din ki streak!" },
+    title: { en: "10-day streak!", hi: "10 दिन की स्ट्रीक!", hx: "10-din ki streak!" },
     text: {
       en: "{{count}} days in a row of showing up. That adds up.",
       hi: "{{count}} दिनों से लगातार आना - यह मायने रखता है।",
-      hx: "{{count}} din se lagatar aa rahe ho - ye add up hota hai.",
+      hx: "{{count}} din se lagatar aa rahe ho. Bahut badhiya!",
     },
     buttonLabel: { en: "Keep it up", hi: "जारी रखें", hx: "Chalu rakho" },
   },
@@ -77,7 +80,7 @@ const STARTER_RULES: StarterRule[] = [
     metric: "streak_days_current",
     value: 30,
     buttonDestination: "home",
-    title: { en: "30-day streak!", hi: "30 दिन की लकीर!", hx: "30-din ki streak!" },
+    title: { en: "30-day streak!", hi: "30 दिन की स्ट्रीक!", hx: "30-din ki streak!" },
     text: {
       en: "A whole month of showing up, {{count}} days running. Well done.",
       hi: "पूरे एक महीने से, लगातार {{count}} दिन। बहुत बढ़िया।",
@@ -113,11 +116,11 @@ const STARTER_RULES: StarterRule[] = [
     metric: "worlds_cleared",
     value: 1,
     buttonDestination: "world_map",
-    title: { en: "World cleared!", hi: "वर्ल्ड पूरा!", hx: "World clear ho gayi!" },
+    title: { en: "World cleared!", hi: "वर्ल्ड पूरा!", hx: "World clear ho gaya!" },
     text: {
       en: "You've cleared your first world - every lesson and the Boss Quiz too.",
-      hi: "आपने अपनी पहली वर्ल्ड पूरी कर ली - हर पाठ और बॉस क्विज़ भी।",
-      hx: "Aapne apni pehli world clear kar li - har lesson aur Boss Quiz bhi.",
+      hi: "आपने अपना पहला वर्ल्ड पूरा कर लिया - हर पाठ और बॉस क्विज़ भी।",
+      hx: "Aapne apna pehla world clear kar liya - har lesson aur Boss Quiz bhi.",
     },
     buttonLabel: { en: "See the map", hi: "मैप देखें", hx: "Map dekho" },
   },
@@ -136,14 +139,14 @@ const STARTER_RULES: StarterRule[] = [
   {
     metric: "pulse_checks_done",
     value: 1,
-    buttonDestination: "pulse_check",
+    buttonDestination: "none",
     title: { en: "First Pulse Check done!", hi: "पहला पल्स चेक पूरा!", hx: "Pehla Pulse Check done!" },
     text: {
       en: "You just completed your first Pulse Check.",
       hi: "आपने अभी अपना पहला पल्स चेक पूरा किया।",
       hx: "Aapne abhi apna pehla Pulse Check complete kiya.",
     },
-    buttonLabel: { en: "See today's Pulse Check", hi: "आज का पल्स चेक देखें", hx: "Aaj ka Pulse Check dekho" },
+    buttonLabel: { en: "Nice", hi: "बढ़िया", hx: "Mast" },
   },
   {
     metric: "perfect_pulse_checks",
@@ -161,11 +164,11 @@ const STARTER_RULES: StarterRule[] = [
     metric: "vmoney_earned_total",
     value: VM(100),
     buttonDestination: "none",
-    title: { en: "{{amount}} V Money earned!", hi: "{{amount}} वी मनी कमाए!", hx: "{{amount}} V Money kama liye!" },
+    title: { en: "{{amount}} earned!", hi: "{{amount}} कमाए!", hx: "{{amount}} kama liye!" },
     text: {
-      en: "You've earned {{amount}} V Money so far from learning and playing.",
-      hi: "सीखते और खेलते हुए अब तक आपने {{amount}} वी मनी कमाए हैं।",
-      hx: "Seekhte aur khelte hue ab tak {{amount}} V Money kama chuke ho.",
+      en: "You've earned {{amount}} so far from learning and playing.",
+      hi: "सीखते और खेलते हुए अब तक आपने {{amount}} कमाए हैं।",
+      hx: "Seekhte aur khelte hue ab tak aap {{amount}} kama chuke ho.",
     },
     buttonLabel: { en: "Nice", hi: "बढ़िया", hx: "Mast" },
   },
@@ -173,11 +176,11 @@ const STARTER_RULES: StarterRule[] = [
     metric: "vmoney_earned_total",
     value: VM(1000),
     buttonDestination: "none",
-    title: { en: "{{amount}} V Money earned!", hi: "{{amount}} वी मनी कमाए!", hx: "{{amount}} V Money kama liye!" },
+    title: { en: "{{amount}} earned!", hi: "{{amount}} कमाए!", hx: "{{amount}} kama liye!" },
     text: {
-      en: "{{amount}} V Money earned so far. Keep learning at your own pace.",
-      hi: "अब तक {{amount}} वी मनी कमाए। अपनी गति से सीखते रहें।",
-      hx: "Ab tak {{amount}} V Money kama chuke ho. Apni speed se seekhte raho.",
+      en: "{{amount}} earned so far. Keep learning at your own pace.",
+      hi: "अब तक {{amount}} कमाए। अपनी गति से सीखते रहें।",
+      hx: "Ab tak aap {{amount}} kama chuke ho. Apni speed se seekhte raho.",
     },
     buttonLabel: { en: "Nice", hi: "बढ़िया", hx: "Mast" },
   },
@@ -185,11 +188,11 @@ const STARTER_RULES: StarterRule[] = [
     metric: "vmoney_earned_total",
     value: VM(10000),
     buttonDestination: "none",
-    title: { en: "{{amount}} V Money earned!", hi: "{{amount}} वी मनी कमाए!", hx: "{{amount}} V Money kama liye!" },
+    title: { en: "{{amount}} earned!", hi: "{{amount}} कमाए!", hx: "{{amount}} kama liye!" },
     text: {
-      en: "{{amount}} V Money earned in total - a nice milestone.",
-      hi: "कुल मिलाकर {{amount}} वी मनी कमाए - एक अच्छा पड़ाव।",
-      hx: "Total {{amount}} V Money kama liye - ek achha milestone.",
+      en: "{{amount}} earned in total - a nice milestone.",
+      hi: "कुल मिलाकर {{amount}} कमाए - एक अच्छा पड़ाव।",
+      hx: "Total aap {{amount}} kama chuke ho - ek achha milestone.",
     },
     buttonLabel: { en: "Nice", hi: "बढ़िया", hx: "Mast" },
   },
@@ -201,7 +204,7 @@ const STARTER_RULES: StarterRule[] = [
     text: {
       en: "You've earned {{count}} XP so far.",
       hi: "अब तक आपने {{count}} XP कमाए हैं।",
-      hx: "Ab tak {{count}} XP kama chuke ho.",
+      hx: "Ab tak aapne {{count}} XP kama liye hain.",
     },
     buttonLabel: { en: "Nice", hi: "बढ़िया", hx: "Mast" },
   },
@@ -213,7 +216,7 @@ const STARTER_RULES: StarterRule[] = [
     text: {
       en: "{{count}} XP earned in total. You've been putting in the time.",
       hi: "कुल मिलाकर {{count}} XP कमाए। आपने समय लगाया है।",
-      hx: "Total {{count}} XP kama liye. Tumne time diya hai.",
+      hx: "Total {{count}} XP kama liye. Aapne time diya hai.",
     },
     buttonLabel: { en: "Nice", hi: "बढ़िया", hx: "Mast" },
   },
@@ -223,9 +226,9 @@ const STARTER_RULES: StarterRule[] = [
     buttonDestination: "badges",
     title: { en: "New badge!", hi: "नया बैज!", hx: "Naya badge!" },
     text: {
-      en: "You've unlocked a new badge.",
-      hi: "आपने एक नया बैज अनलॉक किया है।",
-      hx: "Aapne ek naya badge unlock kiya hai.",
+      en: "You've unlocked {{badgeName}}.",
+      hi: "आपने {{badgeName}} अनलॉक किया है।",
+      hx: "Aapne {{badgeName}} unlock kiya hai.",
     },
     buttonLabel: { en: "See my badges", hi: "मेरे बैज देखें", hx: "Mere badges dekho" },
   },
@@ -253,9 +256,11 @@ const STARTER_RULES: StarterRule[] = [
     },
     buttonLabel: { en: "See my portfolio", hi: "मेरा पोर्टफोलियो देखें", hx: "Mera portfolio dekho" },
   },
+  // first booked profit: a single sale's own realised profit, never a
+  // cumulative milestone - booked_profit_one_sale, at least ₹1 (100 paise).
   {
-    metric: "booked_profit_total",
-    value: 1,
+    metric: "booked_profit_one_sale",
+    value: 100,
     buttonDestination: "portfolio",
     title: { en: "Booked your first profit!", hi: "पहला मुनाफ़ा बुक किया!", hx: "Pehla profit book kiya!" },
     text: {
@@ -272,9 +277,9 @@ const STARTER_RULES: StarterRule[] = [
     buttonDestination: "arena_contests",
     title: { en: "Top 10 finish!", hi: "टॉप 10 में आए!", hx: "Top 10 mein aa gaye!" },
     text: {
-      en: "You finished in the top {{count}} of a contest.",
-      hi: "आप एक प्रतियोगिता में टॉप {{count}} में रहे।",
-      hx: "Aap ek contest mein top {{count}} mein rahe.",
+      en: "You finished in the top 10 of a contest.",
+      hi: "आप एक प्रतियोगिता में टॉप 10 में रहे।",
+      hx: "Aap ek contest mein top 10 mein rahe.",
     },
     buttonLabel: { en: "See contests", hi: "प्रतियोगिताएं देखें", hx: "Contests dekho" },
   },
@@ -291,6 +296,72 @@ const STARTER_RULES: StarterRule[] = [
       hx: "Aapko phir se dekh kar accha laga. Jab bhi ready ho, wahin se shuru karo jahan chhoda tha.",
     },
     buttonLabel: { en: "Let's go", hi: "चलिए", hx: "Chalo" },
+  },
+  // today's goal, fully done - repeats, once a day.
+  {
+    metric: "daily_goal_completed",
+    value: 1,
+    repeatable: true,
+    minDaysBetweenRepeats: 1,
+    buttonDestination: "none",
+    title: { en: "Today's goal: done!", hi: "आज का लक्ष्य पूरा!", hx: "Aaj ka goal done!" },
+    text: {
+      en: "You've completed today's goal. Nice work.",
+      hi: "आपने आज का लक्ष्य पूरा कर लिया। बहुत बढ़िया।",
+      hx: "Aapne aaj ka goal complete kar liya. Bahut badhiya.",
+    },
+    buttonLabel: { en: "Nice", hi: "बढ़िया", hx: "Mast" },
+  },
+  // today's goal, at least 80% but not yet done - repeats, once a day.
+  {
+    metric: "daily_goal_percent",
+    value: 80,
+    repeatable: true,
+    minDaysBetweenRepeats: 1,
+    buttonDestination: "lessons",
+    title: { en: "Almost there!", hi: "बस थोड़ा और!", hx: "Bas thoda aur!" },
+    text: {
+      en: "You're {{count}}% of the way to today's goal.",
+      hi: "आप आज के लक्ष्य के {{count}}% तक पहुँच चुके हैं।",
+      hx: "Aap aaj ke goal ka {{count}}% kar chuke ho.",
+    },
+    buttonLabel: { en: "Finish it off", hi: "पूरा करें", hx: "Pura karo" },
+  },
+  {
+    metric: "news_stories_read",
+    value: 1,
+    buttonDestination: "news_feed",
+    title: { en: "First story read!", hi: "पहली खबर पढ़ी!", hx: "Pehli news story padhi!" },
+    text: {
+      en: "You've read your first news story.",
+      hi: "आपने अपनी पहली समाचार कहानी पढ़ी।",
+      hx: "Aapne apni pehli news story padh li.",
+    },
+    buttonLabel: { en: "Read more", hi: "और पढ़ें", hx: "Aur padho" },
+  },
+  {
+    metric: "chapters_cleared",
+    value: 1,
+    buttonDestination: "world_map",
+    title: { en: "First chapter cleared!", hi: "पहला चैप्टर पूरा!", hx: "Pehla chapter clear!" },
+    text: {
+      en: "You've cleared your first chapter.",
+      hi: "आपने अपना पहला चैप्टर पूरा कर लिया।",
+      hx: "Aapne apna pehla chapter clear kar liya.",
+    },
+    buttonLabel: { en: "See the map", hi: "मैप देखें", hx: "Map dekho" },
+  },
+  {
+    metric: "contest_joined",
+    value: 1,
+    buttonDestination: "arena_contests",
+    title: { en: "First contest joined!", hi: "पहली प्रतियोगिता जॉइन की!", hx: "Pehla contest join kiya!" },
+    text: {
+      en: "You've joined your first contest.",
+      hi: "आपने अपनी पहली प्रतियोगिता जॉइन की।",
+      hx: "Aapne apna pehla contest join kiya.",
+    },
+    buttonLabel: { en: "See contests", hi: "प्रतियोगिताएं देखें", hx: "Contests dekho" },
   },
 ];
 

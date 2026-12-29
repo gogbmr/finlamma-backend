@@ -183,7 +183,15 @@ type HomePopupParamsValue = {
 // reads naturally as "top {{count}}", not "N times".
 function buildParams(metric: HomePopupMetric, rule: Pick<HomePopupRuleRow, "value" | "metricParam">, current: number): HomePopupParamsValue | null {
   switch (metric) {
+    // The milestone the rule was set up to celebrate (e.g. "100"), never the
+    // user's live running total - a rule set at 1,000 must always say
+    // 1,000, even for a user whose real total is already 4,500. xp_total
+    // gets this for free via the `default` branch below.
     case "vmoney_earned_total":
+      return { amount: { value: rule.value, unit: "paise" } };
+    // These two are event-level, not a threshold - the amount shown IS the
+    // real thing that just happened (this exact sale's profit), never a
+    // milestone number.
     case "booked_profit_total":
     case "booked_profit_one_sale":
       return { amount: { value: current, unit: "paise" } };
