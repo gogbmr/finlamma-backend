@@ -79,6 +79,7 @@ import {
   evaluateHomePopupsForUser,
   getHomePopupForUser,
   LESSON_COMPLETION_HOME_POPUP_METRICS,
+  ORDER_FILL_HOME_POPUP_METRICS,
   previewHomePopupRuleAudience,
   publishHomePopupRule,
   QUIZ_COMPLETION_HOME_POPUP_METRICS,
@@ -193,6 +194,45 @@ describe("evaluateHomePopupsForUser (the lesson/quiz/trade trigger path)", () =>
     await expect(
       evaluateHomePopupsForUser(USER, { relevantMetrics: LESSON_COMPLETION_HOME_POPUP_METRICS }, NOW),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe("amount/count params: the milestone, not the user's current total", () => {
+  it("vmoney_earned_total shows the rule's own milestone, even when the user's real total is far higher", async () => {
+    mockRepo.listPublishedRulesForMetrics.mockResolvedValueOnce([
+      rule({ metric: "vmoney_earned_total", value: 10000 }),
+    ]);
+    mockEvaluateHomePopupMetric.mockResolvedValueOnce(999_999); // the user's real, much higher total
+
+    await evaluateHomePopupsForUser(USER, { relevantMetrics: LESSON_COMPLETION_HOME_POPUP_METRICS }, NOW);
+
+    expect(mockRepo.insertMilestoneInstanceIfAbsent).toHaveBeenCalledWith(
+      expect.objectContaining({ params: { amount: { value: 10000, unit: "paise" } } }),
+    );
+  });
+
+  it("xp_total shows the rule's own milestone the same way", async () => {
+    mockRepo.listPublishedRulesForMetrics.mockResolvedValueOnce([rule({ metric: "xp_total", value: 500 })]);
+    mockEvaluateHomePopupMetric.mockResolvedValueOnce(12_345);
+
+    await evaluateHomePopupsForUser(USER, { relevantMetrics: LESSON_COMPLETION_HOME_POPUP_METRICS }, NOW);
+
+    expect(mockRepo.insertMilestoneInstanceIfAbsent).toHaveBeenCalledWith(
+      expect.objectContaining({ params: { count: 500 } }),
+    );
+  });
+
+  it("booked_profit_one_sale shows the REAL amount that just happened, never a milestone", async () => {
+    mockRepo.listPublishedRulesForMetrics.mockResolvedValueOnce([
+      rule({ metric: "booked_profit_one_sale", value: 100 }),
+    ]);
+    mockEvaluateHomePopupMetric.mockResolvedValueOnce(4_250); // this exact sale's own profit
+
+    await evaluateHomePopupsForUser(USER, { relevantMetrics: ORDER_FILL_HOME_POPUP_METRICS }, NOW);
+
+    expect(mockRepo.insertMilestoneInstanceIfAbsent).toHaveBeenCalledWith(
+      expect.objectContaining({ params: { amount: { value: 4_250, unit: "paise" } } }),
+    );
   });
 });
 
