@@ -4,7 +4,7 @@ import { consumerClerkUserExists, deleteConsumerClerkUser } from "@/lib/auth";
 import { DB_CONCURRENCY_LIMIT, runWithConcurrencyLimit } from "@/lib/concurrency-limit";
 import { inngest } from "@/lib/inngest";
 import { logInternalError, type requestMeta } from "@/lib/http";
-import type { users } from "@/db/schema";
+import { resolveUserPreferences, type users } from "@/db/schema";
 import { deleteHomePopupDataForUser } from "@/server/home-popups/service";
 import { deleteAllPushTokensForUser } from "@/server/notifications/service";
 import { scrubDoubtZoneContentForUser } from "@/server/doubt-zone/service";
@@ -49,7 +49,11 @@ function toMeResponse(
     theme: user.theme,
     bio: user.bio,
     state: user.state,
-    preferences: user.preferences,
+    // resolveUserPreferences, never the raw jsonb - a key missing from the
+    // stored value (see src/db/schema/users.ts) must still come back as its
+    // default, so the app's Settings toggle always has a real boolean to
+    // show, never `undefined`.
+    preferences: resolveUserPreferences(user.preferences),
     dobSet: consentState.dobSet,
     isMinor: consentState.isMinor,
     parentConsentStatus: consentState.parentConsentStatus,

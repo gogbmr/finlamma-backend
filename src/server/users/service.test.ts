@@ -1,5 +1,6 @@
 import type { WebhookEvent } from "@clerk/nextjs/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { UserPreferences } from "@/db/schema";
 
 const mockUpsert = vi.fn();
 const mockAnonymize = vi.fn();
@@ -419,6 +420,32 @@ describe("getMe", () => {
     expect(mockGetMyAvatarUrl).toHaveBeenCalledTimes(1);
     expect(mockGetMyAvatarUrl).toHaveBeenCalledWith("u1");
   });
+
+  it("defaults homePopupsEnabled to true when the stored row predates that key - exactly how a real sign-up's row can look, never a 400/undefined toggle in Settings", async () => {
+    mockGetOnboardingConsentState.mockResolvedValueOnce({
+      dobSet: false,
+      isMinor: null,
+      parentConsentStatus: "not_required",
+    });
+    // Cast, not a type-narrowed literal: UserPreferences claims this key is
+    // always present, but the actual stored jsonb can predate it (see
+    // src/db/schema/users.ts's resolveUserPreferences) - this is exactly
+    // that runtime shape, not something TS would normally let you construct.
+    const staleRow = {
+      ...USER_ROW,
+      preferences: { sound: true, haptics: true, dataSaver: false, cheersEnabled: true } as UserPreferences,
+    };
+
+    const result = await getMe(staleRow);
+
+    expect(result.preferences).toEqual({
+      sound: true,
+      haptics: true,
+      dataSaver: false,
+      cheersEnabled: true,
+      homePopupsEnabled: true,
+    });
+  });
 });
 
 const META = { ip: "203.0.113.5", userAgent: "FinlammaApp/1.0" };
@@ -505,6 +532,31 @@ describe("updateMe", () => {
     expect(mockLogActivity).toHaveBeenCalledWith(
       expect.objectContaining({ metadata: { changedFields: ["preferences", "theme"] } }),
     );
+  });
+
+  it("turning off homePopupsEnabled changes no other preference", async () => {
+    const preferences = {
+      sound: true,
+      haptics: false,
+      dataSaver: true,
+      cheersEnabled: true,
+      homePopupsEnabled: false,
+    };
+    mockUpdatePrefs.mockResolvedValueOnce({ ...USER_ROW, preferences });
+    mockLogActivity.mockResolvedValueOnce(undefined);
+    mockGetOnboardingConsentState.mockResolvedValueOnce({
+      dobSet: false,
+      isMinor: null,
+      parentConsentStatus: "not_required",
+    });
+
+    const result = await updateMe(USER_ROW, { preferences }, META);
+
+    // The whole object is sent through untouched - sound/haptics/dataSaver/
+    // cheersEnabled keep their exact values, only homePopupsEnabled differs
+    // from USER_ROW's starting preferences.
+    expect(mockUpdatePrefs).toHaveBeenCalledWith("u1", { preferences });
+    expect(result.preferences).toEqual(preferences);
   });
 });
 
