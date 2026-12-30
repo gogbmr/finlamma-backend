@@ -334,7 +334,7 @@ export const STARTER_RULES: StarterRule[] = [
     title: { en: "First story read!", hi: "पहली खबर पढ़ी!", hx: "Pehli news story padhi!" },
     text: {
       en: "You've read your first news story.",
-      hi: "आपने अपनी पहली समाचार कहानी पढ़ी।",
+      hi: "आपने अपनी पहली खबर पढ़ ली।",
       hx: "Aapne apni pehli news story padh li.",
     },
     buttonLabel: { en: "Read more", hi: "और पढ़ें", hx: "Aur padho" },

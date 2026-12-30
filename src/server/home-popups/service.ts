@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { resolveUserPreferences, type UserPreferences } from "@/db/schema";
 import { logActivity } from "@/lib/activity-log";
 import { DB_CONCURRENCY_LIMIT, runWithConcurrencyLimit } from "@/lib/concurrency-limit";
 import { AppError } from "@/lib/errors";
@@ -585,10 +586,15 @@ async function maybeNewsPopup(userId: string, now: Date): Promise<HomePopupView 
 // popup and for a freshly-true repeatable candidate - never "marking it as
 // shown", which is a different thing.
 export async function getHomePopupForUser(
-  user: { id: string; preferences: { homePopupsEnabled: boolean } },
+  user: { id: string; preferences: Partial<UserPreferences> },
   now: Date = new Date(),
 ): Promise<HomePopupView | null> {
-  if (!user.preferences.homePopupsEnabled) return null;
+  // resolveUserPreferences, never a direct `user.preferences.homePopupsEnabled`
+  // read - a missing key must default to enabled (D53-style "missing = true"
+  // rule), not be treated as an implicit opt-out. See
+  // src/db/schema/users.ts's resolveUserPreferences for why the key can
+  // genuinely be missing at runtime.
+  if (!resolveUserPreferences(user.preferences).homePopupsEnabled) return null;
 
   const limits = await getHomePopupLimits();
   const recentShown = await listRecentShownInstancesForUser(user.id, 10);

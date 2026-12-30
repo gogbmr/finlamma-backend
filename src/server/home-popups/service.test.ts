@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { UserPreferences } from "@/db/schema";
 import { AppError } from "@/lib/errors";
 import { encodeCursor } from "@/lib/http";
 
@@ -91,6 +92,16 @@ import { DEFAULT_HOME_POPUP_LIMITS } from "./schemas";
 const ACTOR = { id: "staff_1" };
 const USER = { id: "user_1" };
 const NOW = new Date("2026-06-15T10:00:00Z");
+
+// Mirrors exactly how a real sign-up's row looks: `preferences` may
+// genuinely be missing a key (see src/db/schema/users.ts's
+// resolveUserPreferences), so the default here is "key absent", like a
+// brand-new account - never a hand-set `homePopupsEnabled: true`, which
+// would hide a regression where getHomePopupForUser went back to reading
+// the key directly instead of through resolveUserPreferences.
+function testUser(preferences: Partial<UserPreferences> = {}) {
+  return { id: USER.id, preferences };
+}
 
 function rule(overrides: Partial<Record<string, unknown>> = {}) {
   return {
@@ -309,14 +320,43 @@ describe("limits / throttle", () => {
       Array.from({ length: DEFAULT_HOME_POPUP_LIMITS.maxPerDayIst }, () => instance({ shownAt: NOW })),
     );
 
-    const result = await getHomePopupForUser({ id: USER.id, preferences: { homePopupsEnabled: true } }, NOW);
+    const result = await getHomePopupForUser(testUser({ homePopupsEnabled: true }), NOW);
 
     expect(result).toBeNull();
     expect(mockRepo.listWaitingInstancesForUser).not.toHaveBeenCalled();
   });
 
   it("returns null immediately when the learner has popups turned off", async () => {
-    const result = await getHomePopupForUser({ id: USER.id, preferences: { homePopupsEnabled: false } }, NOW);
+    const result = await getHomePopupForUser(testUser({ homePopupsEnabled: false }), NOW);
+    expect(result).toBeNull();
+    expect(mockRepo.listRecentShownInstancesForUser).not.toHaveBeenCalled();
+  });
+});
+
+describe("homePopupsEnabled - a missing key must default to enabled, only an explicit false opts out", () => {
+  it("missing key (exactly how a real sign-up's row looks - no preferences passed in): the popup is still returned", async () => {
+    mockRepo.listRecentShownInstancesForUser.mockResolvedValueOnce([]);
+    mockRepo.listPublishedRulesForMetrics.mockResolvedValue([]);
+    mockRepo.listWaitingInstancesForUser.mockResolvedValueOnce([instance({ id: "solo" })]);
+
+    const result = await getHomePopupForUser(testUser(), NOW);
+
+    expect(result).not.toBeNull();
+  });
+
+  it("explicit true: the popup is still returned", async () => {
+    mockRepo.listRecentShownInstancesForUser.mockResolvedValueOnce([]);
+    mockRepo.listPublishedRulesForMetrics.mockResolvedValue([]);
+    mockRepo.listWaitingInstancesForUser.mockResolvedValueOnce([instance({ id: "solo" })]);
+
+    const result = await getHomePopupForUser(testUser({ homePopupsEnabled: true }), NOW);
+
+    expect(result).not.toBeNull();
+  });
+
+  it("explicit false: returns null before even checking throttle/limits", async () => {
+    const result = await getHomePopupForUser(testUser({ homePopupsEnabled: false }), NOW);
+
     expect(result).toBeNull();
     expect(mockRepo.listRecentShownInstancesForUser).not.toHaveBeenCalled();
   });
@@ -331,7 +371,7 @@ describe("combined popup", () => {
       instance({ id: "b", priority: 5 }),
     ]);
 
-    const result = await getHomePopupForUser({ id: USER.id, preferences: { homePopupsEnabled: true } }, NOW);
+    const result = await getHomePopupForUser(testUser({ homePopupsEnabled: true }), NOW);
 
     expect(result).not.toBeNull();
     expect(result!.params).toEqual({ count: 2 });
@@ -344,7 +384,7 @@ describe("combined popup", () => {
     mockRepo.listPublishedRulesForMetrics.mockResolvedValue([]);
     mockRepo.listWaitingInstancesForUser.mockResolvedValueOnce([instance({ id: "solo" })]);
 
-    const result = await getHomePopupForUser({ id: USER.id, preferences: { homePopupsEnabled: true } }, NOW);
+    const result = await getHomePopupForUser(testUser({ homePopupsEnabled: true }), NOW);
 
     const decoded = JSON.parse(Buffer.from(result!.id, "base64url").toString());
     expect(decoded).toEqual({ kind: "instance", id: "solo" });
@@ -366,7 +406,7 @@ describe("combined popup", () => {
       instance({ id: "news_1", kind: "news", newsStoryId: "story_1", pictureKey: null }),
     );
 
-    const result = await getHomePopupForUser({ id: USER.id, preferences: { homePopupsEnabled: true } }, NOW);
+    const result = await getHomePopupForUser(testUser({ homePopupsEnabled: true }), NOW);
 
     expect(result!.kind).toBe("news");
     expect(result!.items).toBeNull();
@@ -406,7 +446,7 @@ describe("combined popup - each item carries its own correctly-filled content", 
 
     mockRepo.listWaitingInstancesForUser.mockResolvedValueOnce([streakItem, badgeItem, vmoneyItem]);
 
-    const result = await getHomePopupForUser({ id: USER.id, preferences: { homePopupsEnabled: true } }, NOW);
+    const result = await getHomePopupForUser(testUser({ homePopupsEnabled: true }), NOW);
 
     expect(result!.items).toHaveLength(3);
     expect(result!.items![0]).toEqual({
@@ -453,7 +493,7 @@ describe("combined popup - each item carries its own correctly-filled content", 
       instance({ id: "b", priority: 1, text: { en: "{{amount}} earned!", hi: "x", hx: "x" } }),
     ]);
 
-    const result = await getHomePopupForUser({ id: USER.id, preferences: { homePopupsEnabled: true } }, NOW);
+    const result = await getHomePopupForUser(testUser({ homePopupsEnabled: true }), NOW);
 
     for (const lang of ["en", "hi", "hx"] as const) {
       expect(result!.text[lang]).not.toMatch(/\{\{/);
@@ -466,7 +506,7 @@ describe("combined popup - each item carries its own correctly-filled content", 
     const waiting = Array.from({ length: 6 }, (_, i) => instance({ id: `item_${i}`, priority: 6 - i }));
     mockRepo.listWaitingInstancesForUser.mockResolvedValueOnce(waiting);
 
-    const result = await getHomePopupForUser({ id: USER.id, preferences: { homePopupsEnabled: true } }, NOW);
+    const result = await getHomePopupForUser(testUser({ homePopupsEnabled: true }), NOW);
 
     expect(result!.items).toHaveLength(4);
     expect(result!.params).toEqual({ count: 6 });
@@ -488,7 +528,7 @@ describe("welcome back - evaluated at GET time, never from a lesson trigger", ()
     mockRepo.listWaitingInstancesForUser.mockResolvedValueOnce([]);
     mockGetTodaysTopStory.mockResolvedValueOnce(null);
 
-    await getHomePopupForUser({ id: USER.id, preferences: { homePopupsEnabled: true } }, NOW);
+    await getHomePopupForUser(testUser({ homePopupsEnabled: true }), NOW);
 
     expect(mockRepo.insertMilestoneInstanceIfAbsent).toHaveBeenCalledWith(
       expect.objectContaining({ ruleId: "rule_1", occurrenceKey: expect.any(String) }),

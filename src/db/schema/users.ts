@@ -34,6 +34,21 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   homePopupsEnabled: true,
 };
 
+// The one place that turns a stored preferences jsonb value into a complete
+// UserPreferences - every reader of a specific key (home-popups' service.ts,
+// a future one) must go through this, never read the key directly off
+// `user.preferences`. This is what actually makes the "missing key = true"
+// rule in the comment above true: the column's own Postgres-level default
+// (set by whichever migration last ran ALTER COLUMN ... SET DEFAULT) can
+// lag behind this TS type after a new key is added here, so an existing OR
+// brand-new row can genuinely have a key missing at runtime despite
+// UserPreferences claiming it's always present. Spread order matters -
+// DEFAULT_USER_PREFERENCES first, so a stored explicit `false` always wins,
+// but an absent key falls through to the default.
+export function resolveUserPreferences(preferences: Partial<UserPreferences>): UserPreferences {
+  return { ...DEFAULT_USER_PREFERENCES, ...preferences };
+}
+
 // One row per Clerk identity. Clerk supports email, phone, Google, Apple and
 // username sign-in on this app - a user may have email, phone, both, or
 // (briefly, right after signup via username/OAuth with no contact info yet)
