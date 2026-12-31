@@ -500,19 +500,82 @@ describe("combined popup - each item carries its own correctly-filled content", 
     }
   });
 
-  it("more than 4 waiting: at most 4 items are detailed, but the title's count and the \"mark all shown\" id cover every one of them", async () => {
+  it("10 waiting wins: all 10 are returned, in priority order, each with its own correct title/text/params", async () => {
     mockRepo.listRecentShownInstancesForUser.mockResolvedValueOnce([]);
     mockRepo.listPublishedRulesForMetrics.mockResolvedValue([]);
-    const waiting = Array.from({ length: 6 }, (_, i) => instance({ id: `item_${i}`, priority: 6 - i }));
+    const waiting = Array.from({ length: 10 }, (_, i) =>
+      instance({
+        id: `item_${i}`,
+        priority: 10 - i,
+        title: { en: `Win ${i}`, hi: `Win ${i}`, hx: `Win ${i}` },
+        text: { en: `Text ${i}`, hi: `Text ${i}`, hx: `Text ${i}` },
+        params: { count: i },
+        pictureKey: null,
+      }),
+    );
     mockRepo.listWaitingInstancesForUser.mockResolvedValueOnce(waiting);
 
     const result = await getHomePopupForUser(testUser({ homePopupsEnabled: true }), NOW);
 
-    expect(result!.items).toHaveLength(4);
-    expect(result!.params).toEqual({ count: 6 });
+    expect(result!.items).toHaveLength(10);
+    expect(result!.params).toEqual({ count: 10 });
+    result!.items!.forEach((item, i) => {
+      expect(item.title).toEqual(waiting[i]!.title);
+      expect(item.text).toEqual(waiting[i]!.text);
+      expect(item.params).toEqual({ count: i });
+    });
 
     const decoded = JSON.parse(Buffer.from(result!.id, "base64url").toString());
-    expect(decoded.ids).toEqual(["item_0", "item_1", "item_2", "item_3", "item_4", "item_5"]);
+    expect(decoded.ids).toEqual(waiting.map((i) => i.id));
+  });
+});
+
+describe("combined popup - more than MAX_COMBINED_ITEMS (30) waiting", () => {
+  it("35 waiting: returns only the 30 highest-priority items, count = 30 (never the true total), and the combo id covers only those 30 - the other 5 stay waiting", async () => {
+    mockRepo.listRecentShownInstancesForUser.mockResolvedValueOnce([]);
+    mockRepo.listPublishedRulesForMetrics.mockResolvedValue([]);
+    const waiting = Array.from({ length: 35 }, (_, i) => instance({ id: `item_${i}`, priority: 35 - i }));
+    mockRepo.listWaitingInstancesForUser.mockResolvedValueOnce(waiting);
+
+    const result = await getHomePopupForUser(testUser({ homePopupsEnabled: true }), NOW);
+
+    expect(result!.items).toHaveLength(30);
+    expect(result!.params).toEqual({ count: 30 });
+
+    const decoded = JSON.parse(Buffer.from(result!.id, "base64url").toString());
+    expect(decoded.ids).toHaveLength(30);
+    expect(decoded.ids).toEqual(waiting.slice(0, 30).map((i) => i.id));
+    // The 5 lowest-priority instances were never sent, so their ids must
+    // never end up in the combo id either - otherwise the event endpoint
+    // could mark them shown without the app ever having received them.
+    expect(decoded.ids).not.toContain("item_30");
+    expect(decoded.ids).not.toContain("item_34");
+  });
+
+  it("the \"shown\" event marks exactly the 30 items that were sent, never the 5 left waiting", async () => {
+    mockRepo.listRecentShownInstancesForUser.mockResolvedValueOnce([]);
+    mockRepo.listPublishedRulesForMetrics.mockResolvedValue([]);
+    const waiting = Array.from({ length: 35 }, (_, i) => instance({ id: `item_${i}`, priority: 35 - i }));
+    mockRepo.listWaitingInstancesForUser.mockResolvedValueOnce(waiting);
+    const popup = await getHomePopupForUser(testUser({ homePopupsEnabled: true }), NOW);
+
+    const sent = waiting.slice(0, 30);
+    mockRepo.getInstancesByIds.mockResolvedValueOnce(sent);
+
+    await recordHomePopupEvent(USER.id, popup!.id, "shown");
+
+    expect(mockRepo.markInstanceEvent).toHaveBeenCalledTimes(30);
+    for (const item of sent) {
+      expect(mockRepo.markInstanceEvent).toHaveBeenCalledWith(item.id, USER.id, "shown", expect.any(String));
+    }
+    for (const leftWaiting of waiting.slice(30)) {
+      expect(mockRepo.markInstanceEvent).not.toHaveBeenCalledWith(
+        leftWaiting.id,
+        USER.id,
+        "shown",
+        expect.anything(),
+      );
+    }
   });
 });
 

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Finlamma API",
-    "version": "2.26.0",
+    "version": "2.27.0",
     "description": "REST API for the Finlamma mobile app (/api/v1) and the internal admin/relay endpoints."
   },
   "components": {
@@ -1473,7 +1473,7 @@
             "items": {
               "$ref": "#/components/schemas/HomePopupCombinedItem"
             },
-            "description": "Set only for a combined popup (several milestones waiting at once), in priority order - each item's own title/text/params/pictureUrl, so {{count}}/{{amount}}/{{badgeName}} resolve against that item's own params, never the combined popup's own params (which only ever holds the total count). At most 4 items even if more are waiting - the combined popup's own params.count always reflects the true total either way. null for a single milestone or a news popup."
+            "description": "Set only for a combined popup (several milestones waiting at once), in priority order - each item's own title/text/params/pictureUrl, so {{count}}/{{amount}}/{{badgeName}} resolve against that item's own params, never the combined popup's own params (which only ever holds the total count). At most 30 items - if more than 30 are waiting, only the 30 highest-priority ones are sent, and the combined popup's own params.count reflects that same sent count, never the true total; whatever didn't fit stays waiting and appears in a later popup. null for a single milestone or a news popup."
           }
         },
         "required": [
