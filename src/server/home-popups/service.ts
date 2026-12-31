@@ -490,11 +490,16 @@ const COMBINED_POPUP_BUTTON_LABEL: LocalizedText = {
   hx: "Mast",
 };
 
-// The app only ever shows a handful of items in a combined popup's detail
-// list - founder's explicit cap. `params.count` (the {{count}} in the
-// title) always reflects EVERY waiting instance, even past this cap - see
-// shapeCombined below.
-const MAX_COMBINED_ITEMS = 4;
+// Founder-raised cap (was 4) on how many waiting milestones one combined
+// popup can detail at once. When more than this are waiting, only the
+// highest-priority MAX_COMBINED_ITEMS are ever sent - see shapeCombined
+// below, which also caps `params.count` and the combo id's own ids to
+// exactly this same slice, never the full waiting set. Nothing may ever be
+// marked shown (via the event endpoint, keyed off the combo id) without
+// having actually been sent to the app - any instance beyond this cap stays
+// waiting, untouched, and surfaces in a later popup once the sent ones are
+// shown/closed.
+const MAX_COMBINED_ITEMS = 30;
 
 async function shapeCombinedItem(instance: HomePopupInstanceRow): Promise<HomePopupCombinedItem> {
   return {
@@ -507,18 +512,20 @@ async function shapeCombinedItem(instance: HomePopupInstanceRow): Promise<HomePo
 
 // Several waiting milestones become ONE combined popup, shown together -
 // `instances` is already ordered highest-priority-first (see
-// listWaitingInstancesForUser). The combo id (and so the event endpoint's
-// "mark all as shown") always covers EVERY waiting instance, never just
-// the ones actually detailed in `items` - a learner with 6 things waiting
-// sees "6 wins today!" with the top 4 detailed, and tapping/closing it
-// marks all 6 shown, not just those 4.
+// listWaitingInstancesForUser). `sent` is the single source of truth for
+// everything this popup can ever cause to be marked shown: the combo id,
+// `items`, AND `params.count` are all built from this exact same slice, so
+// a learner with more than MAX_COMBINED_ITEMS waiting sees "N wins today!"
+// (N = however many were actually sent, never the true total) with every
+// one of them detailed, and tapping/closing it marks exactly those N shown
+// - the rest are left waiting for a subsequent GET to pick up.
 async function shapeCombined(instances: HomePopupInstanceRow[]): Promise<HomePopupView> {
-  const top = instances[0]!;
-  const shown = instances.slice(0, MAX_COMBINED_ITEMS);
-  // promise-all-db-concurrency-ok: shapeCombinedItem only calls getSignedDownloadUrl (S3), never a Postgres query, and is capped at MAX_COMBINED_ITEMS (4)
-  const items = await Promise.all(shown.map((instance) => shapeCombinedItem(instance)));
+  const sent = instances.slice(0, MAX_COMBINED_ITEMS);
+  const top = sent[0]!;
+  // promise-all-db-concurrency-ok: shapeCombinedItem only calls getSignedDownloadUrl (S3 presign, purely local - no network/DB round trip) and every field it reads (title/text/params/pictureKey) is already denormalized onto the instance row, never a fresh lookup; capped at MAX_COMBINED_ITEMS (30)
+  const items = await Promise.all(sent.map((instance) => shapeCombinedItem(instance)));
   return {
-    id: encodeCursor({ kind: "combo", ids: instances.map((i) => i.id) } satisfies HomePopupRef),
+    id: encodeCursor({ kind: "combo", ids: sent.map((i) => i.id) } satisfies HomePopupRef),
     kind: "milestone",
     position: "bottom",
     title: COMBINED_POPUP_TITLE,
@@ -527,7 +534,7 @@ async function shapeCombined(instances: HomePopupInstanceRow[]): Promise<HomePop
     pictureUrl: await resolvePictureUrl(top),
     buttonDestination: "none",
     newsStoryId: null,
-    params: { count: instances.length },
+    params: { count: sent.length },
     items,
   };
 }
