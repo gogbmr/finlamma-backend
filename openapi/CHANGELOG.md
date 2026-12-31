@@ -2,6 +2,22 @@
 
 Plain-English record of what changed in `openapi/openapi.json`, published via `/publish-contract`.
 
+## 2026-12-31 — v2.27.0
+
+Combined home popup: raised the cap on how many waiting wins can be detailed in one combined
+popup from 4 to 30, and fixed a bug along the way. Minor bump: no endpoint added, changed or
+removed, no field type changed - only `HomePopup.items`'s description text and real behavior.
+Branch `fix/home-popup-all-items`.
+
+**`GET /api/v1/me/home-popup`'s `HomePopup.items`** is now capped at 30 items instead of 4 (same
+shape, same fields - just more of them when that many are waiting). The real fix: previously, if
+MORE than the cap was waiting, the combined popup's own `title`'s `{{count}}` and the `id` passed
+to `POST /me/home-popup/event` still covered EVERY waiting item, not just the ones shown in
+`items` - so an item never detailed to the app could still be marked `shown`. Now `count` and the
+`id` both cover exactly the items actually sent (capped at 30), never the true total past that -
+whatever didn't fit stays waiting and appears in a later popup once the sent ones are shown/
+closed. Below the cap, nothing changes: `count` still equals the true total, same as before.
+
 ## 2026-12-29 — v2.26.0
 
 Combined home popup fix: when several milestones are waiting at once, the combined popup now
