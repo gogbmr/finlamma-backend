@@ -19,7 +19,10 @@ function AlertDialogContent({
   const container = useAdminPortalContainer();
   return (
     <AlertDialogPrimitive.Portal container={container ?? undefined}>
-      <AlertDialogPrimitive.Overlay className="fixed inset-0 z-50 bg-foreground/40 backdrop-blur-[1px]" />
+      {/* Step 1D Part C #4: 1px read as barely-there - bumped to a clearly
+          visible blur (the one deliberately blurred surface in the whole
+          admin, docs/admin-design-system.md). */}
+      <AlertDialogPrimitive.Overlay className="fixed inset-0 z-50 bg-foreground/40 backdrop-blur-md" />
       <AlertDialogPrimitive.Content
         className={cn(
           "fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-popover p-6 shadow-lg",

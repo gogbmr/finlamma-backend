@@ -1,11 +1,10 @@
 "use client";
 
 import { type ColumnDef, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
-import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, ChevronsUpDown, ChevronUp, ChevronDown, Search } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, type ReactNode, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { type ChangeEvent, type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import {
   Table,
@@ -189,7 +188,19 @@ export function DataTableSortHeader({
       className="-my-1.5 inline-flex items-center gap-1 py-1.5 hover:text-foreground"
     >
       {label}
-      {active && <span aria-hidden>{state.dir === "asc" ? "▲" : "▼"}</span>}
+      {/* Always shown, not just on the active column (step 1D Part B #5) -
+          a neutral up/down glyph signals "this column is sortable" on every
+          one of them, swapping to a single directional chevron once it's
+          the active sort. */}
+      {active ? (
+        state.dir === "asc" ? (
+          <ChevronUp className="h-3.5 w-3.5" aria-hidden />
+        ) : (
+          <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+        )
+      ) : (
+        <ChevronsUpDown className="h-3.5 w-3.5 opacity-50" aria-hidden />
+      )}
     </Link>
   );
 }
@@ -199,6 +210,13 @@ export function DataTableSortHeader({
 // submits via router.push through the same href-merge logic everything else
 // uses, rather than a native form GET (which would still work, but as a
 // full page reload instead of a client-side transition).
+// Live search (step 1D Part B #5): types straight into the URL after a
+// short pause, with no separate Search button to click - pressing Enter
+// still jumps immediately (the native <form> submit), for anyone who
+// doesn't want to wait out the debounce. The 400ms delay is a compromise
+// between "too many history entries while typing" and "feels laggy"; an
+// unmount/retype mid-delay clears the previous timer so only the latest
+// value ever navigates.
 export function DataTableSearchForm({
   pathname,
   state,
@@ -212,29 +230,56 @@ export function DataTableSearchForm({
 }) {
   const router = useRouter();
   const [value, setValue] = useState(state.q);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // state.q only changes from OUTSIDE (a different filter control resetting
+  // the URL, the Clear link, browser back/forward) - keeps this input in
+  // sync with the URL in those cases without fighting the user's own typing.
+  // Adjusted during render with plain useState (React's own documented
+  // pattern for "derived state that resets when a prop changes" -
+  // react.dev/learn/you-might-not-need-an-effect), not inside a useEffect
+  // (the react-hooks/set-state-in-effect error theme-toggle.tsx and
+  // admin-logo.tsx hit in step 1C) and not via a ref read during render
+  // (this project's React Compiler flags that too, react-hooks/refs - a
+  // ref is never meant to participate in render output at all).
+  const [prevQ, setPrevQ] = useState(state.q);
+  if (prevQ !== state.q) {
+    setPrevQ(state.q);
+    setValue(state.q);
+  }
+
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
+  }, []);
+
+  function navigate(q: string) {
+    router.push(buildAdminListHref(pathname, state, { q }, extraParams));
+  }
+
+  function onChange(e: ChangeEvent<HTMLInputElement>) {
+    const next = e.target.value;
+    setValue(next);
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => navigate(next), 400);
+  }
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
-    router.push(buildAdminListHref(pathname, state, { q: value }, extraParams));
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    navigate(value);
   }
 
   return (
     <form onSubmit={onSubmit} className="flex flex-wrap items-center gap-2">
       <div className="relative w-full sm:w-56">
         <Search
-          className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
+          className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-admin-muted-text"
           aria-hidden
         />
-        <Input
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          placeholder={placeholder}
-          className="w-full pl-8"
-        />
+        <Input value={value} onChange={onChange} placeholder={placeholder} className="w-full pl-8" />
       </div>
-      <Button type="submit" variant="outline" size="sm">
-        Search
-      </Button>
       {state.q && (
         <Link
           href={buildAdminListHref(pathname, state, { q: "" }, extraParams)}

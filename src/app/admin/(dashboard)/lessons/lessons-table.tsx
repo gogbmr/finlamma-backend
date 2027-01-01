@@ -238,13 +238,11 @@ export function LessonsTable({
             extraParams={extraParams}
           />
         ),
-        cell: ({ row }) => (
-          <StatusBadge status={row.original.status}>{row.original.status}</StatusBadge>
-        ),
+        cell: ({ row }) => <StatusBadge status={row.original.status} />,
       },
       {
         id: "actions",
-        header: () => <span className="sr-only">Actions</span>,
+        header: () => <span className="block text-right">Actions</span>,
         cell: ({ row }) => (
           // Row click navigates to View (below) - stop propagation here so
           // these icon buttons (and the Link navigations inside View/Edit)

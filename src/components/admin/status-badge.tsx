@@ -22,13 +22,36 @@ const STATUS_VARIANT = {
 
 export type KnownStatus = keyof typeof STATUS_VARIANT;
 
+// Plain-English labels for the statuses this admin actually shows to staff
+// (step 1D Part C #1 - "Published"/"Draft" etc., never the raw lowercase
+// DB enum value). Exported so every call site uses the same wording
+// through this one shared map, rather than each page writing its own.
+export const STATUS_LABELS: Record<string, string> = {
+  draft: "Draft",
+  published: "Published",
+  in_progress: "In progress",
+  completed: "Completed",
+  active: "Active",
+  consented: "Consented",
+  pending: "Pending",
+  withdrawn: "Withdrawn",
+  refused: "Refused",
+  declined: "Declined",
+  inactive: "Inactive",
+};
+
 export function StatusBadge({
   status,
   children,
 }: {
   status: KnownStatus | (string & {});
-  children: React.ReactNode;
+  // Optional (step 1D): omit it to get the plain-English STATUS_LABELS
+  // wording automatically. Existing callers built before step 1D still
+  // pass the raw status as children explicitly - left as-is outside
+  // Lessons, since that wording choice is each page's own, not part of
+  // this step's scope.
+  children?: React.ReactNode;
 }) {
   const variant = (STATUS_VARIANT as Record<string, (typeof STATUS_VARIANT)[KnownStatus]>)[status] ?? "muted";
-  return <Badge variant={variant}>{children}</Badge>;
+  return <Badge variant={variant}>{children ?? STATUS_LABELS[status] ?? status}</Badge>;
 }

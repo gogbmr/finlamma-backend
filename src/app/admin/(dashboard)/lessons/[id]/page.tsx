@@ -3,10 +3,11 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Forbidden } from "@/components/admin/forbidden";
 import { PageHeader } from "@/components/admin/page-header";
-import { AdminGlassBackground, glassPanel } from "@/components/admin/glass";
+import { AdminGlassBackground } from "@/components/admin/glass";
 import { Button } from "@/components/ui/button";
 import { getStaffMember } from "@/lib/auth";
 import { getPermissionKeysForRole } from "@/server/staff/repo";
+import { countAnyLearnerProgressForLesson } from "@/server/lesson-progress/repo";
 import { extractQuestionIds } from "@/server/lessons/service";
 import { getQuestionEditorData } from "@/server/questions/service";
 import { getMentorEditorData } from "@/server/mentors/service";
@@ -83,34 +84,46 @@ export default async function LessonViewPage({ params }: { params: Promise<{ id:
     }
   }
 
+  // Only matters for a draft lesson (a published one is blocked by the
+  // unpublish-first rule regardless - see deleteLesson's own check order,
+  // src/server/lessons/service.ts), but cheap enough (one COUNT query) to
+  // just always fetch, keeping this page's logic a plain mirror of the
+  // server's - step 1D Part C #3.
+  const learnerHistoryCount =
+    canDelete && lesson.status === "draft" ? await countAnyLearnerProgressForLesson(lesson.id) : 0;
+
   return (
     <AdminGlassBackground>
       <div className="space-y-6">
-        <div className={glassPanel("px-6 py-5")}>
-          <PageHeader
-            breadcrumbs={[
-              { label: "Admin", href: "/admin" },
-              { label: "Lessons", href: `/admin/lessons?worldId=${world.id}` },
-              { label: lesson.title.en || "(untitled)" },
-            ]}
-            icon={BookOpen}
-            title={lesson.title.en || "(untitled)"}
-            action={
-              (canEdit || canDelete) && (
-                <div className="flex items-center gap-2">
-                  <Button asChild>
-                    <Link href={`/admin/lessons/${lesson.id}/edit`}>
-                      <Pencil className="h-4 w-4" /> Edit
-                    </Link>
-                  </Button>
-                  {canDelete && (
-                    <LessonDeleteButton lessonId={lesson.id} lessonTitle={lesson.title} worldId={world.id} />
-                  )}
-                </div>
-              )
-            }
-          />
-        </div>
+        <PageHeader
+          breadcrumbs={[
+            { label: "Admin", href: "/admin" },
+            { label: "Lessons", href: `/admin/lessons?worldId=${world.id}` },
+            { label: lesson.title.en || "(untitled)" },
+          ]}
+          icon={BookOpen}
+          title={lesson.title.en || "(untitled)"}
+          action={
+            (canEdit || canDelete) && (
+              <div className="flex items-center gap-2">
+                <Button asChild>
+                  <Link href={`/admin/lessons/${lesson.id}/edit`}>
+                    <Pencil className="h-4 w-4" /> Edit
+                  </Link>
+                </Button>
+                {canDelete && (
+                  <LessonDeleteButton
+                    lessonId={lesson.id}
+                    lessonTitle={lesson.title}
+                    worldId={world.id}
+                    status={lesson.status}
+                    learnerHistoryCount={learnerHistoryCount}
+                  />
+                )}
+              </div>
+            )
+          }
+        />
 
         <LessonView
           lesson={lesson}

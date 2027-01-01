@@ -288,21 +288,23 @@ export function LessonView({
     <div className="space-y-4">
       <Card className={GLASS_PANEL}>
         <CardHeader className="flex-row items-start justify-between gap-3 pb-3">
-          <div className="space-y-1">
-            <CardTitle className="text-base">{lesson.title.en || "(untitled)"}</CardTitle>
-            <p className="text-sm text-muted-foreground">{lesson.blurb.en || "No blurb yet"}</p>
-          </div>
-          <StatusBadge status={lesson.status}>{lesson.status}</StatusBadge>
+          {/* No title here (step 1D Part C #2) - the page header above
+              already shows it; repeating it in this first card was
+              redundant. The short description is the lead text instead. */}
+          <p className="text-sm text-muted-foreground">{lesson.blurb.en || "No short description yet"}</p>
+          <StatusBadge status={lesson.status} />
         </CardHeader>
         <CardContent className="grid grid-cols-2 gap-4 sm:grid-cols-4">
           <InfoTile label="World" value={worldTitle.en || "(untitled)"} />
-          <InfoTile label="Chapter . Step" value={`${lesson.chapter}.${lesson.step}`} />
+          <InfoTile label="Position" value={`Chapter ${lesson.chapter}, Step ${lesson.step}`} />
           <InfoTile label="Kind" value={KIND_LABELS[lesson.kind] ?? lesson.kind} />
           <InfoTile
             label="In progress"
             value={
               lesson.inProgressLearnerCount > 0 ? (
-                <Badge variant="info">{lesson.inProgressLearnerCount} learner(s)</Badge>
+                <Badge variant="info">
+                  {lesson.inProgressLearnerCount} learner{lesson.inProgressLearnerCount > 1 ? "s" : ""}
+                </Badge>
               ) : (
                 "—"
               )
@@ -313,14 +315,14 @@ export function LessonView({
 
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <Type className="h-3.5 w-3.5" aria-hidden />
-        <span>Localized text</span>
+        <span>Languages</span>
       </div>
       <LocalizedTextCard label="Title" value={lesson.title} />
-      <LocalizedTextCard label="Blurb" value={lesson.blurb} />
+      <LocalizedTextCard label="Short description" value={lesson.blurb} />
 
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <Info className="h-3.5 w-3.5" aria-hidden />
-        <span>Content ({KIND_LABELS[lesson.kind] ?? lesson.kind})</span>
+        <span>{KIND_LABELS[lesson.kind] ?? lesson.kind}</span>
       </div>
       {lesson.kind === "video" && (
         <VideoView content={lesson.content} resolvedQuestions={resolvedQuestions} canViewQuestions={canViewQuestions} />

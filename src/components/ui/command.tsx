@@ -18,7 +18,7 @@ function CommandInput({ className, ...props }: ComponentProps<typeof CommandPrim
       <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
       <CommandPrimitive.Input
         className={cn(
-          "flex h-9 w-full rounded-md bg-transparent py-2 text-sm outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50",
+          "flex h-9 w-full rounded-md bg-transparent py-2 text-sm text-foreground outline-none placeholder:text-admin-muted-text disabled:cursor-not-allowed disabled:opacity-60",
           className,
         )}
         {...props}
@@ -61,9 +61,9 @@ function CommandItem({ className, ...props }: ComponentProps<typeof CommandPrimi
   return (
     <CommandPrimitive.Item
       className={cn(
-        "relative flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none select-none",
+        "relative flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-sm text-popover-foreground outline-none select-none",
         "data-[selected=true]:bg-accent data-[selected=true]:text-accent-foreground",
-        "data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50",
+        "data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-60",
         className,
       )}
       {...props}

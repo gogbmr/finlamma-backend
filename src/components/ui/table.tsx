@@ -12,7 +12,7 @@ function Table({ className, ...props }: ComponentProps<"table">) {
 function TableHeader({ className, ...props }: ComponentProps<"thead">) {
   return (
     <thead
-      className={cn("bg-muted/50 [&_tr]:border-b [&_tr]:border-border", className)}
+      className={cn("bg-accent/40 [&_tr]:border-b [&_tr]:border-border", className)}
       {...props}
     />
   );

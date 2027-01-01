@@ -31,6 +31,15 @@ vi.mock("@/server/mentors/service", () => ({
   getMentorEditorData: () => mockGetMentorEditorData(),
 }));
 
+// Step 1D Part C #3: the page reads this (read-only COUNT) to decide
+// whether LessonDeleteButton can show a real Delete button or must explain
+// why it can't - mocked here for the same reason every other DB-touching
+// import on this page is mocked (CLAUDE.md rule 12, never the real db).
+const mockCountAnyLearnerProgressForLesson = vi.fn();
+vi.mock("@/server/lesson-progress/repo", () => ({
+  countAnyLearnerProgressForLesson: (id: unknown) => mockCountAnyLearnerProgressForLesson(id),
+}));
+
 vi.mock("../../questions/question-editor", () => ({
   FORMAT_LABELS: { single_select: "Single select", ordering: "Ordering" },
 }));
@@ -53,6 +62,7 @@ vi.mock("../lesson-view", () => ({ LessonView: () => null }));
 
 import LessonViewPage from "./page";
 import { LessonView } from "../lesson-view";
+import { LessonDeleteButton } from "../lesson-delete-button";
 
 type ReactElementLike = { type: unknown; props: Record<string, unknown> };
 
@@ -76,6 +86,29 @@ function findElementByType(node: unknown, type: unknown): ReactElementLike | nul
 function findLessonViewProps(tree: unknown) {
   return findElementByType(tree, LessonView)?.props as
     | { canViewQuestions: boolean; resolvedQuestions: Map<string, unknown> }
+    | undefined;
+}
+
+// LessonDeleteButton is nested inside PageHeader's `action` prop, not in
+// `children` like LessonView is - findElementByType alone can't reach it,
+// since React never puts a prop value in another element's children array.
+// This walks both children AND action at every node instead.
+function findElementByTypeDeep(node: unknown, type: unknown): ReactElementLike | null {
+  if (!isElementLike(node)) return null;
+  if (node.type === type) return node;
+  const props = node.props as Record<string, unknown>;
+  for (const candidate of [props.children, props.action]) {
+    for (const child of Array.isArray(candidate) ? candidate : [candidate]) {
+      const found = findElementByTypeDeep(child, type);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function findLessonDeleteButtonProps(tree: unknown) {
+  return findElementByTypeDeep(tree, LessonDeleteButton)?.props as
+    | { status: "draft" | "published"; learnerHistoryCount: number }
     | undefined;
 }
 
@@ -104,6 +137,7 @@ beforeEach(() => {
   mockExtractQuestionIds.mockReturnValue([]);
   mockGetQuestionEditorData.mockResolvedValue([]);
   mockGetMentorEditorData.mockResolvedValue([]);
+  mockCountAnyLearnerProgressForLesson.mockResolvedValue(0);
 });
 
 describe("LessonViewPage", () => {
@@ -195,18 +229,57 @@ describe("LessonViewPage - question visibility", () => {
     expect(mockGetQuestionEditorData).not.toHaveBeenCalled();
   });
 
-  it("viewing the page never records learner progress, views or XP - it calls no lesson-progress/economy function at all", async () => {
+  it("viewing the page never records learner progress, views or XP - it calls no lesson-progress WRITE or economy function at all", async () => {
     mockFindLessonById.mockResolvedValue({ lesson: QUIZ_LESSON, world: WORLD });
     mockExtractQuestionIds.mockReturnValue(["q1"]);
     mockGetQuestionEditorData.mockResolvedValue([QUESTION_Q1]);
 
-    // The page module only imports getStaffMember, getPermissionKeysForRole,
-    // findLessonById, extractQuestionIds, getQuestionEditorData and
-    // getMentorEditorData (all mocked above) - none of them touch
-    // lesson_progress, quiz_attempts or xp_events, so there is no
-    // learner-facing write path for this test to call by accident.
+    // The page module imports getStaffMember, getPermissionKeysForRole,
+    // findLessonById, extractQuestionIds, getQuestionEditorData,
+    // getMentorEditorData, and (step 1D) countAnyLearnerProgressForLesson -
+    // all mocked above. The last one is a read-only COUNT (for
+    // LessonDeleteButton's Part C #3 state, not learner-facing) - none of
+    // these touch a WRITE path for lesson_progress, quiz_attempts or
+    // xp_events, so there is no learner-facing write for this test to call
+    // by accident.
     await LessonViewPage({ params: Promise.resolve({ id: "lesson_1" }) });
 
     expect(mockFindLessonById).toHaveBeenCalledTimes(1); // a read, not a serve/answer/complete call
+  });
+});
+
+// Step 1D Part C #3: a red, clickable Delete button only when deletion is
+// genuinely possible right now - LessonDeleteButton itself decides the
+// exact UI from these two props, this just proves the page computes and
+// passes them correctly for each case.
+describe("LessonViewPage - delete-button state (step 1D Part C #3)", () => {
+  it("passes learnerHistoryCount=0 and never queries it for a published lesson (blocked by unpublish-first regardless)", async () => {
+    mockFindLessonById.mockResolvedValue({ lesson: { ...LESSON, status: "published" }, world: WORLD });
+
+    const tree = await LessonViewPage({ params: Promise.resolve({ id: "lesson_1" }) });
+
+    const props = findLessonDeleteButtonProps(tree);
+    expect(props?.status).toBe("published");
+    expect(props?.learnerHistoryCount).toBe(0);
+    expect(mockCountAnyLearnerProgressForLesson).not.toHaveBeenCalled();
+  });
+
+  it("passes the real learner-history count for a draft lesson", async () => {
+    mockCountAnyLearnerProgressForLesson.mockResolvedValue(3);
+
+    const tree = await LessonViewPage({ params: Promise.resolve({ id: "lesson_1" }) });
+
+    const props = findLessonDeleteButtonProps(tree);
+    expect(props?.status).toBe("draft");
+    expect(props?.learnerHistoryCount).toBe(3);
+    expect(mockCountAnyLearnerProgressForLesson).toHaveBeenCalledWith("lesson_1");
+  });
+
+  it("never queries learner history for a viewer without lesson.delete - LessonDeleteButton isn't even rendered", async () => {
+    mockGetPermissionKeysForRole.mockResolvedValue(new Set(["lesson.view", "lesson.edit"]));
+
+    await LessonViewPage({ params: Promise.resolve({ id: "lesson_1" }) });
+
+    expect(mockCountAnyLearnerProgressForLesson).not.toHaveBeenCalled();
   });
 });

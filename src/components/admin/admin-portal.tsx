@@ -1,6 +1,8 @@
 "use client";
 
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { ADMIN_GLASS_FONT_CLASS } from "@/components/admin/glass";
+import { cn } from "@/lib/cn";
 
 // Dialogs, dropdowns, tooltips and popovers all portal to document.body by
 // default (Radix's own behavior) - outside whatever DOM subtree React
@@ -30,8 +32,14 @@ export function useAdminPortalContainer(): HTMLDivElement | null {
 // Wraps the whole /admin subtree (sign-in and the dashboard alike - see
 // src/app/admin/layout.tsx). `display: contents` so this wrapper never
 // participates in layout/flexbox itself - it exists purely to (a) carry
-// the `admin-shell` class the CSS scoping above keys off, and (b) give
-// portal-based primitives a real DOM node to target.
+// the `admin-shell` class the CSS scoping above keys off, (b) give
+// portal-based primitives a real DOM node to target, and (c, step 1D) set
+// the Inter font class ONCE for the whole subtree - every page previously
+// applied ADMIN_GLASS_FONT_CLASS itself via AdminGlassBackground/the
+// dashboard chrome, which left sign-in (outside those) on the public
+// site's Poppins by mistake. Re-applying the same class lower down (those
+// call sites are left as-is) is harmless - cn() just repeats an identical
+// class, not a conflict.
 export function AdminShell({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
@@ -41,7 +49,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <div ref={ref} className="admin-shell contents">
+    <div ref={ref} className={cn("admin-shell contents", ADMIN_GLASS_FONT_CLASS)}>
       <AdminPortalContext.Provider value={container}>{children}</AdminPortalContext.Provider>
     </div>
   );

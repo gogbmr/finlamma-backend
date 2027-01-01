@@ -1,5 +1,5 @@
 import { UserButton } from "@clerk/nextjs";
-import { auth } from "@clerk/nextjs/server";
+import { auth, currentUser } from "@clerk/nextjs/server";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
@@ -146,6 +146,19 @@ export default async function DashboardLayout({
     .then((controls) => controls.globalHalt)
     .catch(() => false);
 
+  // Step 1D Part B #1: the header must never show a raw Clerk id - real
+  // name first (an admin-only read via Clerk's own currentUser(), since
+  // staff_members has no name column of its own, only email/gender/phone/
+  // address), then the denormalized email already on staff_members, then a
+  // plain "Staff member" fallback. Fails open to that same fallback chain
+  // (never the id) if the Clerk call itself errors - a transient Clerk API
+  // hiccup must not break the whole admin shell over a label.
+  const clerkUser = await currentUser().catch(() => null);
+  const staffFullName = clerkUser
+    ? [clerkUser.firstName, clerkUser.lastName].filter(Boolean).join(" ") || null
+    : null;
+  const staffDisplayName = staffFullName || staff.email || "Staff member";
+
   return (
     <div className={cn(ADMIN_GLASS_FONT_CLASS, "bg-background min-h-screen")}>
       {/* richColors' own per-type (success/error/warning) background colors
@@ -184,13 +197,14 @@ export default async function DashboardLayout({
               )}
             >
               <div className="flex items-center gap-3">
+                {/* No logo here (step 1D Part B #4) - the sidebar already
+                    has one, and MobileNavDrawer's own trigger covers the
+                    narrow-width case the logo used to stand in for. */}
                 <MobileNavDrawer visibility={visibility} />
-                <AdminLogo />
                 {/* Small purple vertical accent before the page title
                     (docs/admin-ui-master-spec.md §4B), then the current
                     section's name - the "page title" shown in the top
-                    header. Desktop only past this point; the logo above
-                    covers the mobile header's limited width on its own. */}
+                    header. */}
                 <span className="bg-admin-primary hidden h-5 w-1 rounded-full sm:block" aria-hidden />
                 <HeaderTitle visibility={visibility} />
               </div>
@@ -201,14 +215,11 @@ export default async function DashboardLayout({
                     explicitly ruled out. */}
                 <ThemeToggle />
                 <div className="hidden text-right sm:block">
-                  {/* The admin isn't a developer - show the staff member's
-                      own email, never their raw Clerk id
-                      (docs/admin-design-system.md). Falls back to the id
-                      only for the rare staff row created before `email`
-                      was collected. */}
-                  <p className="text-admin-fg text-sm font-medium">
-                    {staff.email ?? staff.clerkUserId}
-                  </p>
+                  {/* The admin isn't a developer - never the raw Clerk id
+                      (step 1D Part B #1, docs/admin-design-system.md): real
+                      name first, then email, then a plain "Staff member" -
+                      staffDisplayName above already resolved that chain. */}
+                  <p className="text-admin-fg text-sm font-medium">{staffDisplayName}</p>
                   <p className="text-admin-muted-text text-xs">{role?.name ?? "Staff"}</p>
                 </div>
                 <UserButton />

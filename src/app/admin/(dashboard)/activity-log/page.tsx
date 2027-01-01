@@ -41,13 +41,11 @@ export default async function ActivityLogPage({
   return (
     <AdminGlassBackground>
       <div className="space-y-3">
-        <div className={glassPanel("px-5 py-4")}>
-          <PageHeader
-            breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Activity Log" }]}
-            icon={ScrollText}
-            title="Activity Log"
-          />
-        </div>
+        <PageHeader
+          breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Activity Log" }]}
+          icon={ScrollText}
+          title="Activity Log"
+        />
 
         <div className={glassPanel("space-y-4 p-5")}>
           <div className="flex gap-4 text-sm">

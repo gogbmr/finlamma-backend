@@ -4,7 +4,7 @@ import { Forbidden } from "@/components/admin/forbidden";
 import { KpiTileGrid } from "@/components/admin/kpi-tile";
 import { PageHeader } from "@/components/admin/page-header";
 import { Button } from "@/components/ui/button";
-import { AdminGlassBackground, glassPanel } from "@/components/admin/glass";
+import { AdminGlassBackground } from "@/components/admin/glass";
 import { getStaffMember } from "@/lib/auth";
 import { DB_CONCURRENCY_LIMIT, runWithConcurrencyLimit } from "@/lib/concurrency-limit";
 import { paginateRows, readPageParams } from "@/lib/admin/paginate";
@@ -71,13 +71,11 @@ export default async function LessonsPage({
     return (
       <AdminGlassBackground>
         <div className="space-y-6">
-          <div className={glassPanel("px-6 py-5")}>
-            <PageHeader
-              breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Lessons" }]}
-              icon={BookOpen}
-              title="Lessons"
-            />
-          </div>
+          <PageHeader
+            breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Lessons" }]}
+            icon={BookOpen}
+            title="Lessons"
+          />
           <p className="text-sm text-muted-foreground">
             No worlds exist yet - create one at{" "}
             <Link href="/admin/worlds" className="underline">
@@ -145,24 +143,22 @@ export default async function LessonsPage({
   return (
     <AdminGlassBackground>
       <div className="space-y-6">
-        <div className={glassPanel("px-6 py-5")}>
-          <PageHeader
-            breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Lessons" }]}
-            icon={BookOpen}
-            title="Lessons"
-            description="Video, story, quiz and Doubt Zone steps for every world's learning path."
-            action={
-              // Creating a lesson needs one specific world to belong to - hidden
-              // under "All worlds" rather than guessing which one you meant.
-              !isAllWorlds &&
-              canCreate && (
-                <Button asChild>
-                  <Link href={`/admin/lessons/new?worldId=${selectedWorld!.id}`}>+ New lesson</Link>
-                </Button>
-              )
-            }
-          />
-        </div>
+        <PageHeader
+          breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Lessons" }]}
+          icon={BookOpen}
+          title="Lessons"
+          description="Video, story, quiz and Doubt Zone steps for every world's learning path."
+          action={
+            // Creating a lesson needs one specific world to belong to - hidden
+            // under "All worlds" rather than guessing which one you meant.
+            !isAllWorlds &&
+            canCreate && (
+              <Button asChild>
+                <Link href={`/admin/lessons/new?worldId=${selectedWorld!.id}`}>+ New lesson</Link>
+              </Button>
+            )
+          }
+        />
 
         <KpiTileGrid
           tiles={[

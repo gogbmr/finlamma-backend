@@ -104,6 +104,13 @@
   --admin-info: #0284c7;
   --admin-info-text: #0275b0; /* 4.58:1 on --admin-info-bg */
   --admin-info-bg: #eaf6fe;
+
+  /* Drives .admin-shell's color-scheme below (step 1D) - native form
+     control chrome (checkbox ticks, date/number spinners) and scrollbars
+     render as dark-on-dark otherwise, since the browser has no other way
+     to know the admin subtree is dark while <html> itself stays
+     color-scheme: light (the public site never goes dark). */
+  --admin-color-scheme: light;
 }
 
 .dark {
@@ -136,6 +143,7 @@
   --admin-info: #38bdf8;
   --admin-info-text: #38bdf8; /* 6.94:1 on --admin-info-bg */
   --admin-info-bg: #0b2a3d;
+  --admin-color-scheme: dark;
 }
 
 /* The indirection that makes every EXISTING admin component (already built
@@ -159,7 +167,12 @@
   --secondary: var(--admin-surface-elevated);
   --secondary-foreground: var(--admin-fg);
   --muted: var(--admin-bg-secondary);
-  --muted-foreground: var(--admin-muted-text);
+  /* Step 1D: general secondary text (descriptions, helper text, table
+     headers) must read as --admin-fg-secondary (#B9B2CE in dark mode) per
+     the founder's spec - --admin-muted-text (#89819F) is now reserved for
+     breadcrumbs/placeholders only, which set it explicitly below/in
+     page-header.tsx rather than through this generic token. */
+  --muted-foreground: var(--admin-fg-secondary);
   --accent: var(--admin-surface-elevated);
   --accent-foreground: var(--admin-fg);
   --destructive: var(--admin-danger);
@@ -176,6 +189,62 @@
   --status-published-fg: var(--admin-success-text);
   --status-in-progress-bg: var(--admin-info-bg);
   --status-in-progress-fg: var(--admin-info-text);
+
+  /* --- Step 1D root-cause fix ---
+     Why dark-mode text was unreadable: src/app/globals.css's `body { color:
+     var(--foreground); }` (below) resolves --foreground ONCE, at <body> -
+     which sits OUTSIDE .admin-shell in the DOM. That single resolved color
+     (the plain :root light value) then cascades by ordinary CSS
+     inheritance to every descendant that doesn't set its OWN `color` -
+     including nearly everything inside .admin-shell, since most of
+     src/components/ui/* (Button's ghost/outline variants, Label, Input,
+     Textarea, SelectTrigger, table cells, ...) never declare `color`
+     themselves. Toggling .dark only ever changed WHAT --foreground's value
+     is inside .admin-shell - it never changed WHERE that color is
+     computed, so the stale light-mode color kept cascading regardless.
+     Fix: give .admin-shell its own real `color` declaration. That's a
+     fresh resolution point partway down the tree, so var(--foreground)
+     (now --admin-fg, via the indirection above) is read correctly at
+     .admin-shell's level and THAT correct value is what cascades to every
+     descendant lacking its own color - fixing every affected element at
+     once, with no per-component edit. Applies equally to portaled
+     dialogs/dropdowns/tooltips/toasts, since src/components/admin/
+     admin-portal.tsx's `container` prop makes them real DOM descendants of
+     this same .admin-shell node, not of <body>. background-color and
+     color-scheme get the same one-time fix for the same reason (native
+     form control chrome, scrollbars). Font is set on AdminShell's wrapper
+     div itself (src/components/admin/admin-portal.tsx), not here, since
+     next/font's generated class can't be referenced as a plain CSS
+     font-family string. */
+  color: var(--admin-fg);
+  background-color: var(--admin-bg);
+  color-scheme: var(--admin-color-scheme);
+}
+
+/* Breadcrumbs and placeholders are the two spots the founder wants to stay
+   at the dimmer --admin-muted-text tier even though general secondary text
+   (--muted-foreground, above) is now brighter - see
+   src/components/admin/page-header.tsx's breadcrumb nav for the other half
+   of this. --admin-muted-text isn't .admin-shell-scoped (see the :root/
+   .dark block above), so this one rule also safely covers Input/Textarea's
+   placeholder:text-admin-muted-text on the two public pages that share
+   those primitives (legal, consent) - it just resolves to the light-mode
+   value there, nearly identical to the original --muted-foreground grey. */
+
+/* Autofill forces its own background/text colors in every browser,
+   ignoring the admin theme entirely - scoped to .admin-shell so public
+   pages' autofilled inputs (legal/consent) are never touched. A long
+   transition-delay is the standard trick to override autofill's colors
+   without !important, since -webkit-text-fill-color alone can't be
+   transitioned and autofill re-applies its own background on every
+   keystroke otherwise. */
+.admin-shell input:-webkit-autofill,
+.admin-shell input:-webkit-autofill:hover,
+.admin-shell input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--admin-fg);
+  -webkit-box-shadow: 0 0 0 1000px var(--admin-input-bg) inset;
+  box-shadow: 0 0 0 1000px var(--admin-input-bg) inset;
+  transition: background-color 600000s 0s, color 600000s 0s;
 }
 
 /* Two brand-scale values that are also used in the admin sidebar (the
@@ -350,6 +419,29 @@ body {
 .admin-glass-chrome {
   border: 1px solid var(--admin-border);
   background: var(--admin-sidebar-bg);
+}
+
+/* PageHeader's banner (step 1D Part B #3) - genuinely different art
+   direction per theme, not the same gradient repainted: light mode is a
+   white-to-pale-lavender gradient (so it reads as a bright, friendly
+   surface on an otherwise-white page); dark mode starts from --admin-bg
+   itself (identical to the page behind it, so the banner has no visible
+   top/left edge - it "blends into the dark page background" as asked) and
+   only brightens toward --admin-surface-elevated on the right, where the
+   castle artwork sits. The veil under the text column reuses the same
+   two stops so it disappears into the banner rather than introducing a
+   third, unrelated color. */
+.admin-page-banner {
+  background-image: linear-gradient(to right, var(--admin-card-bg), var(--admin-surface-elevated));
+}
+.admin-page-banner-veil {
+  background-image: linear-gradient(to right, var(--admin-card-bg), transparent);
+}
+.dark .admin-shell .admin-page-banner {
+  background-image: linear-gradient(to right, var(--admin-bg), var(--admin-surface-elevated));
+}
+.dark .admin-shell .admin-page-banner-veil {
+  background-image: linear-gradient(to right, var(--admin-bg), transparent);
 }
 
 /* "A focused field must never be hidden behind the sticky Save bar"
