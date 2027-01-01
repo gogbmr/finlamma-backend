@@ -6,7 +6,7 @@ import { cn } from "@/lib/cn";
 function Command({ className, ...props }: ComponentProps<typeof CommandPrimitive>) {
   return (
     <CommandPrimitive
-      className={cn("flex w-full flex-col overflow-hidden rounded-md bg-popover text-popover-foreground", className)}
+      className={cn("flex w-full flex-col overflow-hidden rounded-lg bg-popover text-popover-foreground", className)}
       {...props}
     />
   );

@@ -16,8 +16,8 @@ export function SectionCard({
   children: ReactNode;
 }) {
   return (
-    <div className={cn(GLASS_PANEL, "space-y-3 p-5")}>
-      <h3 className="flex items-center gap-2 text-xs font-semibold tracking-widest text-muted-foreground uppercase">
+    <div className={cn(GLASS_PANEL, "space-y-4 p-6")}>
+      <h3 className="flex items-center gap-2.5 text-xs font-semibold tracking-widest text-muted-foreground uppercase">
         {Icon && <GlassIconChip icon={Icon} className="h-6 w-6 rounded-md" />}
         {title}
       </h3>

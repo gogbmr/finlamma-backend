@@ -10,6 +10,7 @@ import { computeAdminNavVisibility } from "@/lib/admin/nav-visibility";
 import { getRoleById } from "@/server/staff/repo";
 import { getMarketControls } from "@/server/trading/service";
 import { AdminSidebar, type AdminNavVisibility } from "@/components/admin/admin-nav";
+import { HeaderTitle } from "@/components/admin/header-title";
 import { MobileNavDrawer } from "@/components/admin/mobile-nav-drawer";
 import { ADMIN_GLASS_FONT_CLASS, GLASS_CHROME } from "@/components/admin/glass";
 import { cn } from "@/lib/cn";
@@ -160,14 +161,14 @@ export default async function DashboardLayout({
         <aside
           className={cn(
             GLASS_CHROME,
-            "hidden w-60 shrink-0 flex-col px-4 py-6 lg:flex",
+            "hidden w-64 shrink-0 flex-col gap-1 px-3 py-5 lg:flex",
           )}
         >
-          <div className="mb-6 flex items-center gap-2 px-3">
-            <span className="text-brand-violet-900 text-lg font-bold">
+          <div className="mb-5 flex items-baseline gap-1.5 px-3">
+            <span className="text-brand-violet-900 text-xl font-bold tracking-tight">
               FinLamma
             </span>
-            <span className="text-muted-foreground text-xs font-medium">
+            <span className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
               Admin
             </span>
           </div>
@@ -184,14 +185,19 @@ export default async function DashboardLayout({
             <header
               className={cn(
                 GLASS_CHROME,
-                "flex items-center justify-between gap-4 px-4 py-3 lg:px-6",
+                "flex h-16 items-center justify-between gap-4 px-4 lg:px-6",
               )}
             >
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-3">
                 <MobileNavDrawer visibility={visibility} />
                 <span className="text-brand-violet-900 text-base font-bold lg:hidden">
                   FinLamma
                 </span>
+                {/* The current section's name - the "page title" in the
+                    top header (docs/admin-design-system.md). Desktop only;
+                    the brand wordmark already covers the mobile header's
+                    limited width. */}
+                <HeaderTitle visibility={visibility} />
               </div>
               <div className="ml-auto flex items-center gap-3">
                 <div className="hidden text-right sm:block">
@@ -200,7 +206,7 @@ export default async function DashboardLayout({
                       (docs/admin-design-system.md). Falls back to the id
                       only for the rare staff row created before `email`
                       was collected. */}
-                  <p className="text-foreground text-xs font-medium">
+                  <p className="text-foreground text-sm font-medium">
                     {staff.email ?? staff.clerkUserId}
                   </p>
                   <p className="text-muted-foreground text-xs">
@@ -225,7 +231,7 @@ export default async function DashboardLayout({
               </div>
             )}
           </div>
-          <main className="flex-1 p-4 lg:p-6">{children}</main>
+          <main className="flex-1 p-5 lg:p-8">{children}</main>
         </div>
       </div>
     </div>

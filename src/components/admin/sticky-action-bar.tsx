@@ -11,7 +11,7 @@ export function StickyActionBar({ children, className }: { children: ReactNode; 
     <div
       className={cn(
         GLASS_PANEL_SUBTLE,
-        "sticky bottom-0 z-10 flex flex-wrap items-center gap-2 p-4 shadow-[0_-4px_12px_rgba(0,0,0,0.04)]",
+        "sticky bottom-0 z-10 flex flex-wrap items-center gap-2.5 px-5 py-4 shadow-[0_-4px_12px_rgba(0,0,0,0.04)]",
         className,
       )}
     >

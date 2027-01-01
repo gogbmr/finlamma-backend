@@ -137,6 +137,22 @@ function isItemActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(href + "/");
 }
 
+// The top header shows the current section's name next to the brand
+// (docs/admin-design-system.md's "clean top header with the page title")
+// - derived from the exact same nav config the sidebar highlights against,
+// so the two can never name the section differently. Returns null on "/
+// admin" itself (no single section - the redirect landing page) or a path
+// with no matching nav item (a detail/edit sub-route still matches its
+// parent section via isItemActive's startsWith check).
+export function getActiveNavLabel(visibility: AdminNavVisibility, pathname: string): string | null {
+  for (const group of navGroups(visibility)) {
+    for (const item of group.items) {
+      if (isItemActive(pathname, item.href)) return item.label;
+    }
+  }
+  return null;
+}
+
 // `rail` renders an icon-only link with a CSS-only hover/focus tooltip
 // (no tooltip primitive exists in this codebase yet, and none was approved
 // to add one - group-hover/group-focus-visible on a plain absolutely-
@@ -159,10 +175,10 @@ function NavLink({
       href={item.href}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "group relative flex items-center gap-2.5 rounded-md text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-        rail ? "justify-center px-2 py-2" : "px-3 py-2",
+        "group relative flex items-center gap-2.5 rounded-lg text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+        rail ? "justify-center px-2 py-2.5" : "px-3 py-2.5",
         active
-          ? "bg-primary text-primary-foreground"
+          ? "bg-primary text-primary-foreground shadow-sm"
           : "text-foreground/80 hover:bg-accent hover:text-accent-foreground",
       )}
     >
@@ -341,7 +357,7 @@ export function AdminSidebar({
 
   return (
     <nav className="flex h-full flex-col gap-1" aria-label="Admin">
-      <div className={cn("flex flex-col gap-1", rail && "items-center")}>
+      <div className={cn("flex flex-col gap-4", rail && "items-center gap-2")}>
         {groups.map((group) => {
           const hasActiveItem = group.items.some((item) => isItemActive(pathname, item.href));
           const isCollapsed = !rail && collapsed.has(group.label) && !hasActiveItem;

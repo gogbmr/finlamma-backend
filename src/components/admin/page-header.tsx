@@ -44,16 +44,19 @@ export function PageHeader({
           </span>
         ))}
       </nav>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-start gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex items-start gap-3.5">
           {Icon && (
-            <GlassIconChip icon={Icon} className="h-10 w-10 rounded-xl" iconClassName="h-5 w-5" />
+            <GlassIconChip icon={Icon} className="h-11 w-11 rounded-xl" iconClassName="h-5 w-5" />
           )}
-          <div>
-            <h1 className="text-xl font-semibold text-foreground">{title}</h1>
-            {description && <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{description}</p>}
+          <div className="space-y-0.5">
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground">{title}</h1>
+            {description && <p className="max-w-2xl text-sm text-muted-foreground">{description}</p>}
           </div>
         </div>
+        {/* One main action per page (docs/admin-design-system.md) - callers
+            put their primary (default/purple) Button first and any
+            secondary outline buttons after it, in this same slot. */}
         {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
       </div>
     </div>
