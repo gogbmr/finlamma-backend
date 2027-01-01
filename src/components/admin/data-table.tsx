@@ -78,8 +78,28 @@ export function DataTable<TData>({
               <TableRow
                 key={row.id}
                 onClick={onRowClick ? () => onRowClick(row.original) : undefined}
+                // Keyboard parity for a clickable row (Tab to focus, Enter/
+                // Space to activate) - a mouse-only affordance is an
+                // accessibility gap this fixes once for every table built
+                // on DataTable, rather than per-page.
+                onKeyDown={
+                  onRowClick
+                    ? (e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          onRowClick(row.original);
+                        }
+                      }
+                    : undefined
+                }
+                tabIndex={onRowClick ? 0 : undefined}
+                role={onRowClick ? "button" : undefined}
                 aria-selected={onRowClick ? selected : undefined}
-                className={cn(onRowClick && "cursor-pointer", selected && "bg-accent")}
+                className={cn(
+                  onRowClick &&
+                    "cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                  selected && "bg-accent",
+                )}
               >
                 {row.getVisibleCells().map((cell) => (
                   <TableCell key={cell.id}>

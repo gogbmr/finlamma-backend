@@ -145,15 +145,15 @@ export default async function DashboardLayout({
 
   return (
     <div className={cn(ADMIN_GLASS_FONT_CLASS, "bg-background min-h-screen")}>
-      {/* Shape/border/blur only - richColors' own per-type (success/error/
-          warning) background colors are semantic and stay exactly as they
-          are, same "don't glassify a color that's carrying meaning" rule
-          as every status badge/warning box elsewhere in admin. */}
+      {/* richColors' own per-type (success/error/warning) background colors
+          are semantic and stay exactly as they are. No blur - the
+          ConfirmDialog backdrop is the only blurred surface allowed
+          (docs/admin-design-system.md). */}
       <Toaster
         richColors
         position="top-right"
         toastOptions={{
-          classNames: { toast: "rounded-xl border border-white/40 shadow-lg backdrop-blur-xl" },
+          classNames: { toast: "rounded-xl border border-border shadow-lg" },
         }}
       />
       <div className="flex min-h-screen">
@@ -195,8 +195,13 @@ export default async function DashboardLayout({
               </div>
               <div className="ml-auto flex items-center gap-3">
                 <div className="hidden text-right sm:block">
-                  <p className="text-foreground font-mono text-xs">
-                    {staff.clerkUserId}
+                  {/* The admin isn't a developer - show the staff member's
+                      own email, never their raw Clerk id
+                      (docs/admin-design-system.md). Falls back to the id
+                      only for the rare staff row created before `email`
+                      was collected. */}
+                  <p className="text-foreground text-xs font-medium">
+                    {staff.email ?? staff.clerkUserId}
                   </p>
                   <p className="text-muted-foreground text-xs">
                     {role?.name ?? "Staff"}
