@@ -4,9 +4,9 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { BookOpen, Film, HelpCircle, Info, MessageSquareText, Plus, Trash2, Type } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import type { ComponentType } from "react";
 import {
   FormProvider,
+  useController,
   useFieldArray,
   useForm,
   useFormContext,
@@ -15,9 +15,12 @@ import {
 } from "react-hook-form";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/admin/confirm-dialog";
+import { SectionCard } from "@/components/admin/section-card";
+import { StickyActionBar } from "@/components/admin/sticky-action-bar";
 import { StatusBadge } from "@/components/admin/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -29,7 +32,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/cn";
-import { GLASS_PANEL, GLASS_PANEL_SUBTLE, GlassIconChip } from "@/components/admin/glass";
+import { GLASS_PANEL_SUBTLE } from "@/components/admin/glass";
 import type { LocalizedText } from "@/server/shared/schemas";
 import { LESSON_CONTENT_TEMPLATES, type LessonKindCreate } from "@/server/lessons/schemas";
 import {
@@ -289,12 +292,21 @@ function parsePublishError(message: string): { fieldErrors: Warning[]; summary: 
 }
 
 // Unsaved-changes guard for a lesson form living on its own page (create/
-// edit) - part 1: browser tab-close/reload/navigate-away, part 2:
-// intercepts a click on any same-page link while dirty. Same approach as
-// worlds/mentors/questions; previously lived once in the now-removed
-// LessonEditor wrapper (when create/edit were both inline on the list
-// page), now each standalone form owns its own guard directly.
-function useUnsavedChangesGuard(isDirty: boolean) {
+// edit) - part 1: browser tab-close/reload/navigate-away (the browser's own
+// native prompt - there's no way to swap in a custom dialog for that one,
+// it's not a window.confirm() call this codebase controls), part 2:
+// intercepts a click on any same-page link while dirty and shows the same
+// ConfirmDialog every other destructive/impactful action in admin uses,
+// replacing the old window.confirm() (docs/admin-design-system.md). Returns
+// `confirmDiscardDialog` (render it once in the form) and `guardedNavigate`
+// (call instead of router.push for a Cancel button, same dirty-check).
+// `resetForm` runs right before navigating away on a confirmed discard, so
+// the form's own dirty state is cleared the same way the old window.confirm()
+// flow's explicit reset() call did.
+function useUnsavedChangesGuard(isDirty: boolean, resetForm: () => void) {
+  const router = useRouter();
+  const [pendingHref, setPendingHref] = useState<string | null>(null);
+
   useEffect(() => {
     if (!isDirty) return;
     function handleBeforeUnload(e: BeforeUnloadEvent) {
@@ -317,59 +329,50 @@ function useUnsavedChangesGuard(isDirty: boolean) {
         return;
       }
       if (url.pathname !== window.location.pathname) return;
-      if (!window.confirm("Discard unsaved changes to this lesson?")) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
+      e.preventDefault();
+      e.stopPropagation();
+      setPendingHref(anchor.href);
     }
     document.addEventListener("click", handleClick, true);
     return () => document.removeEventListener("click", handleClick, true);
   }, [isDirty]);
+
+  function guardedNavigate(href: string) {
+    if (!isDirty) {
+      router.push(href);
+      return;
+    }
+    setPendingHref(href);
+  }
+
+  const confirmDiscardDialog = (
+    <ConfirmDialog
+      open={pendingHref !== null}
+      onOpenChange={(open) => {
+        if (!open) setPendingHref(null);
+      }}
+      title="Discard unsaved changes?"
+      description="You have unsaved changes on this lesson. Leaving now will lose them."
+      confirmLabel="Discard changes"
+      onConfirm={() => {
+        const href = pendingHref;
+        setPendingHref(null);
+        resetForm();
+        if (href) router.push(href);
+      }}
+    />
+  );
+
+  return { guardedNavigate, confirmDiscardDialog };
 }
 
 // ---------------------------------------------------------------------------
-// Shared section building blocks
+// Shared section building blocks - SectionCard/StickyActionBar now live in
+// src/components/admin/ so other admin edit pages can reuse them
+// (docs/admin-design-system.md). The old "Advanced: view stored JSON" panel
+// was removed outright, not promoted - the admin redesign's rule is that
+// staff never see raw JSON at all, not even behind a collapsed toggle.
 // ---------------------------------------------------------------------------
-
-function SectionCard({
-  title,
-  icon: Icon,
-  children,
-}: {
-  title: string;
-  icon?: ComponentType<{ className?: string }>;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className={cn(GLASS_PANEL, "space-y-3 p-5")}>
-      <h3 className="flex items-center gap-2 text-xs font-semibold tracking-widest text-muted-foreground uppercase">
-        {Icon && <GlassIconChip icon={Icon} className="h-6 w-6 rounded-md" />}
-        {title}
-      </h3>
-      {children}
-    </div>
-  );
-}
-
-// Read-only escape hatch for staff who want to see exactly what's in the
-// database right now - e.g. to confirm this round-trip (and its
-// unknown-key passthrough above) really did preserve everything, without
-// leaving the admin UI. Collapsed by default (native <details>, no new
-// package); shows the lesson exactly as loaded, never the live-edited
-// form state, so it stays a trustworthy "what's stored" reference even
-// while the form above it is mid-edit.
-function StoredJsonPanel({ data }: { data: unknown }) {
-  return (
-    <details className={GLASS_PANEL}>
-      <summary className="cursor-pointer select-none px-4 py-3 text-xs font-semibold tracking-widest text-muted-foreground uppercase">
-        Advanced: view stored JSON
-      </summary>
-      <pre className="overflow-x-auto border-t border-white/50 p-4 text-xs text-foreground">
-        {JSON.stringify(data, null, 2)}
-      </pre>
-    </details>
-  );
-}
 
 // en/hi/hx grouped SIDE BY SIDE for one field (Task 4), each column
 // clearly labelled - replaces the old stacked-rows layout. `name` is the
@@ -539,15 +542,18 @@ function CueFields({
   disabled,
   warnings,
   onRemove,
+  questionOptions,
 }: {
   index: number;
   disabled: boolean;
   warnings: Warning[];
   onRemove: () => void;
+  questionOptions: ComboboxOption[];
 }) {
-  const { register } = useFormContext();
+  const { register, control } = useFormContext();
   const base = `content.cues.${index}`;
   const warning = findWarning(warnings, `${base}.at`);
+  const { field: questionIdField } = useController({ control, name: `${base}.questionId` });
   return (
     <div className={cn(GLASS_PANEL_SUBTLE, "space-y-2 p-3")}>
       <div className="flex items-center justify-between">
@@ -564,8 +570,16 @@ function CueFields({
           <Input type="number" min={0} disabled={disabled} {...register(`${base}.at`, { valueAsNumber: true })} />
         </div>
         <div className="space-y-1">
-          <Label>Question id</Label>
-          <Input disabled={disabled} {...register(`${base}.questionId`)} placeholder="uuid" />
+          <Label>Question</Label>
+          <Combobox
+            options={questionOptions}
+            value={questionIdField.value || null}
+            onChange={(value) => questionIdField.onChange(value ?? "")}
+            disabled={disabled}
+            placeholder="Pick a question…"
+            searchPlaceholder="Search questions…"
+            emptyText="No questions match."
+          />
         </div>
         <div className="space-y-1">
           <Label>Timer (seconds)</Label>
@@ -586,7 +600,15 @@ function CueFields({
   );
 }
 
-function VideoContentSection({ disabled, warnings }: { disabled: boolean; warnings: Warning[] }) {
+function VideoContentSection({
+  disabled,
+  warnings,
+  questionOptions,
+}: {
+  disabled: boolean;
+  warnings: Warning[];
+  questionOptions: ComboboxOption[];
+}) {
   const { register, control } = useFormContext();
   const scenes = useFieldArray({ control, name: "content.scenes" });
   const cues = useFieldArray({ control, name: "content.cues" });
@@ -654,7 +676,14 @@ function VideoContentSection({ disabled, warnings }: { disabled: boolean; warnin
           )}
         </div>
         {cues.fields.map((field, i) => (
-          <CueFields key={field.id} index={i} disabled={disabled} warnings={warnings} onRemove={() => cues.remove(i)} />
+          <CueFields
+            key={field.id}
+            index={i}
+            disabled={disabled}
+            warnings={warnings}
+            onRemove={() => cues.remove(i)}
+            questionOptions={questionOptions}
+          />
         ))}
       </div>
     </SectionCard>
@@ -705,18 +734,24 @@ function StoryContentSection({ disabled, warnings }: { disabled: boolean; warnin
   );
 }
 
-// "The existing question picking, same behaviour" (Task 4) - this app has
-// no searchable question browser anywhere; staff have always specified a
-// question by pasting its id. This keeps that exact capability, just as an
-// add/remove list instead of a raw JSON array - not a new picker UI.
-function QuestionIdListField({ disabled }: { disabled: boolean }) {
-  const { register, control } = useFormContext();
+// A staff member picks each question by its prompt, never by pasting an id
+// (docs/admin-design-system.md - "the admin isn't a developer") - a
+// reorderable add/remove list of searchable-select pickers, one per
+// question slot in this quiz's order.
+function QuestionIdListField({
+  disabled,
+  questionOptions,
+}: {
+  disabled: boolean;
+  questionOptions: ComboboxOption[];
+}) {
+  const { control } = useFormContext();
   const ids = useFieldArray({ control, name: "content.questionIds" });
 
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <Label>Question ids, in order</Label>
+        <Label>Questions, in order</Label>
         {!disabled && (
           <Button type="button" variant="outline" size="sm" onClick={() => ids.append({ value: "" })}>
             <Plus className="h-3.5 w-3.5" aria-hidden /> Add question
@@ -724,17 +759,50 @@ function QuestionIdListField({ disabled }: { disabled: boolean }) {
         )}
       </div>
       {ids.fields.map((field, i) => (
-        <div key={field.id} className="flex items-center gap-2">
-          <span className="w-6 text-xs text-muted-foreground">{i + 1}.</span>
-          <Input disabled={disabled} placeholder="uuid" {...register(`content.questionIds.${i}.value`)} />
-          {!disabled && (
-            <Button type="button" variant="outline" size="sm" onClick={() => ids.remove(i)}>
-              <Trash2 className="h-3.5 w-3.5" aria-hidden />
-            </Button>
-          )}
-        </div>
+        <QuestionIdRow
+          key={field.id}
+          index={i}
+          disabled={disabled}
+          questionOptions={questionOptions}
+          onRemove={() => ids.remove(i)}
+        />
       ))}
       {ids.fields.length === 0 && <p className="text-xs text-muted-foreground">No questions added yet.</p>}
+    </div>
+  );
+}
+
+function QuestionIdRow({
+  index,
+  disabled,
+  questionOptions,
+  onRemove,
+}: {
+  index: number;
+  disabled: boolean;
+  questionOptions: ComboboxOption[];
+  onRemove: () => void;
+}) {
+  const { control } = useFormContext();
+  const { field } = useController({ control, name: `content.questionIds.${index}.value` });
+  return (
+    <div className="flex items-center gap-2">
+      <span className="w-6 text-xs text-muted-foreground">{index + 1}.</span>
+      <Combobox
+        options={questionOptions}
+        value={field.value || null}
+        onChange={(value) => field.onChange(value ?? "")}
+        disabled={disabled}
+        placeholder="Pick a question…"
+        searchPlaceholder="Search questions…"
+        emptyText="No questions match."
+        className="flex-1"
+      />
+      {!disabled && (
+        <Button type="button" variant="outline" size="sm" onClick={onRemove}>
+          <Trash2 className="h-3.5 w-3.5" aria-hidden />
+        </Button>
+      )}
     </div>
   );
 }
@@ -744,15 +812,17 @@ function QuizLikeContentSection({
   kindLabel,
   disabled,
   warnings,
+  questionOptions,
 }: {
   kind: "quiz" | "boss_quiz" | "role_play";
   kindLabel: string;
   disabled: boolean;
   warnings: Warning[];
+  questionOptions: ComboboxOption[];
 }) {
   return (
     <SectionCard title={`Content - ${kindLabel}`} icon={HelpCircle}>
-      <QuestionIdListField disabled={disabled} />
+      <QuestionIdListField disabled={disabled} questionOptions={questionOptions} />
       {/* Framing is Role Play's own dialogue/receipt-graphic text (see
           QuizLikeContentSchema's comment in schemas.ts) - the schema shares
           one shape across quiz/boss_quiz/role_play for reuse, but only Role
@@ -768,15 +838,33 @@ function QuizLikeContentSection({
   );
 }
 
-function DoubtZoneContentSection({ disabled, warnings }: { disabled: boolean; warnings: Warning[] }) {
-  const { register, control } = useFormContext();
+function DoubtZoneContentSection({
+  disabled,
+  warnings,
+  mentorOptions,
+}: {
+  disabled: boolean;
+  warnings: Warning[];
+  mentorOptions: ComboboxOption[];
+}) {
+  const { control } = useFormContext();
   const chips = useFieldArray({ control, name: "content.chips" });
+  const { field: mentorKeyField } = useController({ control, name: "content.mentorKey" });
 
   return (
     <SectionCard title="Content - Doubt Zone" icon={MessageSquareText}>
       <div className="space-y-1">
-        <Label>Mentor key</Label>
-        <Input disabled={disabled} className="w-48" {...register("content.mentorKey")} />
+        <Label>Written in the voice of</Label>
+        <Combobox
+          options={mentorOptions}
+          value={mentorKeyField.value || null}
+          onChange={(value) => mentorKeyField.onChange(value ?? "")}
+          disabled={disabled}
+          placeholder="Pick a mentor…"
+          searchPlaceholder="Search mentors…"
+          emptyText="No mentors match."
+          className="w-64"
+        />
       </div>
       <LocalizedFieldGroup
         label="Educational-only note"
@@ -823,8 +911,22 @@ function DoubtZoneContentSection({ disabled, warnings }: { disabled: boolean; wa
   );
 }
 
-function ContentSection({ kind, disabled, warnings }: { kind: string; disabled: boolean; warnings: Warning[] }) {
-  if (kind === "video") return <VideoContentSection disabled={disabled} warnings={warnings} />;
+function ContentSection({
+  kind,
+  disabled,
+  warnings,
+  questionOptions,
+  mentorOptions,
+}: {
+  kind: string;
+  disabled: boolean;
+  warnings: Warning[];
+  questionOptions: ComboboxOption[];
+  mentorOptions: ComboboxOption[];
+}) {
+  if (kind === "video") {
+    return <VideoContentSection disabled={disabled} warnings={warnings} questionOptions={questionOptions} />;
+  }
   if (kind === "story") return <StoryContentSection disabled={disabled} warnings={warnings} />;
   if (kind === "quiz" || kind === "boss_quiz" || kind === "role_play") {
     return (
@@ -833,10 +935,13 @@ function ContentSection({ kind, disabled, warnings }: { kind: string; disabled: 
         kindLabel={KIND_LABELS[kind] ?? kind}
         disabled={disabled}
         warnings={warnings}
+        questionOptions={questionOptions}
       />
     );
   }
-  if (kind === "doubt_zone") return <DoubtZoneContentSection disabled={disabled} warnings={warnings} />;
+  if (kind === "doubt_zone") {
+    return <DoubtZoneContentSection disabled={disabled} warnings={warnings} mentorOptions={mentorOptions} />;
+  }
   return null;
 }
 
@@ -847,9 +952,13 @@ function ContentSection({ kind, disabled, warnings }: { kind: string; disabled: 
 export function NewLessonForm({
   worldId,
   worldTitle,
+  questionOptions,
+  mentorOptions,
 }: {
   worldId: string;
   worldTitle: LocalizedText;
+  questionOptions: ComboboxOption[];
+  mentorOptions: ComboboxOption[];
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -870,7 +979,7 @@ export function NewLessonForm({
   });
   const { handleSubmit, watch, reset, formState } = methods;
 
-  useUnsavedChangesGuard(formState.isDirty);
+  const { guardedNavigate, confirmDiscardDialog } = useUnsavedChangesGuard(formState.isDirty, () => reset());
 
   const [title, blurb, content] = watch(["title", "blurb", "content"]);
   const warnings = useMemo(() => computeLessonWarnings(kind, title, blurb, content), [kind, title, blurb, content]);
@@ -918,27 +1027,30 @@ export function NewLessonForm({
           editable
         />
         <TextSection disabled={false} warnings={warnings} />
-        <ContentSection kind={kind} disabled={false} warnings={warnings} />
+        <ContentSection
+          kind={kind}
+          disabled={false}
+          warnings={warnings}
+          questionOptions={questionOptions}
+          mentorOptions={mentorOptions}
+        />
 
-        <div className={cn(GLASS_PANEL_SUBTLE, "sticky bottom-0 z-10 flex items-center gap-2 p-4 shadow-[0_-4px_12px_rgba(0,0,0,0.04)]")}>
+        <StickyActionBar>
           <Button type="submit" disabled={isPending}>
             {isPending ? "Creating..." : "Create draft"}
           </Button>
           <Button
             type="button"
             variant="outline"
-            onClick={() => {
-              if (!formState.isDirty || window.confirm("Discard unsaved changes to this lesson?")) {
-                router.push(`/admin/lessons?worldId=${worldId}`);
-              }
-            }}
+            onClick={() => guardedNavigate(`/admin/lessons?worldId=${worldId}`)}
             disabled={isPending}
           >
             Cancel
           </Button>
           {formState.isDirty && <span className="text-xs text-muted-foreground">Unsaved changes</span>}
-        </div>
+        </StickyActionBar>
       </form>
+      {confirmDiscardDialog}
     </FormProvider>
   );
 }
@@ -953,14 +1065,17 @@ export function LessonForm({
   lesson,
   canEdit,
   canDelete,
+  questionOptions,
+  mentorOptions,
 }: {
   worldTitle: LocalizedText;
   worldMentorKey: string | null;
   lesson: LessonRow;
   canEdit: boolean;
   canDelete: boolean;
+  questionOptions: ComboboxOption[];
+  mentorOptions: ComboboxOption[];
 }) {
-  const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [preview, setPreview] = useState<PreviewData | null>(null);
   const [confirmUnpublish, setConfirmUnpublish] = useState(false);
@@ -992,7 +1107,7 @@ export function LessonForm({
   const methods = useForm<LessonFormValues>({ resolver, defaultValues });
   const { handleSubmit, watch, reset, setError, clearErrors, formState } = methods;
 
-  useUnsavedChangesGuard(formState.isDirty);
+  const { guardedNavigate, confirmDiscardDialog } = useUnsavedChangesGuard(formState.isDirty, () => reset());
 
   const [title, blurb, content] = watch(["title", "blurb", "content"]);
   const warnings = useMemo(() => computeLessonWarnings(kind, title, blurb, content), [kind, title, blurb, content]);
@@ -1166,22 +1281,15 @@ export function LessonForm({
           editable={structuralEditable}
         />
         <TextSection disabled={!contentEditable} warnings={warnings} />
-        <ContentSection kind={lesson.kind} disabled={!contentEditable} warnings={warnings} />
-
-        <StoredJsonPanel
-          data={{
-            id: lesson.id,
-            chapter: lesson.chapter,
-            step: lesson.step,
-            kind: lesson.kind,
-            status: lesson.status,
-            title: lesson.title,
-            blurb: lesson.blurb,
-            content: lesson.content,
-          }}
+        <ContentSection
+          kind={lesson.kind}
+          disabled={!contentEditable}
+          warnings={warnings}
+          questionOptions={questionOptions}
+          mentorOptions={mentorOptions}
         />
 
-        <div className={cn(GLASS_PANEL_SUBTLE, "sticky bottom-0 z-10 flex flex-wrap items-center gap-2 p-4 shadow-[0_-4px_12px_rgba(0,0,0,0.04)]")}>
+        <StickyActionBar>
           {(editable || hotfixable) && (
             <Button type="submit" variant="outline" disabled={isPending}>
               {editable ? "Save draft" : "Save fix"}
@@ -1190,12 +1298,7 @@ export function LessonForm({
           <Button
             type="button"
             variant="outline"
-            onClick={() => {
-              if (!formState.isDirty || window.confirm("Discard unsaved changes to this lesson?")) {
-                reset();
-                router.push(`/admin/lessons/${lesson.id}`);
-              }
-            }}
+            onClick={() => guardedNavigate(`/admin/lessons/${lesson.id}`)}
             disabled={isPending}
           >
             Cancel
@@ -1214,9 +1317,10 @@ export function LessonForm({
             Preview
           </Button>
           {formState.isDirty && <span className="text-xs text-muted-foreground">Unsaved changes</span>}
-        </div>
+        </StickyActionBar>
       </form>
 
+      {confirmDiscardDialog}
       {preview && <LessonPreview data={preview} onClose={() => setPreview(null)} />}
 
       <ConfirmDialog

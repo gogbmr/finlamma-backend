@@ -6,6 +6,7 @@ import { AdminGlassBackground, glassPanel } from "@/components/admin/glass";
 import { getStaffMember } from "@/lib/auth";
 import { roleHasPermission } from "@/server/staff/repo";
 import { getWorldEditorData } from "@/server/worlds/service";
+import { getLessonPickerOptions } from "../find-lesson";
 import { NewLessonForm } from "../lesson-editor";
 
 export default async function NewLessonPage({
@@ -55,6 +56,8 @@ export default async function NewLessonPage({
     );
   }
 
+  const { questionOptions, mentorOptions } = await getLessonPickerOptions();
+
   return (
     <AdminGlassBackground>
       <div className="space-y-3">
@@ -70,7 +73,12 @@ export default async function NewLessonPage({
           />
         </div>
 
-        <NewLessonForm worldId={world.id} worldTitle={world.title} />
+        <NewLessonForm
+          worldId={world.id}
+          worldTitle={world.title}
+          questionOptions={questionOptions}
+          mentorOptions={mentorOptions}
+        />
       </div>
     </AdminGlassBackground>
   );

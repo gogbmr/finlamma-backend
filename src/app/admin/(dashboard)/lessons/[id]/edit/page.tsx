@@ -6,7 +6,8 @@ import { AdminGlassBackground, glassPanel } from "@/components/admin/glass";
 import { getStaffMember } from "@/lib/auth";
 import { getPermissionKeysForRole } from "@/server/staff/repo";
 import { getMentorEditorData } from "@/server/mentors/service";
-import { findLessonById } from "../../find-lesson";
+import { getQuestionEditorData } from "@/server/questions/service";
+import { findLessonById, mentorsToOptions, questionsToOptions } from "../../find-lesson";
 import { LessonForm } from "../../lesson-editor";
 
 export default async function EditLessonPage({ params }: { params: Promise<{ id: string }> }) {
@@ -31,8 +32,14 @@ export default async function EditLessonPage({ params }: { params: Promise<{ id:
   // content.mentorKey (fixed at authoring time) to warn staff when they've
   // drifted apart. See docs/ARCHITECTURE.md D19. Only fetched for this one
   // lesson's world now, not every world on the old list page.
+  // Sequential, not Promise.all: getMentorEditorData() already runs 2
+  // queries internally, so pairing it with a bare Promise.all here would be
+  // 3 concurrent DB calls - exactly what CLAUDE.md rule 15 forbids.
   const mentors = await getMentorEditorData();
+  const questions = await getQuestionEditorData();
   const worldMentorKey = mentors.find((m) => m.id === world.mentorId)?.key ?? null;
+  const mentorOptions = mentorsToOptions(mentors);
+  const questionOptions = questionsToOptions(questions);
 
   return (
     <AdminGlassBackground>
@@ -56,6 +63,8 @@ export default async function EditLessonPage({ params }: { params: Promise<{ id:
           lesson={lesson}
           canEdit={canEdit}
           canDelete={canDelete}
+          questionOptions={questionOptions}
+          mentorOptions={mentorOptions}
         />
       </div>
     </AdminGlassBackground>
