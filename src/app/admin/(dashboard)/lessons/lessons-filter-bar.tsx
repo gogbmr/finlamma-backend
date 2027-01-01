@@ -1,9 +1,8 @@
 "use client";
 
+import { CircleCheck, Globe2, Shapes } from "lucide-react";
 import { useRouter, usePathname } from "next/navigation";
 import { buildAdminListHref, type AdminListUrlState } from "@/components/admin/data-table";
-import { glassPanelSubtle } from "@/components/admin/glass";
-import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -30,6 +29,15 @@ const KIND_SELECT_OPTIONS: { value: string; label: string }[] = [
 ];
 
 type WorldOption = { id: string; order: number; title: LocalizedText };
+
+// One open row, thin dividers, no outer box or per-dropdown border - the
+// approved reference screenshot wins over the master spec's default
+// "dropdown has its own subtle border" here (docs/admin-design-system.md).
+// Hover/hover and keyboard focus states are still clear (bg-accent on
+// hover, the shared focus ring on focus-visible) even without a resting
+// border.
+const BORDERLESS_TRIGGER =
+  "h-auto w-auto gap-2 rounded-md border-none bg-transparent px-2 py-1.5 shadow-none hover:bg-accent focus:ring-2 focus:ring-ring";
 
 // Replaces the old per-world "chip" link row (page.tsx) and the status/
 // kind chip-link rows (lessons-table.tsx) with three dropdown selects,
@@ -64,14 +72,15 @@ export function LessonsFilterBar({
   }
 
   return (
-    <div className={glassPanelSubtle("flex flex-wrap items-end gap-4 p-4")}>
-      <div className="space-y-1">
-        <Label className="text-xs text-muted-foreground">World</Label>
+    <div className="divide-border flex flex-wrap items-center divide-x">
+      <div className="flex items-center gap-2 py-1 pr-4">
+        <Globe2 className="text-muted-foreground h-4 w-4 shrink-0" aria-hidden />
+        <span className="text-muted-foreground text-sm">World</span>
         <Select
           value={worldId}
           onValueChange={(value) => go({ worldId: value, kind: kind ?? "all", status: status ?? "all" })}
         >
-          <SelectTrigger className="w-56">
+          <SelectTrigger className={BORDERLESS_TRIGGER}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -85,13 +94,14 @@ export function LessonsFilterBar({
         </Select>
       </div>
 
-      <div className="space-y-1">
-        <Label className="text-xs text-muted-foreground">Status</Label>
+      <div className="flex items-center gap-2 px-4 py-1">
+        <CircleCheck className="text-muted-foreground h-4 w-4 shrink-0" aria-hidden />
+        <span className="text-muted-foreground text-sm">Status</span>
         <Select
           value={status ?? "all"}
           onValueChange={(value) => go({ worldId, kind: kind ?? "all", status: value })}
         >
-          <SelectTrigger className="w-40">
+          <SelectTrigger className={BORDERLESS_TRIGGER}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -104,13 +114,14 @@ export function LessonsFilterBar({
         </Select>
       </div>
 
-      <div className="space-y-1">
-        <Label className="text-xs text-muted-foreground">Kind</Label>
+      <div className="flex items-center gap-2 pl-4 py-1">
+        <Shapes className="text-muted-foreground h-4 w-4 shrink-0" aria-hidden />
+        <span className="text-muted-foreground text-sm">Kind</span>
         <Select
           value={kind ?? "all"}
           onValueChange={(value) => go({ worldId, kind: value, status: status ?? "all" })}
         >
-          <SelectTrigger className="w-44">
+          <SelectTrigger className={BORDERLESS_TRIGGER}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

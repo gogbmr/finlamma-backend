@@ -1,6 +1,7 @@
-import { BookOpen } from "lucide-react";
+import { BookOpen, CheckCircle2, Clock, Layers } from "lucide-react";
 import Link from "next/link";
 import { Forbidden } from "@/components/admin/forbidden";
+import { KpiTileGrid } from "@/components/admin/kpi-tile";
 import { PageHeader } from "@/components/admin/page-header";
 import { Button } from "@/components/ui/button";
 import { AdminGlassBackground, glassPanel } from "@/components/admin/glass";
@@ -102,10 +103,22 @@ export default async function LessonsPage({
   // Doubt Zone lessons across every world (CLAUDE.md rule 15,
   // docs/ARCHITECTURE.md D13/D72): runWithConcurrencyLimit, not a bare
   // Promise.all, when "All worlds" pulls getLessonEditorData for every
-  // world at once. A single-world view keeps the original one-call shape.
+  // world at once. Always fetched (not just for the "All worlds" filter)
+  // since the stat cards below are global counts, independent of whichever
+  // world the table itself is currently filtered to - matching the
+  // approved reference screenshot, where "Worlds: 7" stays the real total
+  // even while "World" is filtered to one specific world.
+  const allLessons: LessonRow[] = (
+    await runWithConcurrencyLimit(worlds.map((w) => () => getLessonEditorData(w.id)), DB_CONCURRENCY_LIMIT)
+  ).flat();
+  // allLessons already has every world's rows (fetched above for the stat
+  // cards), so the single-world table view filters it in memory instead of
+  // a second, redundant getLessonEditorData call for the same world.
   const lessons: LessonRow[] = isAllWorlds
-    ? (await runWithConcurrencyLimit(worlds.map((w) => () => getLessonEditorData(w.id)), DB_CONCURRENCY_LIMIT)).flat()
-    : await getLessonEditorData(selectedWorld!.id);
+    ? allLessons
+    : allLessons.filter((l) => l.worldId === selectedWorld!.id);
+  const publishedCount = allLessons.filter((l) => l.status === "published").length;
+  const draftCount = allLessons.length - publishedCount;
 
   const pageState = readPageParams(params, {
     defaultSort: "chapter",
@@ -150,6 +163,15 @@ export default async function LessonsPage({
             }
           />
         </div>
+
+        <KpiTileGrid
+          tiles={[
+            { icon: BookOpen, label: "Total Lessons", value: allLessons.length.toLocaleString("en-IN"), tone: "primary" },
+            { icon: CheckCircle2, label: "Published", value: publishedCount.toLocaleString("en-IN"), tone: "success" },
+            { icon: Clock, label: "Drafts", value: draftCount.toLocaleString("en-IN"), tone: "warning" },
+            { icon: Layers, label: "Worlds", value: worlds.length.toLocaleString("en-IN"), tone: "info" },
+          ]}
+        />
 
         <LessonsFilterBar
           worlds={worlds.map((w) => ({ id: w.id, order: w.order, title: w.title }))}

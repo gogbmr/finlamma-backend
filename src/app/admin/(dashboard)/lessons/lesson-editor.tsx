@@ -407,7 +407,7 @@ function LocalizedFieldGroup({
                 <Input {...register(path as FieldPath<LessonFormValues>)} disabled={disabled} />
               )}
               {warning && (
-                <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-1 text-xs text-amber-700 dark:text-amber-400">
+                <p className="rounded-md border border-admin-warning/40 bg-admin-warning-bg px-1.5 py-1 text-xs text-admin-warning-text">
                   {warning}
                 </p>
               )}
@@ -592,7 +592,7 @@ function CueFields({
         </div>
       </div>
       {warning && (
-        <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-1 text-xs text-amber-700 dark:text-amber-400">
+        <p className="rounded-md border border-admin-warning/40 bg-admin-warning-bg px-1.5 py-1 text-xs text-admin-warning-text">
           {warning}
         </p>
       )}
@@ -652,7 +652,7 @@ function VideoContentSection({
           )}
         </div>
         {scenesWarning && (
-          <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-1 text-xs text-amber-700 dark:text-amber-400">
+          <p className="rounded-md border border-admin-warning/40 bg-admin-warning-bg px-1.5 py-1 text-xs text-admin-warning-text">
             {scenesWarning}
           </p>
         )}

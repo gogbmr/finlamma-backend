@@ -1,186 +1,278 @@
-# Admin design system (step 1B)
+# Admin design system (step 1C - light/dark theme + master spec)
 
-Researched with the `ui-ux-pro-max` skill (commands and results below); the founder's rules,
-CLAUDE.md, and the existing Finlamma brand override the skill's advice wherever they conflict -
-most visibly on color and typography, both rejected below in favor of the existing brand tokens.
+Priority order for this and every future admin-UI step: this step's own prompt > CLAUDE.md >
+`docs/admin-ui-master-spec.md` (the founder-approved design spec) + the approved reference
+screenshot (`ui_file/screens/admin/`) > the `ui-ux-pro-max` skill. The skill was used this step
+only to check accessibility/table/form/navigation conventions against the spec, never to propose
+a different visual direction - see step 1B's section below for what it said and what was
+rejected (still accurate, unchanged this step).
 
-## Skill commands run and what they said
+## Part A - Theme architecture
 
-All run from `.claude/skills/ui-ux-pro-max` with `python scripts/search.py ...`.
+### The core problem and why it's not "just add next-themes"
 
-### 1. Design system search
+`next-themes` always toggles its class/attribute on `<html>` - there is no supported "scope to a
+subtree" option (confirmed against its own docs: a nested `ThemeProvider` is ignored entirely,
+"ignores nested ThemeProviders"). That's a problem here because `<html>` is shared by the ENTIRE
+app - the public homepage, the legal pages, the parent-consent pages, and the admin dashboard all
+render under the one root layout. The founder's rule is that the public site must never change in
+either theme, including when moving between it and admin, and localStorage (where next-themes
+keeps the saved choice) is shared per-origin - so a visitor who toggled admin dark mode will have
+`.dark` applied to `<html>` on their very next page load anywhere on the site, public pages
+included, not just admin.
 
-```
-python scripts/search.py "education fintech admin dashboard internal tool" --design-system --variance 3 --density 8 -p "Finlamma Admin"
-```
+**The fix**: every existing shared token (`--background`, `--foreground`, `--card`, `--primary`,
+`--muted-foreground`, `--border`, ... - the full shadcn-shaped set in `src/app/globals.css`, used
+by both admin and a few public pages' shared `ui/*` components) is left **completely untouched**
+at `:root` - no `.dark` override exists for any of them at the root level, so `.dark` being
+present on `<html>` has **zero effect** on anything using them, anywhere. A **new**, separate set
+of `--admin-*` tokens (light value at `:root`, dark value under `.dark`) carries the actual
+theme-reactive colors. A single indirection rule -
 
-- **Pattern - accepted**: *App Shell (Sidebar + Filterable Data Table + Detail Panel)*: sidebar/top
-  nav, filter & search bar, KPI/status strip, primary data table, detail panel. This is exactly the
-  shape the admin already has (sidebar, `DataTable` with search/sort/pagination, a View/detail
-  page per entity) - confirms the structure, didn't require inventing a new one.
-- **Style - accepted**: *Minimalism & Swiss Style* - "clean, simple, spacious, functional, white
-  space, high contrast, geometric, sans-serif, grid-based, essential... enterprise apps,
-  dashboards... professional tools." This is the direction behind every spacing/hierarchy change
-  in Part C below.
-- **Colors - rejected**: the skill returned a dark theme (`background #0F172A`, `primary #1E293B`,
-  accent `#22C55E` green). The founder's brief is a **light**, **purple**-accented admin, using
-  Finlamma's own existing brand tokens - the skill has no notion of this brand, so its palette was
-  never going to match and isn't used anywhere. See "Final colors" below for what's actually used.
-- **Typography - rejected**: *Fira Code / Fira Sans* ("dashboard, data, analytics, code,
-  technical"). Admin already uses Inter (`src/components/admin/glass.tsx`'s
-  `ADMIN_GLASS_FONT_CLASS`), which covers the same "clean dashboard" mood without a code-editor
-  connotation or pulling in a second Google Font. Kept Inter, did not switch.
-- **Pre-delivery checklist - accepted and checked against**: contrast 4.5:1 (see below), visible
-  focus states (already true - every interactive primitive uses `focus-visible:ring-2`), no emoji
-  icons (already true - lucide-react throughout).
-
-### 2. Domain searches
-
-```
-python scripts/search.py "data table sortable filterable pagination" --domain ux -n 4
-python scripts/search.py "form sections validation sticky save" --domain ux -n 4
-python scripts/search.py "sidebar navigation grouped active item" --domain ux -n 4
-python scripts/search.py "focus visible contrast keyboard" --domain ux -n 4
+```css
+.admin-shell {
+  --background: var(--admin-bg);
+  --foreground: var(--admin-fg);
+  --card: var(--admin-card-bg);
+  /* ...every other shared token, same pattern... */
+}
 ```
 
-- **Tables**: "overflow-x-auto wrapper" for responsive overflow - already true (`Table`'s own
-  wrapper div in `src/components/ui/table.tsx`). "Bulk actions / multi-select" - noted, not
-  applied; Lessons doesn't need bulk delete/publish this step, out of scope.
-- **Forms**: "preserve input after a failed submit, never `form.reset()`" - already true (the
-  Lessons editor's server-error path calls `setError` per field, never resets on failure).
-  "Loading then success/error feedback" - already true (`useTransition` + `toast`). "Labels, not
-  placeholder-only" - already true (every field uses `<Label>`).
-- **Navigation**: "highlight the active item" - already true (`bg-primary text-primary-foreground`
-  on the active sidebar link - see "Final colors" for its contrast number).
-- **Accessibility**: "focus ring on every interactive control, including inside a dialog" -
-  already true. *"Focus Not Obscured"* (WCAG 2.2) flagged a real risk worth naming: a sticky
-  bottom bar (`StickyActionBar`) can cover a focused field lower on the page. Noted as a known,
-  deferred gap (see "Deferred" below) rather than fixed this step - fixing it properly needs
-  `scroll-padding-bottom` wired to the bar's actual height, which touches more than Lessons alone.
+- makes every *existing* admin component (already built on `bg-card`, `text-muted-foreground`,
+`bg-primary`, etc.) pick up the new admin tokens **with no per-component edit**, but *only* inside
+`.admin-shell` - a wrapper that exists solely in `src/app/admin/layout.tsx`, never on a public
+page. A public page sharing the same `ui/*` primitive (the legal page's language `Select`, the
+consent pages' inputs) never renders `.admin-shell`, so it always falls back to the original
+`:root` values, regardless of what `<html>`'s class says.
 
-### 3. Stack searches
+### The portal problem this creates, and its fix
 
-```
-python scripts/search.py "app shell dashboard layout" --stack nextjs -n 3
-python scripts/search.py "data table form dialog" --stack shadcn -n 3
-```
+Dialogs, dropdowns, tooltips and selects all portal to `document.body` by default (Radix's own
+behavior) - outside whatever subtree React rendered them from, which means outside `.admin-shell`
+too. Left alone, an admin dialog opened from deep inside the dashboard would render with the
+**public** light defaults even while the rest of the page is dark (missing its `.admin-shell`
+ancestor). The fix: `src/components/admin/admin-portal.tsx` exports `AdminShell` (wraps the whole
+`/admin` subtree, sign-in included) and `useAdminPortalContainer()`, a context carrying a
+reference to that wrapper's real DOM node. Every portal-based primitive
+(`alert-dialog.tsx`, `popover.tsx`, `dropdown-menu.tsx`, `tooltip.tsx`, `select.tsx`,
+`admin/sheet.tsx`) now passes `container={useAdminPortalContainer() ?? undefined}` to its Radix
+`Portal` - targeting `.admin-shell` when one exists (always true in admin), falling back to
+Radix's own `document.body` default when it doesn't (every public page using the same `Select`).
+Sonner's `<Toaster>` needed no such fix - it renders in place, not via its own portal, so keeping
+it inside the dashboard layout (itself inside `.admin-shell`) was enough; `admin-toaster.tsx`
+syncs its own `theme` prop to next-themes' `resolvedTheme` so Sonner's internal light/dark
+palette never disagrees with an explicit in-app choice that differs from the OS preference.
 
-Both came back confirming existing convention, not changing anything: App Router + file-based
-routing (already the whole app), and shadcn's `Table` + TanStack `useReactTable` `DataTable`
-pattern (already `src/components/admin/data-table.tsx`).
+Clerk's own screens (sign-in, `UserButton`'s dropdown) needed a third approach, since Clerk isn't
+a Radix primitive: its `appearance.variables` accept plain `var(--admin-*)` string references
+(confirmed against Clerk's own docs - "Use CSS variables in React layout and styles"), resolved
+at paint time wherever Clerk actually renders. Since `--admin-*` tokens are defined globally
+(`:root`/`.dark`, not `.admin-shell`-scoped), this works correctly regardless of where Clerk
+portals its own UI, with no extra container plumbing - see `src/app/admin/layout.tsx`'s
+`CLERK_APPEARANCE` constant. No `@clerk/themes` package needed.
 
-## Final colors (existing Finlamma tokens, unchanged values, now with contrast numbers)
+### Setup
 
-No new colors were introduced. Every pair below is WCAG-contrast-checked (sRGB relative
-luminance, the same formula WCAG 2.x contrast uses) - all pass the 4.5:1 minimum for normal text;
-the ones used only for large text/icons (already ≥3:1) are noted.
+- `src/app/layout.tsx`: one `<ThemeProvider attribute="class" defaultTheme="system" enableSystem
+  storageKey="finlamma-theme">` wraps the whole app (next-themes' own requirement - it has to be
+  this high up for its no-flash injected script to work), `<html suppressHydrationWarning>` per
+  next-themes' own documented requirement.
+- `src/app/globals.css`: `@custom-variant dark (&:where(.dark, .dark *));` switches Tailwind's
+  `dark:` utility variant from its v4 default (`prefers-color-scheme` media query) to the same
+  class next-themes toggles, so the two can never disagree (this project had 6 files using a bare
+  `dark:` utility before step 1C - all since replaced with semantic tokens instead, see below, so
+  in practice nothing currently uses the `dark:` variant, but it's wired correctly for whenever
+  something does).
+- **CSP**: none exists in this project (checked `next.config.ts`, `src/middleware.ts` - no
+  `Content-Security-Policy` header is set anywhere), so next-themes' injected inline script needs
+  no `nonce`. If a CSP is added later, pass the same nonce to both the header and
+  `ThemeProvider`'s `nonce` prop.
 
-| Token | Hex | Used for | Contrast | Passes 4.5:1? |
-|---|---|---|---|---|
-| `--foreground` on `--background` | `#1e1b2e` on `#f7f6fb` | Body text | 15.61:1 | Yes |
-| `--muted-foreground` on `--background` | `#6b6478` on `#f7f6fb` | Secondary text, page page | 5.25:1 | Yes |
-| `--muted-foreground` on `--card` | `#6b6478` on `#ffffff` | Secondary text on white cards | 5.65:1 | Yes |
-| `--primary-foreground` on `--primary` | `#ffffff` on `#7c3aed` | Purple button/active-nav text | 5.70:1 | Yes |
-| `--secondary-foreground` on `--secondary` | `#4822bb` on `#ede9fe` | Secondary badges/chips | 7.96:1 | Yes |
-| `--destructive` on `--card` | `#dc2626` on `#ffffff` | Destructive button text, error text | 4.83:1 | Yes |
-| `--status-published-fg` on `--status-published-bg` | `#166534` on `#dcfce7` | "Published" badge | 6.49:1 | Yes |
-| `--status-draft-fg` on `--status-draft-bg` | `#92400e` on `#fef3c7` | "Draft" badge | 6.37:1 | Yes |
+### Final color tokens
 
-The one used-for-brand-identity-only pair (`--brand-violet-900 #4822bb` wordmark text on
-`--card #ffffff`) is large/bold display text, not body copy - it's 7.10:1 regardless, comfortably
-past even the stricter AAA 7:1 body-text threshold.
+No color in the spec was changed - every value below is exactly `docs/admin-ui-master-spec.md`
+§3's palette, except the four the founder flagged as too pale for 4.5:1 body text on white
+(muted text, success, warning, info) - those keep their spec value under an `-icon`/plain name
+for icon and accent use, with a separate, darkened `-text` pair added for actual text, computed to
+the nearest passing shade (HSL lightness search, same luminance formula WCAG 2.x contrast uses).
 
-## Direction
+| Token (light / dark) | Light hex | Dark hex | Used for |
+|---|---|---|---|
+| `--admin-bg` | `#FFFFFF` | `#0B0719` | Page background |
+| `--admin-bg-secondary` | `#F8F7FC` | `#110B25` | Secondary background |
+| `--admin-sidebar-bg` | `#FFFFFF` | `#100A22` | Sidebar (distinct from card in dark mode) |
+| `--admin-card-bg` | `#FFFFFF` | `#17102D` | Cards, popovers |
+| `--admin-surface-elevated` | `#F7F4FF` | `#1E153B` | Elevated surfaces, secondary badges |
+| `--admin-primary` | `#7C3AED` | `#7C3AED` | Primary purple |
+| `--admin-primary-hover` | `#6D28D9` | `#9333EA` | Hover darken (light) / lighten (dark) |
+| `--admin-primary-active` | `#7C3AED` | `#8B35F5` | Active sidebar item |
+| `--admin-highlight` | `#A78BFA` | `#A78BFA` | Purple highlight, dark-mode focus ring |
+| `--admin-fg` | `#171329` | `#F8F7FF` | Primary text |
+| `--admin-fg-secondary` | `#514A65` | `#B9B2CE` | Secondary text |
+| `--admin-muted-icon` | `#817A91` | `#89819F` | Muted **icon/accent only** - too pale for text |
+| `--admin-muted-text` | `#6C657A` (5.56:1) | `#89819F` (5.39:1, already safe) | Muted **text** |
+| `--admin-border` | `#E9E4F2` | `#30234B` | Borders |
+| `--admin-success` / `-text` / `-bg` | `#16A34A` / `#117F3A` (5.10:1) / `#DCFCE7` | `#22C55E` / same / `#113822` (5.72:1) | Published badge, success |
+| `--admin-warning` / `-text` / `-bg` | `#D97706` / `#A75C05` (4.85:1) / `#FFFBEB` | `#FBBF24` / same / `#3A2A0A` (8.30:1) | Draft badge, warning |
+| `--admin-danger` / `-text` / `-bg` | `#DC2626` / same (4.60:1) / `#FEF8F8` | `#EF4444` / same (4.99:1) / `#24090C` | Destructive, error |
+| `--admin-info` / `-text` / `-bg` | `#0284C7` / `#0275B0` (4.58:1) / `#EAF6FE` | `#38BDF8` / same (6.94:1) / `#0B2A3D` | In-progress badge, info |
 
-Professional admin tool for internal staff, not a consumer/game UI (that stays on the public
-site and the mobile app). Purple accent (the tokens above), solid light surfaces, strong
-contrast, comfortable for long work sessions. Laptop widths 1280-1536px; no mobile-specific
-layout work (the existing `lg:` sidebar-collapse/drawer behavior is untouched).
+All pass 4.5:1 for the text role they're actually used in; the plain `-icon`/base values are never
+used for body text, only icon fills and badge/tint accents (which only need 3:1, already true).
 
-## Visible redesign - shared parts, before vs after
+## Part B - Shell and shared parts (matching the approved reference screenshot)
 
-Color alone was step 1's mistake (glassmorphism removed, but layout/spacing/hierarchy left
-unchanged - which is why the UI "looked almost unchanged" even after that step; see the
-Turbopack-errors report for the other, bigger reason). Step 1B changes layout, spacing, type
-scale and density on every shared piece, so every admin page visibly changes:
+The reference screenshot (`ui_file/screens/admin/FINLAMMA Lessons Dashboard_ Dark and Light
+Modes.png`, dark on top / light below, the Lessons list) is the primary visual source for
+everything it shows; the master spec fills in what it doesn't (View/Edit/New/Delete, dialogs,
+tabs, other pages).
 
-| Part | Before | After |
+- **Sidebar** (~225px, `w-[225px]`): the existing Finlamma "F" mark (`public/brand/fmark.png` /
+  `fmark-light.png` - already-shipped assets, nothing created or downloaded), swapped per theme by
+  the new `AdminLogo` client component, "FINLAMMA" + "Admin Dashboard" stacked underneath -
+  matching the image, not the previous side-by-side "FinLamma Admin" badge. Groups regrouped into
+  the founder's exact 5: **Content** (Worlds, Lessons, Questions, Mentors, Avatars, News Desk),
+  **Engagement** (Contests, Competitions, Badges, Rewards, Coach Notes, Home Popups), **Trading**
+  (Instruments, Ops Console), **People & Operations** (Consent, Doubt Zone, Staff, Roles, Activity
+  Log), **System** (Analytics, Legal, Settings) - every one of `AdminNavVisibility`'s 22 flags
+  appears in exactly one group (test: `admin-nav.test.tsx`). Active item: solid
+  `--admin-primary-active` background (a distinct, slightly brighter purple from the base primary
+  in dark mode, per the spec's own two separate tokens), `shadow-sm`. Collapsible groups (chevron,
+  already built), collapsible rail with tooltips (already built, step 1B) - unchanged this step.
+- **Header** (`h-[56px]`): purple vertical accent bar + the current section's name on the left
+  (`HeaderTitle`, derived from the same nav config the sidebar's active-item highlight uses, so
+  the two can never disagree) - this intentionally repeats the page header's own title below it,
+  matching the reference image (which does the same), not "the same title twice in a distracting
+  way" - the top header's version is small, plain text; the page header's is the large hero
+  moment. Right side: `ThemeToggle` (sun/moon, purple-filled selected side), then the staff
+  member's real name/email + role + Clerk's `<UserButton>` (avatar + account dropdown) - **no
+  notification bell**, since no staff-facing notification feature exists anywhere in
+  `src/server/notifications/**` (that domain is 100% learner-facing push notifications; a bell
+  here would be decorative, which the founder explicitly ruled out).
+- **Page header**: a purple banner (darker, narrow-range gradient - not the primary purple itself,
+  so the primary action button never blends into the banner's edge; spec §2 also says to avoid
+  "excessive gradients") holding the icon, title, description and action - no border, no
+  surrounding card (spec §5: "do not place the breadcrumb and page heading inside an unnecessary
+  bordered card" - the breadcrumb sits above the banner, plain and muted, exactly as in the
+  image). The approved castle artwork (found at
+  `ui_file/screens/news_page_ui/Twilight Castle Above Misty Mountains.png`, copied - not
+  created/downloaded - to `public/brand/page-header-castle.png`) sits on the right, masked to fade
+  to transparent toward the text, plus a flat gradient veil under the text column as a second,
+  pixel-independent guarantee that text stays readable regardless of the artwork underneath.
+  `showArtwork` defaults to `true` but can be turned off per page - the gradient alone "looks
+  finished when empty," per the founder's instruction. Same banner in both themes (uses the brand's
+  raw violet scale, not the theme-reactive admin tokens - intentional, matching the screenshot,
+  which shows an identical banner in both modes).
+- **Stat cards**: `KpiTile`/`KpiTileGrid` rebuilt with a colored icon tile (tone: primary/success/
+  warning/info) to the left of label+value, compact height, four equal-weight cards in a row (no
+  more "first tile is bigger" emphasis logic - the reference image shows all four equal). Used by
+  Lessons' Total/Published/Drafts/Worlds (real counts, computed server-side, not the reference
+  image's example numbers) and automatically restyled on Ops/Analytics/News Desk too, since they
+  already import the same shared component.
+- **Filters**: one open row (`divide-x`, no outer box, no per-dropdown border) - the image wins
+  over the spec's "dropdown has its own subtle border" here, exactly as instructed. Each filter is
+  icon + label + a borderless `Select` trigger; hover (`hover:bg-accent`) and keyboard focus
+  (`focus:ring-2`) stay clearly visible despite no resting border.
+- **List heading + toolbar**: "Lesson List (N)" with a book icon, search on the right. **No
+  separate filter button** - every filter it would open (world/status/kind) already has its own
+  always-visible control in the row above; a second button opening the same three controls again
+  would be decorative, which the founder's instruction explicitly rules out ("must do something
+  useful, otherwise leave it out").
+- **Table**: tinted header row, sort arrows (already built), a purple chapter **chip** (was plain
+  text), a thumbnail **tile** per row (no lesson has a real stored image - there's no thumbnail
+  field in the schema and this step adds no new DB field - so every row shows a clean per-kind
+  icon tile, with a small play-icon overlay for video lessons), a Kind **badge** with its own icon
+  (was plain text), View/Edit/Delete icon buttons now wrapped in `Tooltip` (was only a native
+  `title=` attribute). Pagination added in the same style (the reference image doesn't show it,
+  since its 25-row example fits on one page, but the spec calls for it and `DataTablePagination`
+  already existed).
+- **Buttons/inputs/selects/badges/cards/tabs/dialogs/tooltips/toasts/skeleton/empty/error
+  states**: all already share one set of primitives (`src/components/ui/*` +
+  `src/components/admin/*`) from steps 1/1B; this step's only change to them was the theme/portal
+  wiring above - no new visual inconsistency introduced.
+- **Compact spacing, no outer page container**: the Lessons page and its filter bar were already
+  free of an outer "whole page" box from step 1B; this step removed the filter bar's own
+  bordered-card wrapper specifically (see Filters above).
+- **Sticky Save bar never hides a focused field**: `scroll-padding-bottom: 6rem` added to `html`
+  (the real scrolling element - the admin shell has no separate inner scroll container, so this
+  has to live there, not on `.admin-shell` itself) - harmless on the public site, which has no
+  sticky bottom bar for it to matter to.
+
+## Part C - Lessons (the finished sample)
+
+List (stat cards with real counts, open filter row, toolbar, tinted/chipped/thumbnailed/
+tooltipped table, pagination), View (playable video, quiz questions/options/correct answers/
+explanations via `QuestionAnswerView`, gated on `question.view`), New, Edit (Combobox pickers, no
+raw ids), Delete (`ConfirmDialog`, blocked server-side when real learner history exists) - see
+step 1B's report for what was already built; this step's additions are the theme/portal wiring
+(automatic, no Lessons-specific code) plus the List page's visual rework above. One more raw-JSON
+spot found and fixed in step 1B's own follow-up: the Preview modal.
+
+## Part D - Every other admin page: what it automatically got vs. still needs
+
+Every admin `page.tsx` except the bare `/admin` landing redirect already uses the shared
+`PageHeader` + `AdminGlassBackground` (confirmed by grep - `(dashboard)/page.tsx` is the one
+exception, and it renders nothing but a server-side redirect). Because `.admin-shell`'s token
+indirection is applied centrally in `globals.css`/`glass.tsx`, **every one of those pages now
+themes correctly in light and dark mode already, with no per-page edit** - including picking up
+the new page-header banner/castle artwork automatically, since they all call the same
+`PageHeader` component. The hardcoded-color sweep (raw Tailwind palette colors - amber/emerald/sky
+- bypassing the semantic tokens) covered the **entire** `src/app/admin` tree, not just Lessons:
+33 occurrences across 15 files, all replaced with `--admin-warning`/`-success`/`-info` tokens (see
+git history on this commit for the full file list) - confirmed zero remain anywhere in admin.
+
+What's still **content**-level work (explicitly out of scope this step - "do not redesign their
+content yet"), grouped into batches of 2-3 menus for a later phase:
+
+| Batch | Menus | Still needs |
 |---|---|---|
-| Sidebar (`layout.tsx`, `admin-nav.tsx`) | `w-60`, `py-6/px-4`, groups `gap-1`, links `py-2` `rounded-md` | `w-64`, groups `gap-4` (clearer separation), links `py-2.5` `rounded-lg`, active item gets a `shadow-sm` on top of the purple fill |
-| Top header | `py-3`, brand wordmark only, staff email `text-xs` | Fixed `h-16`, **current section name shown as the page title** (`HeaderTitle`, new - see below), staff email bumped to `text-sm` |
-| Page header (`page-header.tsx`) | Title `text-xl`, icon chip `h-10 w-10`, no space between title/description | Title `text-2xl font-semibold tracking-tight`, icon chip `h-11 w-11`, one main action button is full-size purple (not `size="sm"`) |
-| Section cards (`section-card.tsx`) | `p-5`, `space-y-3` | `p-6`, `space-y-4` |
-| Sticky Save bar (`sticky-action-bar.tsx`) | `p-4`, `gap-2` | `px-5 py-4`, `gap-2.5` |
-| Table rows/header (`table.tsx`) | Header `h-10`, cells `p-3`, no header background | Header `h-11` with a `bg-muted/50` tint so it visually separates from rows, cells `px-4 py-3.5` (more comfortable row height) |
-| Buttons (`button.tsx`) | `h-9`, `rounded-md`, flat | `h-10`, `rounded-lg`, `shadow-sm` on filled variants |
-| Inputs/Select/Textarea | `h-9`, `rounded-md` | `h-10`, `rounded-lg` (matches buttons) |
-| Popover/Dropdown/Command panels | `rounded-md` | `rounded-lg` (matches Card) |
-| Badges | `px-2 py-0.5` | `px-2.5 py-1` (readable against the taller rows above) |
-| Page/section vertical rhythm (Lessons pages) | `space-y-3` throughout | `space-y-6` between major blocks |
+| 1 | Worlds, Questions, Mentors | Open-row filter bar (currently boxed `Select`s, like Lessons was); chip/thumbnail/badge table cells; tooltips on row-action icons |
+| 2 | Avatars, News Desk | Same table/filter polish; News Desk's own KPI row already gets the new `KpiTile` styling automatically |
+| 3 | Contests, Competitions, Badges | Table/filter polish; Competitions/Contests' existing pill badges (already migrated off raw Tailwind colors this step) could adopt the new chip/icon-tile pattern |
+| 4 | Rewards, Coach Notes, Home Popups | Table/filter polish; Home Popups' and Roles' raw hand-rolled `<table>` elements (flagged in `docs/admin-redesign-audit.md`) still bypass the shared `Table`/`DataTable` components entirely - a real gap, not just a styling one |
+| 5 | Instruments, Ops Console | Ops' KPI tiles already re-theme automatically; its own sub-panels (risk thresholds, symbol master) still need the open-filter/table polish |
+| 6 | Consent, Doubt Zone | Table/filter polish; Consent's free-text user-id lookup (flagged in the audit) still needs a name-search Combobox instead |
+| 7 | Staff, Roles, Activity Log | Staff table's Clerk-ID-first column (flagged in the audit) still needs reordering to lead with email/name |
+| 8 | Analytics, Legal, Settings | Settings' 9-editor single-scroll layout (flagged in the earlier UI/UX pass) still needs tabs or section navigation; Legal/Analytics mostly need table/filter polish only |
 
-**New**: `src/components/admin/header-title.tsx` (`HeaderTitle`) - a small Client Component (a
-Server Component layout can't read the current pathname on its own) that shows the active nav
-section's name in the top header, derived from the exact same config the sidebar's own
-active-item highlight uses (`getActiveNavLabel`, newly exported from `admin-nav.tsx`) - so the
-header and sidebar can never name the current section differently.
+Also still deferred from step 1B, unchanged: the `window.confirm(...)` sites in 10 editors
+(`worlds`, `mentors`, `questions`, `badges`, `coach-notes`, `competitions`, `contests`, `rewards`,
+`instruments`, `home-popups`), and those same domains' raw-JSON "Advanced" panels.
 
-## Glassmorphism removed (unchanged from step 1, still true)
+## Spec section compliance
 
-Every admin surface is a solid card: `var(--card)` background, a plain `var(--border)` border, a
-subtle shadow, no `backdrop-filter`. Done by redefining `src/app/globals.css`'s
-`.admin-glass-panel`/`-subtle`/`-chrome` classes and `src/components/admin/glass.tsx`'s
-`AdminGlassBackground`, keeping every exported name identical so no per-page edit was needed. The
-public website was never touched (it never imports from `src/components/admin/`). The only blur
-anywhere in admin is `ConfirmDialog`'s dimmed backdrop (Radix AlertDialog's overlay) - the mobile
-nav drawer's overlay blur was removed to make that true.
-
-## Components
-
-**New primitives** (`src/components/ui/`): `tabs.tsx`, `checkbox.tsx`, `switch.tsx`,
-`radio-group.tsx`, `popover.tsx`, `tooltip.tsx`, `dropdown-menu.tsx`, `command.tsx` (cmdk),
-`combobox.tsx` (`Combobox` - searchable single-select, the "pick by name, not a pasted id"
-control).
-
-**Promoted from the Lessons editor, shared now**: `section-card.tsx` (`SectionCard`),
-`sticky-action-bar.tsx` (`StickyActionBar`).
-
-**New, domain-agnostic renderer**: `question-render.tsx` (`QuestionAnswerView`/`QuestionCard`) -
-plain-language rendering for all 7 question formats, correct answer clearly marked. No
-Lessons-specific import, so Questions' own View page can reuse it later instead of its current
-raw-JSON panel.
-
-**Fixed**: `DataTable`'s clickable rows are keyboard-operable (`tabIndex`, `role="button"`,
-`onKeyDown`, focus ring) - applies to every table built on it, not just Lessons. The admin header
-shows a staff member's email, never their raw Clerk id.
-
-## ConfirmDialog - one dialog, delete and discard-changes alike
-
-Lessons uses `ConfirmDialog` for both Delete (`lesson-delete-button.tsx`, reachable from the list
-and the View page) and discard-unsaved-changes (`useUnsavedChangesGuard` in `lesson-editor.tsx`,
-replacing `window.confirm(...)` for a same-page link click - the browser's own tab-close/reload
-prompt is untouched, there's no custom-dialog equivalent for that one).
-
-**Remaining `window.confirm(...)` sites, deferred**: `worlds/world-editor.tsx`,
-`mentors/mentor-editor.tsx`, `questions/question-editor.tsx`, `badges/badge-editor.tsx`,
-`coach-notes/coach-note-editor.tsx`, `competitions/competitions-editor.tsx`,
-`contests/contests-editor.tsx`, `rewards/reward-editor.tsx`, `instruments/instrument-editor.tsx`,
-`home-popups/home-popup-editor.tsx`.
+| Spec section | Status | Reason |
+|---|---|---|
+| §1 Project overview | Done | No functional/API/schema change; existing routes preserved |
+| §2 Design philosophy | Done | Minimal, purple-accent, no glass/excessive gradients/mascots |
+| §3 Colour system | Done | Full light/dark token set, §A above, with AA-safe text variants |
+| §4A Sidebar | Done | 225px, logo+subtitle stacked, 5 groups, collapsible+tooltips |
+| §4B Header | Done | 56px, accent+title, theme toggle, name/role/avatar - no bell (no feature to back it) |
+| §4C Main content | Done | Compact padding, no outer bordered container |
+| §5 Page header | Done | Borderless banner, castle artwork, breadcrumb separate |
+| §6 Typography | Done | Inter, existing scale from step 1B |
+| §7 Buttons | Done | From step 1B; states unchanged, now theme-reactive |
+| §8 Inputs | Done | From step 1B; now theme-reactive |
+| §9 Labels/forms | Done | Unchanged, already compliant |
+| §10 Dropdowns | Partly done | Lessons' filters go borderless per the image; other pages' dropdowns keep the spec's bordered default (Part D) |
+| §11 Links | Done | Unchanged, already compliant |
+| §12 Cards/statistics | Done | New `KpiTile` icon-tile style, real counts on Lessons |
+| §13 Tables | Partly done | Lessons fully redone (chip/thumbnail/badge/tooltip); other domains still plain (Part D) |
+| §14 Status badges | Done | Theme-reactive via `.admin-shell`'s `--status-*` indirection |
+| §15 Images/media | Partly done | Lessons' thumbnail fallback done; no domain has a real stored thumbnail to test the real-image branch |
+| §16 Modals | Done | `ConfirmDialog`, themed, portal-container-corrected |
+| §17 Tooltips | Done | New `Tooltip` primitive, used on Lessons' row actions |
+| §18 Notifications/toasts | Done | Sonner, theme-synced; no bell added (no feature) |
+| §19 Icons | Done | lucide-react throughout, unchanged |
+| §20 Spacing | Done | From step 1B, 4px-based scale |
+| §21 Responsive | Deferred | Explicitly out of scope this step (laptop only, 1280-1536px) |
+| §22 Light/dark consistency | Done | Same layout/dimensions/typography in both themes, only color differs |
+| §23 Next.js implementation | Done | App Router, existing structure, no new client-heavy patterns |
+| §24 Accessibility | Done | Focus rings, ARIA labels, `scroll-padding-bottom` fix; "Focus Not Obscured" risk closed |
+| §25 Performance | Done | No new unnecessary client components; theme read is a single context |
+| §26 Final rules | Partly done | Global design system + Lessons done; "every module" still pending (Part D's batches) |
 
 ## Packages added
 
-All eight pre-approved, none substituted, nothing else added: `@radix-ui/react-tabs`,
-`@radix-ui/react-checkbox`, `@radix-ui/react-switch`, `@radix-ui/react-radio-group`,
-`@radix-ui/react-popover`, `@radix-ui/react-tooltip`, `@radix-ui/react-dropdown-menu`, `cmdk`.
-
-## Deferred (known, not done this step)
-
-- The "Focus Not Obscured" risk from the accessibility search (a sticky bar covering a focused
-  field) - not fixed; needs `scroll-padding-bottom` sized to the bar's real height, which is
-  bigger than a Lessons-only change.
-- The raw-JSON "Advanced" panel pattern on 8 other domains' editors/views (Worlds, Badges,
-  Questions, Mentors, Coach Notes) - removed only from Lessons (both its Edit form's old panel and
-  its Preview modal, which also dumped raw JSON and is now rendered per-kind instead).
-- The 10 `window.confirm(...)` sites above.
-- Staff table's Clerk-ID-first column, Consent's free-text user-id lookup - see
-  `docs/admin-redesign-audit.md`.
-- No mobile-layout work, per the founder's instruction.
+`next-themes` only, this step (the one pre-approved package). Step 1B's eight Radix
+primitives + `cmdk` remain the only others added across this whole redesign.

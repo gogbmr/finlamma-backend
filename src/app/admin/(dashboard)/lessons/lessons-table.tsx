@@ -1,7 +1,19 @@
 "use client";
 
 import type { ColumnDef } from "@tanstack/react-table";
-import { BookOpen, Eye, Pencil, Trash2 } from "lucide-react";
+import {
+  BookOpen,
+  Drama,
+  Eye,
+  Film,
+  HelpCircle,
+  MessageSquareText,
+  Pencil,
+  PlayCircle,
+  Swords,
+  Trash2,
+  type LucideIcon,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
@@ -18,8 +30,23 @@ import { EmptyState } from "@/components/admin/empty-state";
 import { glassPanel } from "@/components/admin/glass";
 import { StatusBadge } from "@/components/admin/status-badge";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { LocalizedText } from "@/server/shared/schemas";
 import { deleteLessonAction } from "./actions";
+
+// One icon per lesson kind - used for both the Kind badge and the
+// thumbnail fallback tile (no lesson has a real stored image - there is no
+// thumbnail field in the schema, and this redesign adds no new DB field -
+// so every row uses this tile; the real-image branch below is future-safe
+// dead code until one is added).
+export const KIND_ICONS: Record<string, LucideIcon> = {
+  video: Film,
+  story: BookOpen,
+  quiz: HelpCircle,
+  boss_quiz: Swords,
+  role_play: Drama,
+  doubt_zone: MessageSquareText,
+};
 
 export const KIND_LABELS: Record<string, string> = {
   video: "Video",
@@ -122,7 +149,11 @@ export function LessonsTable({
             extraParams={extraParams}
           />
         ),
-        cell: ({ row }) => <span className="font-mono text-xs">{row.original.chapter}</span>,
+        cell: ({ row }) => (
+          <span className="bg-admin-primary text-admin-primary-foreground inline-flex h-6 w-6 items-center justify-center rounded-md text-xs font-semibold">
+            {row.original.chapter}
+          </span>
+        ),
       },
       {
         id: "step",
@@ -140,7 +171,27 @@ export function LessonsTable({
       {
         id: "title",
         header: "Title",
-        cell: ({ row }) => row.original.title.en || "(untitled)",
+        cell: ({ row }) => {
+          const Icon = KIND_ICONS[row.original.kind] ?? BookOpen;
+          const isVideo = row.original.kind === "video";
+          return (
+            <div className="flex items-center gap-3">
+              {/* No lesson has a real stored thumbnail (no such DB field) -
+                  every row shows this clean kind-icon tile instead, per
+                  the founder's instruction. */}
+              <span className="bg-admin-surface-elevated text-admin-primary relative flex h-10 w-10 shrink-0 items-center justify-center rounded-lg">
+                <Icon className="h-5 w-5" aria-hidden />
+                {isVideo && (
+                  <PlayCircle
+                    className="text-admin-primary-foreground absolute -right-1 -bottom-1 h-4 w-4 rounded-full bg-admin-primary"
+                    aria-hidden
+                  />
+                )}
+              </span>
+              <span className="font-medium">{row.original.title.en || "(untitled)"}</span>
+            </div>
+          );
+        },
       },
       ...(showWorldColumn
         ? [
@@ -166,9 +217,15 @@ export function LessonsTable({
             extraParams={extraParams}
           />
         ),
-        cell: ({ row }) => (
-          <span className="text-xs">{KIND_LABELS[row.original.kind] ?? row.original.kind}</span>
-        ),
+        cell: ({ row }) => {
+          const Icon = KIND_ICONS[row.original.kind] ?? BookOpen;
+          return (
+            <span className="bg-admin-primary/10 text-admin-primary inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium">
+              <Icon className="h-3 w-3" aria-hidden />
+              {KIND_LABELS[row.original.kind] ?? row.original.kind}
+            </span>
+          );
+        },
       },
       {
         id: "status",
@@ -191,38 +248,55 @@ export function LessonsTable({
         cell: ({ row }) => (
           // Row click navigates to View (below) - stop propagation here so
           // these icon buttons (and the Link navigations inside View/Edit)
-          // never race against that row-level navigation.
-          <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-            <Button variant="ghost" size="icon" title="View" asChild>
-              <Link
-                href={`/admin/lessons/${row.original.id}`}
-                aria-label={`View ${row.original.title.en || row.original.id}`}
-              >
-                <Eye className="h-4 w-4" />
-              </Link>
-            </Button>
-            {(canEdit || canDelete) && (
-              <Button variant="ghost" size="icon" title="Edit" asChild>
-                <Link
-                  href={`/admin/lessons/${row.original.id}/edit`}
-                  aria-label={`Edit ${row.original.title.en || row.original.id}`}
-                >
-                  <Pencil className="h-4 w-4" />
-                </Link>
-              </Button>
-            )}
-            {canDelete && (
-              <Button
-                variant="ghost"
-                size="icon"
-                title="Delete"
-                aria-label={`Delete ${row.original.title.en || row.original.id}`}
-                onClick={() => setPendingDelete(row.original)}
-              >
-                <Trash2 className="h-4 w-4 text-destructive" />
-              </Button>
-            )}
-          </div>
+          // never race against that row-level navigation. TooltipProvider
+          // is hoisted once around the whole table below, not per row.
+          <>
+            <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button variant="ghost" size="icon" asChild>
+                    <Link
+                      href={`/admin/lessons/${row.original.id}`}
+                      aria-label={`View ${row.original.title.en || row.original.id}`}
+                    >
+                      <Eye className="h-4 w-4" />
+                    </Link>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>View</TooltipContent>
+              </Tooltip>
+              {(canEdit || canDelete) && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button variant="ghost" size="icon" asChild>
+                      <Link
+                        href={`/admin/lessons/${row.original.id}/edit`}
+                        aria-label={`Edit ${row.original.title.en || row.original.id}`}
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </Link>
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Edit</TooltipContent>
+                </Tooltip>
+              )}
+              {canDelete && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Delete ${row.original.title.en || row.original.id}`}
+                      onClick={() => setPendingDelete(row.original)}
+                    >
+                      <Trash2 className="text-destructive h-4 w-4" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Delete</TooltipContent>
+                </Tooltip>
+              )}
+            </div>
+          </>
         ),
       },
     ],
@@ -233,7 +307,18 @@ export function LessonsTable({
   return (
     <div className="space-y-4">
       <div className={glassPanel("space-y-4 p-6")}>
-        <div className="flex flex-wrap items-center justify-end gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+            <BookOpen className="text-admin-primary h-4 w-4" aria-hidden />
+            Lesson List ({total})
+          </h2>
+          {/* No separate "filter" icon button next to search, unlike the
+              reference screenshot - every filter it would open (world,
+              status, kind) already has its own always-visible control in
+              LessonsFilterBar above; a second button opening the same
+              three controls again would be decorative, which the founder
+              explicitly ruled out ("must do something useful, otherwise
+              leave it out"). */}
           <DataTableSearchForm
             pathname={pathname}
             state={state}
@@ -253,7 +338,7 @@ export function LessonsTable({
             }
           />
         ) : (
-          <>
+          <TooltipProvider delayDuration={300}>
             <DataTable
               columns={columns}
               data={rows}
@@ -269,7 +354,7 @@ export function LessonsTable({
               noun="lessons"
               extraParams={extraParams}
             />
-          </>
+          </TooltipProvider>
         )}
       </div>
 
