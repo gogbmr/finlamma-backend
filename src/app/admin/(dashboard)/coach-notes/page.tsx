@@ -81,7 +81,7 @@ export default async function CoachNotesPage({
           />
         </div>
 
-        <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+        <div className="rounded-lg border border-admin-warning/40 bg-admin-warning-bg p-4 text-sm text-admin-warning-text">
           <p className="font-medium">Tone rule (docs/ARCHITECTURE.md D34)</p>
           <p className="mt-1">
             Every template must be encouraging and age-appropriate. Never shaming, never

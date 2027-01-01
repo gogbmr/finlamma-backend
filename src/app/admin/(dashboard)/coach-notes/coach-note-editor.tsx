@@ -121,7 +121,7 @@ function LocalizedFieldGroup({
               <label className="text-xs font-medium text-muted-foreground uppercase">{lang}</label>
               <Textarea {...register(path)} disabled={disabled} className="min-h-24" />
               {warning && (
-                <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-1 text-xs text-amber-700 dark:text-amber-400">
+                <p className="rounded-md border border-admin-warning/40 bg-admin-warning-bg px-1.5 py-1 text-xs text-admin-warning-text">
                   {warning}
                 </p>
               )}
@@ -332,7 +332,7 @@ function NewTemplateForm({ onDirtyChange }: { onDirtyChange: (dirty: boolean) =>
             </Select>
             <p className="text-xs text-muted-foreground">{PLACEHOLDER_HINTS[category]}</p>
           </div>
-          <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-900">
+          <p className="rounded-md bg-admin-warning-bg p-2 text-xs text-admin-warning-text">
             Encouraging and age-appropriate only - never shaming, never pressuring, never
             comparative (docs/ARCHITECTURE.md D34).
           </p>
@@ -492,7 +492,7 @@ function TemplateForm({
               <StatusBadge status={template.status}>{template.status}</StatusBadge>
             </div>
           </div>
-          <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-900">
+          <p className="rounded-md bg-admin-warning-bg p-2 text-xs text-admin-warning-text">
             Encouraging and age-appropriate only - never shaming, never pressuring, never
             comparative (docs/ARCHITECTURE.md D34).
           </p>

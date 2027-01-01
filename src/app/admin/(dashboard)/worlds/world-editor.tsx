@@ -188,7 +188,7 @@ function LocalizedFieldGroup({
               <label className="text-xs font-medium text-muted-foreground uppercase">{lang}</label>
               <Textarea {...register(path)} disabled={disabled} className="min-h-20" />
               {warning && (
-                <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-1 text-xs text-amber-700 dark:text-amber-400">
+                <p className="rounded-md border border-admin-warning/40 bg-admin-warning-bg px-1.5 py-1 text-xs text-admin-warning-text">
                   {warning}
                 </p>
               )}

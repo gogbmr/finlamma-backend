@@ -213,7 +213,7 @@ export function ArenaLeagueSettingsEditor({
             <span className="text-muted-foreground">Promote zone pays: </span>
             <span className="font-medium text-foreground">{promotePreview.afterCap} VM</span>
             {promotePreview.clamped && (
-              <span className="ml-2 text-xs font-medium text-amber-600">
+              <span className="ml-2 text-xs font-medium text-admin-warning-text">
                 clamped from {promotePreview.beforeCap} by the weekly cap
               </span>
             )}
@@ -222,7 +222,7 @@ export function ArenaLeagueSettingsEditor({
             <span className="text-muted-foreground">Safe zone pays: </span>
             <span className="font-medium text-foreground">{safePreview.afterCap} VM</span>
             {safePreview.clamped && (
-              <span className="ml-2 text-xs font-medium text-amber-600">
+              <span className="ml-2 text-xs font-medium text-admin-warning-text">
                 clamped from {safePreview.beforeCap} by the weekly cap
               </span>
             )}

@@ -673,7 +673,7 @@ function BadgeForm({
       )}
 
       {categoryMismatch && (
-        <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-700">
+        <p className="rounded-md border border-admin-warning/40 bg-admin-warning-bg px-3 py-2 text-xs font-medium text-admin-warning-text">
           Heads up: &ldquo;{category}&rdquo; doesn&apos;t match the usual category for this badge&apos;s metric(s)
           &mdash; double-check that&apos;s intentional.
         </p>

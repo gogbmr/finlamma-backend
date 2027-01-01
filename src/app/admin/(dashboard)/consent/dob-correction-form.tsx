@@ -74,7 +74,7 @@ export function DobCorrectionForm() {
 
       {result && !result.ok && <p className="text-sm text-destructive">{result.error}</p>}
       {result && result.ok && (
-        <p className="text-sm text-emerald-600">
+        <p className="text-sm text-admin-success-text">
           Updated to {result.dateOfBirth} ({result.isMinor ? "minor" : "adult"}).
         </p>
       )}

@@ -471,7 +471,7 @@ function ContestForm({
       <TextInputs label="Name" value={name} onChange={setName} />
 
       {structuralFieldsLocked && (
-        <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-700">
+        <p className="rounded-md border border-admin-warning/40 bg-admin-warning-bg px-3 py-2 text-xs font-medium text-admin-warning-text">
           This contest&apos;s window has started - instrument, window, criterion, qualification settings and
           prizes are locked (real entries/orders already depend on them). Name and rules text stay editable.
         </p>
@@ -544,7 +544,7 @@ function ContestForm({
           </SelectContent>
         </Select>
         {selectedCriterion?.caveat && (
-          <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-700">
+          <p className="rounded-md border border-admin-warning/40 bg-admin-warning-bg px-3 py-2 text-xs font-medium text-admin-warning-text">
             {selectedCriterion.caveat}
           </p>
         )}
@@ -643,7 +643,7 @@ function ContestForm({
             undone.
           </p>
           {contest?.unsettledReason && (
-            <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-700">
+            <p className="rounded-md border border-admin-warning/40 bg-admin-warning-bg px-3 py-2 text-xs font-medium text-admin-warning-text">
               Why it&apos;s still unsettled: {UNSETTLED_REASON_COPY[contest.unsettledReason]}
             </p>
           )}
