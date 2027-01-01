@@ -1,6 +1,7 @@
 "use client";
 
 import { Moon, Sun } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useTheme } from "next-themes";
 import { cn } from "@/lib/cn";
 
@@ -13,14 +14,26 @@ import { cn } from "@/lib/cn";
 // click, matching the image reference).
 export function ThemeToggle() {
   const { resolvedTheme, setTheme } = useTheme();
-  // next-themes only resolves the real theme after mount (it has to read
-  // localStorage/matchMedia client-side) - resolvedTheme is undefined
-  // until then, which doubles as a mounted flag with no extra
-  // useState/useEffect of our own (an effect that just calls setState
-  // synchronously on mount is a lint error here, react-hooks/set-state-in-
-  // effect - it causes a avoidable extra render). Rendering both buttons
-  // un-highlighted until mounted avoids a server/client markup mismatch.
-  const mounted = resolvedTheme !== undefined;
+  const [mounted, setMounted] = useState(false);
+
+  // Step 1E fix: step 1C used "resolvedTheme !== undefined" as a
+  // mounted flag to avoid an extra useState/useEffect pair, assuming the
+  // very first CLIENT render also sees resolvedTheme as undefined (same as
+  // the server). That assumption doesn't hold reliably - with a theme
+  // already saved, the real, reported bug was aria-checked/className
+  // differing between server and client on first paint. next-themes' own
+  // docs ("Avoid Hydration Mismatch") prescribe exactly the classic
+  // useState(false) + useEffect(() => setMounted(true), []) pattern below
+  // instead, which is what actually guarantees the first client render
+  // matches the server (both render the neutral, un-highlighted state),
+  // with the real theme applied only after mount. A mount-only flag
+  // effect is the one case where setting state synchronously in an effect
+  // is correct and necessary - react-hooks/set-state-in-effect is a useful
+  // general heuristic, not a rule this specific, library-documented
+  // pattern should bend to.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => setMounted(true), []);
+
   const isDark = mounted && resolvedTheme === "dark";
 
   return (
@@ -38,7 +51,9 @@ export function ThemeToggle() {
         onClick={() => setTheme("light")}
         className={cn(
           "flex h-6 w-6 items-center justify-center rounded-full transition-colors",
-          !isDark ? "bg-admin-primary text-admin-primary-foreground" : "text-admin-muted-icon hover:text-admin-fg",
+          mounted && !isDark
+            ? "bg-admin-primary text-admin-primary-foreground"
+            : "text-admin-muted-icon hover:text-admin-fg",
         )}
       >
         <Sun className="h-3.5 w-3.5" aria-hidden />
@@ -52,7 +67,9 @@ export function ThemeToggle() {
         onClick={() => setTheme("dark")}
         className={cn(
           "flex h-6 w-6 items-center justify-center rounded-full transition-colors",
-          isDark ? "bg-admin-primary text-admin-primary-foreground" : "text-admin-muted-icon hover:text-admin-fg",
+          mounted && isDark
+            ? "bg-admin-primary text-admin-primary-foreground"
+            : "text-admin-muted-icon hover:text-admin-fg",
         )}
       >
         <Moon className="h-3.5 w-3.5" aria-hidden />

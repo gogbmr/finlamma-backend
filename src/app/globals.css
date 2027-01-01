@@ -458,3 +458,26 @@ body {
 html {
   scroll-padding-bottom: 6rem;
 }
+
+/* Step 1E pre-merge fix: step 1D raised disabled:opacity-50 to 60% on
+   Button/Label/Input/Textarea/Select/Command directly, since 50% computed
+   to only 3.44:1 in light mode (fails 4.5:1) once the real root-cause text
+   color fix was in place - but those are SHARED ui/* primitives, and the
+   public consent flow (src/app/consent/*-client.tsx) also renders a
+   disabled Button while a submission is in flight, via this exact same
+   class. Raising the shared opacity-50 utility directly would have
+   quietly made that public Button look slightly less dimmed too -
+   contradicting "the public website must not get worse." Reverted the
+   component files back to opacity-50 (public: byte-identical to before
+   admin-ui-redesign) and scoped the 60% contrast fix here instead, to
+   .admin-shell only. */
+.admin-shell button:disabled,
+.admin-shell input:disabled,
+.admin-shell textarea:disabled,
+.admin-shell [role="combobox"]:disabled,
+.admin-shell [data-disabled="true"] {
+  opacity: 0.6;
+}
+.admin-shell .peer:disabled ~ .peer-disabled\:opacity-50 {
+  opacity: 0.6;
+}

@@ -115,7 +115,7 @@ function DocumentEditor({ document }: { document: DocumentState }) {
           <span>
             Published: v{document.published.version}
             {document.published.publishedAt &&
-              ` on ${new Date(document.published.publishedAt).toLocaleDateString()}`}
+              ` on ${new Date(document.published.publishedAt).toLocaleDateString("en-IN")}`}
           </span>
         ) : (
           <span>Not published yet</span>

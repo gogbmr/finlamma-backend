@@ -209,10 +209,10 @@ export function ConsentReviewTable({
                     )}
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
-                    {new Date(row.requestedAt).toLocaleString()}
+                    {new Date(row.requestedAt).toLocaleString("en-IN")}
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
-                    {row.actedAt ? new Date(row.actedAt).toLocaleString() : "—"}
+                    {row.actedAt ? new Date(row.actedAt).toLocaleString("en-IN") : "—"}
                   </TableCell>
                   <TableCell>
                     {row.deleted ? (
