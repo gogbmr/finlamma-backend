@@ -2,46 +2,28 @@ import { Inter } from "next/font/google";
 import type { ComponentType, ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
-// Site-wide admin "liquid glass" look (promoted from a /admin/worlds-only
-// trial once the founder signed off on it there - see git history on
-// src/app/admin/(dashboard)/worlds/glass.tsx for the original trial and its
-// references: https://www.uistyleguide.com/style/glassmorphism and
-// https://www.uistyleguide.com/style/liquid-glass for the design/layout
-// technique, our own brand palette throughout, never the reference sites'
-// colors). Every admin page under src/app/admin/(dashboard) uses this one
-// shared recipe now - don't fork a second copy per domain.
-//
-// The actual "liquid glass" recipe: a flat bg-white/NN reads as "frosted
-// white card", not glass - the real look comes from (a) a diagonal GRADIENT
-// fill instead of a flat tint, mixing our own brand violet through at low
-// opacity so the panel carries real color/texture rather than going pure
-// white, (b) backdrop-saturate alongside backdrop-blur, which is what makes
-// colors showing through the glass (the background blobs behind) look
-// vivid instead of washed out, and (c) a dual shadow - a soft violet outer
-// glow plus a 1px inset top highlight - for the glossy "light catching a
-// glass edge" look a single shadow can't give. backdrop-saturate-150 (not
-// the reference's 180%) and modest opacity stops - kept tasteful for a
-// fintech admin tool, not a flashy consumer showcase.
-//
-// As of the shell/responsive redesign (phase 1), these point at real CSS
-// classes in src/app/globals.css (.admin-glass-panel/-subtle) instead of an
-// inline Tailwind utility string - same visual recipe, byte-for-byte, just
-// moved so it can carry prefers-reduced-transparency and
-// no-backdrop-filter-support fallbacks, which Tailwind v4 has no built-in
-// variant for. Every page already using GLASS_PANEL/glassPanel(...) picks
-// up those fallbacks automatically, with no per-page change needed.
+// Site-wide admin surface styling. Glassmorphism (blur/transparency/
+// gradient-through) was removed in the admin redesign, step 1
+// (docs/admin-design-system.md) - the founder's direction for this pass is
+// "professional admin tool... solid light surfaces, strong contrast,
+// comfortable for long work," the opposite of the old liquid-glass look.
+// Every admin page under src/app/admin/(dashboard) still imports these same
+// names (GLASS_PANEL/glassPanel(), etc.) - only deliberately NOT renamed,
+// so this one file + the CSS classes it points at
+// (src/app/globals.css's .admin-glass-panel/-subtle/-chrome, now solid
+// cards) is the only place that needed to change. Don't fork a second copy
+// of any of these per domain.
 export const GLASS_PANEL = "admin-glass-panel";
 
-// A slightly less prominent variant for panels nested inside another glass
-// panel (a sticky save bar, a reorder box, a KPI tile inside a console) -
-// same recipe, lower opacity stops so two stacked blurred/tinted layers
-// don't double up into mud.
+// A slightly less prominent variant for panels nested inside another panel
+// (a sticky save bar, a reorder box, a KPI tile inside a console) - same
+// card, a filled --muted background instead of --card so nesting still
+// reads as a visually distinct layer.
 export const GLASS_PANEL_SUBTLE = "admin-glass-panel-subtle";
 
-// Chrome level - the sidebar and top bar (phase 1, new). More opaque than
-// GLASS_PANEL above: permanent navigation needs to stay legible regardless
-// of what's scrolling behind it, so this trades some transparency for
-// reliability rather than reusing the content-panel recipe as-is.
+// Chrome level - the sidebar and top bar. Its own class (not merged into
+// GLASS_PANEL) in case the chrome ever needs to diverge from the content
+// panels again later.
 export const GLASS_CHROME = "admin-glass-chrome";
 
 export function glassPanel(className?: string) {
@@ -97,30 +79,13 @@ export function GlassIconChip({
   );
 }
 
-// Decorative, non-interactive background behind admin page content: a soft
-// diagonal gradient through our own violet/lavender tones (never the
-// reference site's vivid multi-hue one - still a fintech admin tool, not a
-// consumer app) plus a few large, heavily blurred color blobs for depth,
-// so the glass panels' blur actually has something to show through - on a
-// flat single-color background, "glass" just reads as a faint grey box.
-// `fixed` so it stays put while the page scrolls; `-z-10` and
-// `pointer-events-none` so it never sits above or intercepts clicks; the
-// admin shell's own opaque sidebar/header (bg-card, in layout.tsx, which
-// this deliberately never touches) occlude it outside the content area
-// without this needing to know that.
+// Background wrapper behind admin page content. Previously painted a
+// gradient plus several blurred color blobs for the glass panels to show
+// through - removed with glassmorphism itself; a flat, solid --background
+// fill is what "solid light surfaces, strong contrast" actually calls for.
+// Kept as its own component (not deleted) so every existing page's
+// `<AdminGlassBackground>` wrapper and the Inter font-class it applies to
+// the admin subtree both keep working with no per-page change.
 export function AdminGlassBackground({ children }: { children: ReactNode }) {
-  return (
-    <div className={cn(ADMIN_GLASS_FONT_CLASS, "relative")}>
-      <div
-        aria-hidden
-        className="fixed inset-0 -z-10 bg-gradient-to-br from-background via-brand-violet-100/70 to-background"
-      />
-      <div aria-hidden className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
-        <div className="absolute -top-24 -left-24 h-96 w-96 rounded-full bg-brand-violet-400/25 blur-3xl" />
-        <div className="absolute top-1/3 -right-32 h-[28rem] w-[28rem] rounded-full bg-brand-violet-600/15 blur-3xl" />
-        <div className="absolute bottom-0 left-1/4 h-80 w-80 rounded-full bg-secondary/80 blur-3xl" />
-      </div>
-      <div className="relative">{children}</div>
-    </div>
-  );
+  return <div className={cn(ADMIN_GLASS_FONT_CLASS, "relative bg-background")}>{children}</div>;
 }

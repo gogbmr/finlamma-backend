@@ -335,7 +335,7 @@ function LocalizedFieldGroup({
                 <Input {...register(path as FieldPath<QuestionFormValues>)} disabled={disabled} />
               )}
               {warning && (
-                <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-1 text-xs text-amber-700 dark:text-amber-400">
+                <p className="rounded-md border border-admin-warning/40 bg-admin-warning-bg px-1.5 py-1 text-xs text-admin-warning-text">
                   {warning}
                 </p>
               )}
@@ -554,7 +554,7 @@ function SingleSelectSections({ disabled, warnings }: { disabled: boolean; warni
           </SelectContent>
         </Select>
         {findWarning(warnings, "answer.correctIndex") && (
-          <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-1 text-xs text-amber-700 dark:text-amber-400">
+          <p className="rounded-md border border-admin-warning/40 bg-admin-warning-bg px-1.5 py-1 text-xs text-admin-warning-text">
             {findWarning(warnings, "answer.correctIndex")}
           </p>
         )}
@@ -628,7 +628,7 @@ function OrderingSections({ disabled, warnings }: { disabled: boolean; warnings:
           </div>
         ))}
         {findWarning(warnings, "answer.correctOrder") && (
-          <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-1 text-xs text-amber-700 dark:text-amber-400">
+          <p className="rounded-md border border-admin-warning/40 bg-admin-warning-bg px-1.5 py-1 text-xs text-admin-warning-text">
             {findWarning(warnings, "answer.correctOrder")}
           </p>
         )}
@@ -701,7 +701,7 @@ function SortBucketsSections({ disabled, warnings }: { disabled: boolean; warnin
           </Button>
         )}
         {findWarning(warnings, "answer.bucketByItemIndex") && (
-          <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-1 text-xs text-amber-700 dark:text-amber-400">
+          <p className="rounded-md border border-admin-warning/40 bg-admin-warning-bg px-1.5 py-1 text-xs text-admin-warning-text">
             {findWarning(warnings, "answer.bucketByItemIndex")}
           </p>
         )}
@@ -813,7 +813,7 @@ function FillBlankSections({ disabled, warnings }: { disabled: boolean; warnings
           </div>
         ))}
         {findWarning(warnings, "answer.correctFillIndices") && (
-          <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-1 text-xs text-amber-700 dark:text-amber-400">
+          <p className="rounded-md border border-admin-warning/40 bg-admin-warning-bg px-1.5 py-1 text-xs text-admin-warning-text">
             {findWarning(warnings, "answer.correctFillIndices")}
           </p>
         )}
@@ -902,7 +902,7 @@ function MatchPairsSections({ disabled, warnings }: { disabled: boolean; warning
           </Button>
         )}
         {findWarning(warnings, "answer.rightIndexByLeftIndex") && (
-          <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-1 text-xs text-amber-700 dark:text-amber-400">
+          <p className="rounded-md border border-admin-warning/40 bg-admin-warning-bg px-1.5 py-1 text-xs text-admin-warning-text">
             {findWarning(warnings, "answer.rightIndexByLeftIndex")}
           </p>
         )}
@@ -982,7 +982,7 @@ function SpotMistakeSections({ disabled, warnings }: { disabled: boolean; warnin
           </SelectContent>
         </Select>
         {findWarning(warnings, "answer.wrongLineIndex") && (
-          <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-1 text-xs text-amber-700 dark:text-amber-400">
+          <p className="rounded-md border border-admin-warning/40 bg-admin-warning-bg px-1.5 py-1 text-xs text-admin-warning-text">
             {findWarning(warnings, "answer.wrongLineIndex")}
           </p>
         )}
@@ -1012,7 +1012,7 @@ function NumberGuessSections({ disabled, warnings }: { disabled: boolean; warnin
           </div>
         </div>
         {findWarning(warnings, "payload.max") && (
-          <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-1 text-xs text-amber-700 dark:text-amber-400">
+          <p className="rounded-md border border-admin-warning/40 bg-admin-warning-bg px-1.5 py-1 text-xs text-admin-warning-text">
             {findWarning(warnings, "payload.max")}
           </p>
         )}
@@ -1029,12 +1029,12 @@ function NumberGuessSections({ disabled, warnings }: { disabled: boolean; warnin
           </div>
         </div>
         {findWarning(warnings, "answer.correctValue") && (
-          <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-1 text-xs text-amber-700 dark:text-amber-400">
+          <p className="rounded-md border border-admin-warning/40 bg-admin-warning-bg px-1.5 py-1 text-xs text-admin-warning-text">
             {findWarning(warnings, "answer.correctValue")}
           </p>
         )}
         {findWarning(warnings, "answer.tolerance") && (
-          <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-1.5 py-1 text-xs text-amber-700 dark:text-amber-400">
+          <p className="rounded-md border border-admin-warning/40 bg-admin-warning-bg px-1.5 py-1 text-xs text-admin-warning-text">
             {findWarning(warnings, "answer.tolerance")}
           </p>
         )}

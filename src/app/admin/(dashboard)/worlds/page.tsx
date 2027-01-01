@@ -8,7 +8,7 @@ import { paginateRows, readPageParams } from "@/lib/admin/paginate";
 import { getPermissionKeysForRole } from "@/server/staff/repo";
 import { getMentorEditorData } from "@/server/mentors/service";
 import { getWorldEditorData } from "@/server/worlds/service";
-import { AdminGlassBackground, glassPanel } from "@/components/admin/glass";
+import { AdminGlassBackground } from "@/components/admin/glass";
 import { WorldsTable } from "./worlds-table";
 
 type WorldRow = Awaited<ReturnType<typeof getWorldEditorData>>[number];
@@ -83,23 +83,21 @@ export default async function WorldsPage({
   return (
     <AdminGlassBackground>
       <div className="space-y-3">
-        <div className={glassPanel("px-5 py-4")}>
-          <PageHeader
-            breadcrumbs={[
-              { label: "Admin", href: "/admin" },
-              { label: "Worlds" },
-            ]}
-            icon={Globe2}
-            title="Worlds"
-            action={
-              canCreate && (
-                <Button asChild size="sm">
-                  <Link href="/admin/worlds/new">+ New world</Link>
-                </Button>
-              )
-            }
-          />
-        </div>
+        <PageHeader
+          breadcrumbs={[
+            { label: "Admin", href: "/admin" },
+            { label: "Worlds" },
+          ]}
+          icon={Globe2}
+          title="Worlds"
+          action={
+            canCreate && (
+              <Button asChild size="sm">
+                <Link href="/admin/worlds/new">+ New world</Link>
+              </Button>
+            )
+          }
+        />
 
         <WorldsTable
           rows={paged.rows.map((w) => ({

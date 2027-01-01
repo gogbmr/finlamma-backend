@@ -1,7 +1,7 @@
 import { MessageSquareText } from "lucide-react";
 import { Forbidden } from "@/components/admin/forbidden";
 import { PageHeader } from "@/components/admin/page-header";
-import { AdminGlassBackground, glassPanel } from "@/components/admin/glass";
+import { AdminGlassBackground } from "@/components/admin/glass";
 import { getStaffMember } from "@/lib/auth";
 import { paginateRows, readPageParams } from "@/lib/admin/paginate";
 import { getPermissionKeysForRole } from "@/server/staff/repo";
@@ -73,15 +73,13 @@ export default async function CoachNotesPage({
   return (
     <AdminGlassBackground>
       <div className="space-y-3">
-        <div className={glassPanel("px-5 py-4")}>
-          <PageHeader
-            breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Coach Notes" }]}
-            icon={MessageSquareText}
-            title="Coach note templates"
-          />
-        </div>
+        <PageHeader
+          breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Coach Notes" }]}
+          icon={MessageSquareText}
+          title="Coach note templates"
+        />
 
-        <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+        <div className="rounded-lg border border-admin-warning/40 bg-admin-warning-bg p-4 text-sm text-admin-warning-text">
           <p className="font-medium">Tone rule (docs/ARCHITECTURE.md D34)</p>
           <p className="mt-1">
             Every template must be encouraging and age-appropriate. Never shaming, never

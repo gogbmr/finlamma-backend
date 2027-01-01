@@ -1,5 +1,12 @@
 @import "tailwindcss";
 
+/* next-themes uses attribute="class" (src/app/layout.tsx) - this switches
+   Tailwind's own `dark:` variant from its default (prefers-color-scheme
+   media query) to the same class next-themes toggles, so the two can never
+   disagree. See docs/admin-design-system.md's Part A for the full theme
+   architecture. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* Finlamma design tokens - extracted from the brand sheet at
    ui_file/Finlamma_UI/assets/brand-sheet.png (read-only prototype, Checkpoint 7).
    Core tokens (background/foreground/primary/...) follow shadcn's naming so
@@ -54,6 +61,202 @@
   --marketing-deep-900: #0f0728;
   --marketing-deep-800: #1a0b3d;
   --marketing-gold: #fde68a;
+
+  /* --- Admin theme tokens (step 1C, docs/admin-ui-master-spec.md §3) ---
+     Separate names from the core tokens above on purpose: these are the
+     ONLY tokens that vary by .dark, and they're read by admin UI through
+     the `.admin-shell { --card: var(--admin-card-bg); ... }` indirection
+     below (scoped to the admin subtree, see src/components/admin/
+     admin-portal.tsx for why) - never directly by marketing, legal or
+     consent pages, so toggling admin dark mode can never change them.
+     Values are the spec's LIGHT MODE palette exactly, except four colors
+     the founder flagged as too pale for 4.5:1 body text on white
+     (#817A91, #16A34A, #D97706, #0284C7) - those stay under *-icon/base
+     names for icon/accent use, with a separate, darkened *-text pair
+     added for actual text (computed to the nearest passing shade, see
+     docs/admin-design-system.md for the exact contrast numbers). */
+  --admin-bg: #ffffff;
+  --admin-bg-secondary: #f8f7fc;
+  --admin-sidebar-bg: #ffffff;
+  --admin-card-bg: #ffffff;
+  --admin-surface-elevated: #f7f4ff;
+  --admin-primary: #7c3aed;
+  --admin-primary-hover: #6d28d9;
+  --admin-primary-active: #7c3aed;
+  --admin-primary-foreground: #ffffff;
+  --admin-highlight: #a78bfa;
+  --admin-fg: #171329;
+  --admin-fg-secondary: #514a65;
+  --admin-muted-icon: #817a91; /* pale - icons/accents only, per founder's note */
+  --admin-muted-text: #6c657a; /* darkened - 5.56:1 on white, safe for body text */
+  --admin-border: #e9e4f2;
+  --admin-input-bg: #ffffff;
+  --admin-focus-ring: #7c3aed;
+  --admin-success: #16a34a;
+  --admin-success-text: #117f3a; /* 5.10:1 on white */
+  --admin-success-bg: #dcfce7;
+  --admin-warning: #d97706;
+  --admin-warning-text: #a75c05; /* 4.85:1 on --admin-warning-bg */
+  --admin-warning-bg: #fffbeb;
+  --admin-danger: #dc2626;
+  --admin-danger-text: #dc2626; /* 4.60:1 on --admin-danger-bg (already safe) */
+  --admin-danger-bg: #fef8f8;
+  --admin-info: #0284c7;
+  --admin-info-text: #0275b0; /* 4.58:1 on --admin-info-bg */
+  --admin-info-bg: #eaf6fe;
+
+  /* Drives .admin-shell's color-scheme below (step 1D) - native form
+     control chrome (checkbox ticks, date/number spinners) and scrollbars
+     render as dark-on-dark otherwise, since the browser has no other way
+     to know the admin subtree is dark while <html> itself stays
+     color-scheme: light (the public site never goes dark). */
+  --admin-color-scheme: light;
+}
+
+.dark {
+  --admin-bg: #0b0719;
+  --admin-bg-secondary: #110b25;
+  --admin-sidebar-bg: #100a22;
+  --admin-card-bg: #17102d;
+  --admin-surface-elevated: #1e153b;
+  --admin-primary: #7c3aed;
+  --admin-primary-hover: #9333ea;
+  --admin-primary-active: #8b35f5;
+  --admin-primary-foreground: #ffffff;
+  --admin-highlight: #a78bfa;
+  --admin-fg: #f8f7ff;
+  --admin-fg-secondary: #b9b2ce;
+  --admin-muted-icon: #89819f;
+  --admin-muted-text: #89819f; /* 5.39:1 on --admin-bg - already safe, no extra darkening needed */
+  --admin-border: #30234b;
+  --admin-input-bg: #1e153b;
+  --admin-focus-ring: #a78bfa;
+  --admin-success: #22c55e;
+  --admin-success-text: #22c55e; /* 5.72:1 on --admin-success-bg */
+  --admin-success-bg: #113822;
+  --admin-warning: #fbbf24;
+  --admin-warning-text: #fbbf24; /* 8.30:1 on --admin-warning-bg */
+  --admin-warning-bg: #3a2a0a;
+  --admin-danger: #ef4444;
+  --admin-danger-text: #ef4444; /* 4.99:1 on --admin-danger-bg */
+  --admin-danger-bg: #24090c;
+  --admin-info: #38bdf8;
+  --admin-info-text: #38bdf8; /* 6.94:1 on --admin-info-bg */
+  --admin-info-bg: #0b2a3d;
+  --admin-color-scheme: dark;
+}
+
+/* The indirection that makes every EXISTING admin component (already built
+   on the shared shadcn-shaped tokens - bg-card, text-muted-foreground,
+   bg-primary, border-border, ...) pick up the admin theme with no
+   per-component edit: scoped to .admin-shell (src/components/admin/
+   admin-portal.tsx wraps the whole /admin subtree in it, including
+   portaled dialogs/dropdowns/tooltips via their `container` prop) so a
+   public page sharing the same ui/* primitives - the legal page's Select,
+   the consent pages' inputs - never matches this selector and keeps the
+   ORIGINAL :root values always, regardless of .dark on <html>. */
+.admin-shell {
+  --background: var(--admin-bg);
+  --foreground: var(--admin-fg);
+  --card: var(--admin-card-bg);
+  --card-foreground: var(--admin-fg);
+  --popover: var(--admin-card-bg);
+  --popover-foreground: var(--admin-fg);
+  --primary: var(--admin-primary);
+  --primary-foreground: var(--admin-primary-foreground);
+  --secondary: var(--admin-surface-elevated);
+  --secondary-foreground: var(--admin-fg);
+  --muted: var(--admin-bg-secondary);
+  /* Step 1D: general secondary text (descriptions, helper text, table
+     headers) must read as --admin-fg-secondary (#B9B2CE in dark mode) per
+     the founder's spec - --admin-muted-text (#89819F) is now reserved for
+     breadcrumbs/placeholders only, which set it explicitly below/in
+     page-header.tsx rather than through this generic token. */
+  --muted-foreground: var(--admin-fg-secondary);
+  --accent: var(--admin-surface-elevated);
+  --accent-foreground: var(--admin-fg);
+  --destructive: var(--admin-danger);
+  --destructive-foreground: #ffffff;
+  --border: var(--admin-border);
+  --input: var(--admin-border);
+  --ring: var(--admin-focus-ring);
+
+  /* Admin content-status badges (StatusBadge, admin-only) - same
+     indirection, so Published/Draft/In-progress pills theme correctly. */
+  --status-draft-bg: var(--admin-warning-bg);
+  --status-draft-fg: var(--admin-warning-text);
+  --status-published-bg: var(--admin-success-bg);
+  --status-published-fg: var(--admin-success-text);
+  --status-in-progress-bg: var(--admin-info-bg);
+  --status-in-progress-fg: var(--admin-info-text);
+
+  /* --- Step 1D root-cause fix ---
+     Why dark-mode text was unreadable: src/app/globals.css's `body { color:
+     var(--foreground); }` (below) resolves --foreground ONCE, at <body> -
+     which sits OUTSIDE .admin-shell in the DOM. That single resolved color
+     (the plain :root light value) then cascades by ordinary CSS
+     inheritance to every descendant that doesn't set its OWN `color` -
+     including nearly everything inside .admin-shell, since most of
+     src/components/ui/* (Button's ghost/outline variants, Label, Input,
+     Textarea, SelectTrigger, table cells, ...) never declare `color`
+     themselves. Toggling .dark only ever changed WHAT --foreground's value
+     is inside .admin-shell - it never changed WHERE that color is
+     computed, so the stale light-mode color kept cascading regardless.
+     Fix: give .admin-shell its own real `color` declaration. That's a
+     fresh resolution point partway down the tree, so var(--foreground)
+     (now --admin-fg, via the indirection above) is read correctly at
+     .admin-shell's level and THAT correct value is what cascades to every
+     descendant lacking its own color - fixing every affected element at
+     once, with no per-component edit. Applies equally to portaled
+     dialogs/dropdowns/tooltips/toasts, since src/components/admin/
+     admin-portal.tsx's `container` prop makes them real DOM descendants of
+     this same .admin-shell node, not of <body>. background-color and
+     color-scheme get the same one-time fix for the same reason (native
+     form control chrome, scrollbars). Font is set on AdminShell's wrapper
+     div itself (src/components/admin/admin-portal.tsx), not here, since
+     next/font's generated class can't be referenced as a plain CSS
+     font-family string. */
+  color: var(--admin-fg);
+  background-color: var(--admin-bg);
+  color-scheme: var(--admin-color-scheme);
+}
+
+/* Breadcrumbs and placeholders are the two spots the founder wants to stay
+   at the dimmer --admin-muted-text tier even though general secondary text
+   (--muted-foreground, above) is now brighter - see
+   src/components/admin/page-header.tsx's breadcrumb nav for the other half
+   of this. --admin-muted-text isn't .admin-shell-scoped (see the :root/
+   .dark block above), so this one rule also safely covers Input/Textarea's
+   placeholder:text-admin-muted-text on the two public pages that share
+   those primitives (legal, consent) - it just resolves to the light-mode
+   value there, nearly identical to the original --muted-foreground grey. */
+
+/* Autofill forces its own background/text colors in every browser,
+   ignoring the admin theme entirely - scoped to .admin-shell so public
+   pages' autofilled inputs (legal/consent) are never touched. A long
+   transition-delay is the standard trick to override autofill's colors
+   without !important, since -webkit-text-fill-color alone can't be
+   transitioned and autofill re-applies its own background on every
+   keystroke otherwise. */
+.admin-shell input:-webkit-autofill,
+.admin-shell input:-webkit-autofill:hover,
+.admin-shell input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--admin-fg);
+  -webkit-box-shadow: 0 0 0 1000px var(--admin-input-bg) inset;
+  box-shadow: 0 0 0 1000px var(--admin-input-bg) inset;
+  transition: background-color 600000s 0s, color 600000s 0s;
+}
+
+/* Two brand-scale values that are also used in the admin sidebar (the
+   FinLamma wordmark's text colour, and the primary button's hover darken)
+   need a dark-mode-safe swap - but --brand-violet-900 itself is also read
+   by the public homepage (src/app/page.tsx), so the override has to live
+   here, scoped to .dark AND .admin-shell together, never as a plain
+   `.dark` rule (which would reach the homepage too if dark mode were ever
+   toggled there - it never will be, since there's no toggle outside
+   admin, but the CSS itself must not depend on that). */
+.dark .admin-shell {
+  --brand-violet-900: var(--admin-primary-hover);
 }
 
 @theme inline {
@@ -93,6 +296,43 @@
   --color-status-published-fg: var(--status-published-fg);
   --color-status-in-progress-bg: var(--status-in-progress-bg);
   --color-status-in-progress-fg: var(--status-in-progress-fg);
+
+  /* Admin tokens - a direct handle (bg-admin-success-bg, text-admin-warning-text,
+     ...) for the cases that need a specific semantic color rather than the
+     generic card/border/muted indirection above (status badges, inline
+     warning/info notices). Unlike the block above, these map straight to
+     the --admin-* custom properties, which are NOT .admin-shell-scoped (see
+     the :root/.dark definitions) - safe anywhere, since nothing outside
+     admin ever uses an admin-* utility class in the first place. */
+  --color-admin-bg: var(--admin-bg);
+  --color-admin-bg-secondary: var(--admin-bg-secondary);
+  --color-admin-sidebar: var(--admin-sidebar-bg);
+  --color-admin-card: var(--admin-card-bg);
+  --color-admin-surface-elevated: var(--admin-surface-elevated);
+  --color-admin-primary: var(--admin-primary);
+  --color-admin-primary-hover: var(--admin-primary-hover);
+  --color-admin-primary-active: var(--admin-primary-active);
+  --color-admin-primary-foreground: var(--admin-primary-foreground);
+  --color-admin-highlight: var(--admin-highlight);
+  --color-admin-fg: var(--admin-fg);
+  --color-admin-fg-secondary: var(--admin-fg-secondary);
+  --color-admin-muted-icon: var(--admin-muted-icon);
+  --color-admin-muted-text: var(--admin-muted-text);
+  --color-admin-border: var(--admin-border);
+  --color-admin-input: var(--admin-input-bg);
+  --color-admin-ring: var(--admin-focus-ring);
+  --color-admin-success: var(--admin-success);
+  --color-admin-success-text: var(--admin-success-text);
+  --color-admin-success-bg: var(--admin-success-bg);
+  --color-admin-warning: var(--admin-warning);
+  --color-admin-warning-text: var(--admin-warning-text);
+  --color-admin-warning-bg: var(--admin-warning-bg);
+  --color-admin-danger: var(--admin-danger);
+  --color-admin-danger-text: var(--admin-danger-text);
+  --color-admin-danger-bg: var(--admin-danger-bg);
+  --color-admin-info: var(--admin-info);
+  --color-admin-info-text: var(--admin-info-text);
+  --color-admin-info-bg: var(--admin-info-bg);
 
   --color-marketing-deep-950: var(--marketing-deep-950);
   --color-marketing-deep-900: var(--marketing-deep-900);
@@ -149,80 +389,95 @@ body {
   }
 }
 
-/* Admin liquid-glass surfaces - ADDITIVE ONLY, nothing above this point is
-   edited or removed. Reuses the same --brand-violet-* / --card tokens
-   defined in :root above (never a new color), for the admin dashboard's
-   glassmorphism redesign (phase 1: shell chrome; the page-content panels
-   already use the .admin-glass-panel/.admin-glass-panel-subtle recipe via
-   src/components/admin/glass.tsx's GLASS_PANEL/GLASS_PANEL_SUBTLE).
-   Real CSS classes rather than inline Tailwind utility strings specifically
-   so they can carry the prefers-reduced-transparency/no-backdrop-filter
-   fallbacks below - Tailwind v4 has no built-in variant for either. */
+/* Admin surfaces - ADDITIVE ONLY, nothing above this point is edited or
+   removed. Glassmorphism (blur/transparency/gradient-through) was removed
+   in the admin redesign (step 1, docs/admin-design-system.md): every admin
+   surface is a solid, high-contrast card, comfortable for long work
+   sessions, and (step 1C) fully theme-aware in both light and dark mode
+   via the --admin-* tokens above. Class names are UNCHANGED from the
+   original glass version on purpose - every admin page reaches these
+   through src/components/admin/glass.tsx's GLASS_PANEL/GLASS_PANEL_SUBTLE/
+   GLASS_CHROME exports, never the literal class name, so redefining the
+   rule bodies here updates every admin page with no per-page edit. */
 .admin-glass-panel {
-  border-radius: 1rem; /* matches Tailwind's rounded-2xl, the panel's original radius */
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  background: linear-gradient(
-    135deg,
-    rgba(124, 58, 237, 0.16) 0%,
-    rgba(255, 255, 255, 0.2) 50%,
-    rgba(157, 92, 255, 0.14) 100%
-  );
-  box-shadow:
-    0 8px 32px rgba(76, 34, 187, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.4);
-  backdrop-filter: blur(24px) saturate(150%);
-  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  border-radius: 0.75rem; /* rounded-xl */
+  border: 1px solid var(--admin-border);
+  background: var(--admin-card-bg);
+  box-shadow: 0 1px 2px rgba(30, 27, 46, 0.04);
 }
 
 .admin-glass-panel-subtle {
-  border-radius: 0.75rem; /* matches Tailwind's rounded-xl, the subtle panel's original radius */
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  background: linear-gradient(
-    135deg,
-    rgba(124, 58, 237, 0.1) 0%,
-    rgba(255, 255, 255, 0.3) 50%,
-    rgba(157, 92, 255, 0.08) 100%
-  );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
-  backdrop-filter: blur(16px) saturate(150%);
-  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  border-radius: 0.625rem; /* rounded-lg */
+  border: 1px solid var(--admin-border);
+  background: var(--admin-bg-secondary);
 }
 
-/* Chrome level - the sidebar and top bar (new in phase 1). Deliberately
-   more opaque than the content panels above: permanent navigation needs to
-   stay legible regardless of what's scrolling behind it, so this trades
-   some transparency for reliability rather than reusing .admin-glass-panel
-   as-is. */
+/* Chrome level - the sidebar and top bar. Its own token
+   (--admin-sidebar-bg), not --admin-card-bg - identical in light mode, but
+   the spec's dark palette gives the sidebar a distinct, slightly darker
+   tone from content cards (#100A22 vs #17102D). */
 .admin-glass-chrome {
-  border: 1px solid rgba(255, 255, 255, 0.4);
-  background: linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.82) 0%,
-    rgba(237, 233, 254, 0.6) 100%
-  );
-  backdrop-filter: blur(20px) saturate(140%);
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  border: 1px solid var(--admin-border);
+  background: var(--admin-sidebar-bg);
 }
 
-/* No backdrop-filter support: fall back to a solid, already-accessible
-   surface rather than a half-transparent one with no blur (which would
-   fail the "readable regardless of what's behind it" requirement). */
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .admin-glass-panel,
-  .admin-glass-panel-subtle,
-  .admin-glass-chrome {
-    background: var(--card);
-  }
+/* PageHeader's banner (step 1D Part B #3) - genuinely different art
+   direction per theme, not the same gradient repainted: light mode is a
+   white-to-pale-lavender gradient (so it reads as a bright, friendly
+   surface on an otherwise-white page); dark mode starts from --admin-bg
+   itself (identical to the page behind it, so the banner has no visible
+   top/left edge - it "blends into the dark page background" as asked) and
+   only brightens toward --admin-surface-elevated on the right, where the
+   castle artwork sits. The veil under the text column reuses the same
+   two stops so it disappears into the banner rather than introducing a
+   third, unrelated color. */
+.admin-page-banner {
+  background-image: linear-gradient(to right, var(--admin-card-bg), var(--admin-surface-elevated));
+}
+.admin-page-banner-veil {
+  background-image: linear-gradient(to right, var(--admin-card-bg), transparent);
+}
+.dark .admin-shell .admin-page-banner {
+  background-image: linear-gradient(to right, var(--admin-bg), var(--admin-surface-elevated));
+}
+.dark .admin-shell .admin-page-banner-veil {
+  background-image: linear-gradient(to right, var(--admin-bg), transparent);
 }
 
-/* Respect a user's reduced-transparency preference (distinct from
-   reduced-motion above) with the same solid fallback. */
-@media (prefers-reduced-transparency: reduce) {
-  .admin-glass-panel,
-  .admin-glass-panel-subtle,
-  .admin-glass-chrome {
-    background: var(--card);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
+/* "A focused field must never be hidden behind the sticky Save bar"
+   (docs/admin-ui-master-spec.md) - the admin's StickyActionBar sits at the
+   bottom of the normal document flow (the whole page scrolls, there's no
+   separate inner scroll container), so scroll-padding-bottom has to live
+   on the real scrolling element - html - to affect the browser's own
+   scroll-into-view behavior when a field near the bottom of a long form
+   receives focus. Harmless on the public site: nothing there has a sticky
+   bottom bar for this to interact with, so it only ever changes where an
+   already-rare "focus a field near the very bottom of the viewport" scroll
+   lands, never anything visible. ~6rem comfortably clears
+   StickyActionBar's real height (p-4 + its content, well under that). */
+html {
+  scroll-padding-bottom: 6rem;
+}
+
+/* Step 1E pre-merge fix: step 1D raised disabled:opacity-50 to 60% on
+   Button/Label/Input/Textarea/Select/Command directly, since 50% computed
+   to only 3.44:1 in light mode (fails 4.5:1) once the real root-cause text
+   color fix was in place - but those are SHARED ui/* primitives, and the
+   public consent flow (src/app/consent/*-client.tsx) also renders a
+   disabled Button while a submission is in flight, via this exact same
+   class. Raising the shared opacity-50 utility directly would have
+   quietly made that public Button look slightly less dimmed too -
+   contradicting "the public website must not get worse." Reverted the
+   component files back to opacity-50 (public: byte-identical to before
+   admin-ui-redesign) and scoped the 60% contrast fix here instead, to
+   .admin-shell only. */
+.admin-shell button:disabled,
+.admin-shell input:disabled,
+.admin-shell textarea:disabled,
+.admin-shell [role="combobox"]:disabled,
+.admin-shell [data-disabled="true"] {
+  opacity: 0.6;
+}
+.admin-shell .peer:disabled ~ .peer-disabled\:opacity-50 {
+  opacity: 0.6;
 }

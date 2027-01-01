@@ -88,7 +88,7 @@ export function UserLedgerTable({
                 </TableCell>
                 <TableCell className="text-right font-mono">{formatRupees(row.balancePaise)}</TableCell>
                 <TableCell
-                  className={`text-right font-mono ${row.totalPnlPaise < 0 ? "text-destructive" : "text-emerald-600"}`}
+                  className={`text-right font-mono ${row.totalPnlPaise < 0 ? "text-destructive" : "text-admin-success-text"}`}
                 >
                   {formatRupees(row.totalPnlPaise)}
                 </TableCell>

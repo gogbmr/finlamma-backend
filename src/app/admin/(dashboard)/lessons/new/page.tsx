@@ -2,10 +2,11 @@ import { BookOpen } from "lucide-react";
 import Link from "next/link";
 import { Forbidden } from "@/components/admin/forbidden";
 import { PageHeader } from "@/components/admin/page-header";
-import { AdminGlassBackground, glassPanel } from "@/components/admin/glass";
+import { AdminGlassBackground } from "@/components/admin/glass";
 import { getStaffMember } from "@/lib/auth";
 import { roleHasPermission } from "@/server/staff/repo";
 import { getWorldEditorData } from "@/server/worlds/service";
+import { getLessonPickerOptions } from "../find-lesson";
 import { NewLessonForm } from "../lesson-editor";
 
 export default async function NewLessonPage({
@@ -31,18 +32,16 @@ export default async function NewLessonPage({
   if (!world) {
     return (
       <AdminGlassBackground>
-        <div className="space-y-3">
-          <div className={glassPanel("px-5 py-4")}>
-            <PageHeader
-              breadcrumbs={[
-                { label: "Admin", href: "/admin" },
-                { label: "Lessons", href: "/admin/lessons" },
-                { label: "New" },
-              ]}
-              icon={BookOpen}
-              title="New lesson"
-            />
-          </div>
+        <div className="space-y-6">
+          <PageHeader
+            breadcrumbs={[
+              { label: "Admin", href: "/admin" },
+              { label: "Lessons", href: "/admin/lessons" },
+              { label: "New" },
+            ]}
+            icon={BookOpen}
+            title="New lesson"
+          />
           <p className="text-sm text-muted-foreground">
             Pick a world first - go to{" "}
             <Link href="/admin/lessons" className="underline">
@@ -55,22 +54,27 @@ export default async function NewLessonPage({
     );
   }
 
+  const { questionOptions, mentorOptions } = await getLessonPickerOptions();
+
   return (
     <AdminGlassBackground>
-      <div className="space-y-3">
-        <div className={glassPanel("px-5 py-4")}>
-          <PageHeader
-            breadcrumbs={[
-              { label: "Admin", href: "/admin" },
-              { label: "Lessons", href: `/admin/lessons?worldId=${world.id}` },
-              { label: "New" },
-            ]}
-            icon={BookOpen}
-            title="New lesson"
-          />
-        </div>
+      <div className="space-y-6">
+        <PageHeader
+          breadcrumbs={[
+            { label: "Admin", href: "/admin" },
+            { label: "Lessons", href: `/admin/lessons?worldId=${world.id}` },
+            { label: "New" },
+          ]}
+          icon={BookOpen}
+          title="New lesson"
+        />
 
-        <NewLessonForm worldId={world.id} worldTitle={world.title} />
+        <NewLessonForm
+          worldId={world.id}
+          worldTitle={world.title}
+          questionOptions={questionOptions}
+          mentorOptions={mentorOptions}
+        />
       </div>
     </AdminGlassBackground>
   );

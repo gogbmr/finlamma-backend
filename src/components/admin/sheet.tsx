@@ -3,6 +3,7 @@
 import * as SheetPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import type { ComponentProps } from "react";
+import { useAdminPortalContainer } from "@/components/admin/admin-portal";
 import { cn } from "@/lib/cn";
 
 // A shadcn-style "Sheet" (slide-in panel) built directly on
@@ -28,7 +29,11 @@ function SheetOverlay({ className, ...props }: ComponentProps<typeof SheetPrimit
   return (
     <SheetPrimitive.Overlay
       className={cn(
-        "fixed inset-0 z-50 bg-foreground/40 backdrop-blur-[1px] transition-opacity duration-200 motion-reduce:transition-none",
+        // No blur here - the admin redesign's ConfirmDialog backdrop (Radix
+        // AlertDialog's overlay, src/components/ui/alert-dialog.tsx) is the
+        // only blurred surface allowed (docs/admin-design-system.md); a
+        // plain dimmed scrim is enough for a slide-in nav drawer.
+        "fixed inset-0 z-50 bg-foreground/40 transition-opacity duration-200 motion-reduce:transition-none",
         "data-[state=closed]:opacity-0 data-[state=open]:opacity-100",
         className,
       )}
@@ -45,8 +50,12 @@ function SheetContent({
   children,
   ...props
 }: ComponentProps<typeof SheetPrimitive.Content>) {
+  // This is admin-only already, but still portals to document.body by
+  // default - same fix as every other ui/* portal primitive, see
+  // ui/alert-dialog.tsx's AlertDialogContent.
+  const container = useAdminPortalContainer();
   return (
-    <SheetPortal>
+    <SheetPortal container={container ?? undefined}>
       <SheetOverlay />
       <SheetPrimitive.Content
         className={cn(

@@ -2,7 +2,7 @@ import { HelpCircle } from "lucide-react";
 import { notFound } from "next/navigation";
 import { Forbidden } from "@/components/admin/forbidden";
 import { PageHeader } from "@/components/admin/page-header";
-import { AdminGlassBackground, glassPanel } from "@/components/admin/glass";
+import { AdminGlassBackground } from "@/components/admin/glass";
 import { getStaffMember } from "@/lib/auth";
 import { getPermissionKeysForRole } from "@/server/staff/repo";
 import { getQuestionDetailForAdmin } from "@/server/questions/admin-queries";
@@ -32,18 +32,16 @@ export default async function EditQuestionPage({ params }: { params: Promise<{ i
   return (
     <AdminGlassBackground>
       <div className="space-y-3">
-        <div className={glassPanel("px-5 py-4")}>
-          <PageHeader
-            breadcrumbs={[
-              { label: "Admin", href: "/admin" },
-              { label: "Questions", href: "/admin/questions" },
-              { label: question.prompt.en || "(untitled)", href: `/admin/questions/${question.id}` },
-              { label: "Edit" },
-            ]}
-            icon={HelpCircle}
-            title={`Edit ${question.prompt.en || "(untitled)"}`}
-          />
-        </div>
+        <PageHeader
+          breadcrumbs={[
+            { label: "Admin", href: "/admin" },
+            { label: "Questions", href: "/admin/questions" },
+            { label: question.prompt.en || "(untitled)", href: `/admin/questions/${question.id}` },
+            { label: "Edit" },
+          ]}
+          icon={HelpCircle}
+          title={`Edit ${question.prompt.en || "(untitled)"}`}
+        />
 
         <QuestionForm
           question={{

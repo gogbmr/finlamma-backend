@@ -2,7 +2,7 @@ import { Users } from "lucide-react";
 import Link from "next/link";
 import { Forbidden } from "@/components/admin/forbidden";
 import { PageHeader } from "@/components/admin/page-header";
-import { AdminGlassBackground, glassPanel } from "@/components/admin/glass";
+import { AdminGlassBackground } from "@/components/admin/glass";
 import { Button } from "@/components/ui/button";
 import { getStaffMember } from "@/lib/auth";
 import { paginateRows, readPageParams } from "@/lib/admin/paginate";
@@ -74,20 +74,18 @@ export default async function MentorsPage({
   return (
     <AdminGlassBackground>
       <div className="space-y-3">
-        <div className={glassPanel("px-5 py-4")}>
-          <PageHeader
-            breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Mentors" }]}
-            icon={Users}
-            title="Mentors"
-            action={
-              canCreate && (
-                <Button asChild size="sm">
-                  <Link href="/admin/mentors/new">+ New mentor</Link>
-                </Button>
-              )
-            }
-          />
-        </div>
+        <PageHeader
+          breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Mentors" }]}
+          icon={Users}
+          title="Mentors"
+          action={
+            canCreate && (
+              <Button asChild size="sm">
+                <Link href="/admin/mentors/new">+ New mentor</Link>
+              </Button>
+            )
+          }
+        />
 
         <MentorsTable
           rows={paged.rows.map((m) => ({ id: m.id, key: m.key, order: m.order, name: m.name, status: m.status }))}

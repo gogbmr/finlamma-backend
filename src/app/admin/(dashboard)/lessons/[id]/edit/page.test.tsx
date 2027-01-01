@@ -14,11 +14,21 @@ vi.mock("@/server/staff/repo", () => ({
 const mockFindLessonById = vi.fn();
 vi.mock("../../find-lesson", () => ({
   findLessonById: (id: unknown) => mockFindLessonById(id),
+  // Pure mappers - trivial stand-ins are enough here, since this page's
+  // own tests only care about the mentor-mismatch-warning wiring below,
+  // not the exact option labels (that's find-lesson.test.ts's job).
+  questionsToOptions: (rows: { id: string }[]) => rows.map((r) => ({ value: r.id, label: r.id })),
+  mentorsToOptions: (rows: { key: string }[]) => rows.map((r) => ({ value: r.key, label: r.key })),
 }));
 
 const mockGetMentorEditorData = vi.fn();
 vi.mock("@/server/mentors/service", () => ({
   getMentorEditorData: () => mockGetMentorEditorData(),
+}));
+
+const mockGetQuestionEditorData = vi.fn();
+vi.mock("@/server/questions/service", () => ({
+  getQuestionEditorData: () => mockGetQuestionEditorData(),
 }));
 
 const mockNotFound = vi.fn(() => {
@@ -53,6 +63,7 @@ beforeEach(() => {
   );
   mockFindLessonById.mockResolvedValue({ lesson: LESSON, world: WORLD });
   mockGetMentorEditorData.mockResolvedValue([]);
+  mockGetQuestionEditorData.mockResolvedValue([]);
 });
 
 describe("EditLessonPage", () => {

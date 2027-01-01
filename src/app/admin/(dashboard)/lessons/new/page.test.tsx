@@ -19,6 +19,11 @@ vi.mock("@/server/worlds/service", () => ({
   getWorldEditorData: () => mockGetWorldEditorData(),
 }));
 
+const mockGetLessonPickerOptions = vi.fn();
+vi.mock("../find-lesson", () => ({
+  getLessonPickerOptions: () => mockGetLessonPickerOptions(),
+}));
+
 vi.mock("../lesson-editor", () => ({ NewLessonForm: () => null }));
 
 import NewLessonPage from "./page";
@@ -36,6 +41,7 @@ beforeEach(() => {
   mockGetStaffMember.mockResolvedValue(STAFF);
   mockRoleHasPermission.mockResolvedValue(true);
   mockGetWorldEditorData.mockResolvedValue([WORLD]);
+  mockGetLessonPickerOptions.mockResolvedValue({ questionOptions: [], mentorOptions: [] });
 });
 
 describe("NewLessonPage", () => {

@@ -1,16 +1,19 @@
 import { UserButton } from "@clerk/nextjs";
-import { auth } from "@clerk/nextjs/server";
+import { auth, currentUser } from "@clerk/nextjs/server";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
-import { Toaster } from "sonner";
 import { getStaffMember } from "@/lib/auth";
 import { withTimingAndTimeout } from "@/lib/admin-diagnostics";
 import { computeAdminNavVisibility } from "@/lib/admin/nav-visibility";
 import { getRoleById } from "@/server/staff/repo";
 import { getMarketControls } from "@/server/trading/service";
+import { AdminLogo } from "@/components/admin/admin-logo";
 import { AdminSidebar, type AdminNavVisibility } from "@/components/admin/admin-nav";
+import { AdminToaster } from "@/components/admin/admin-toaster";
+import { HeaderTitle } from "@/components/admin/header-title";
 import { MobileNavDrawer } from "@/components/admin/mobile-nav-drawer";
+import { ThemeToggle } from "@/components/admin/theme-toggle";
 import { ADMIN_GLASS_FONT_CLASS, GLASS_CHROME } from "@/components/admin/glass";
 import { cn } from "@/lib/cn";
 
@@ -143,33 +146,39 @@ export default async function DashboardLayout({
     .then((controls) => controls.globalHalt)
     .catch(() => false);
 
+  // Step 1D Part B #1: the header must never show a raw Clerk id - real
+  // name first (an admin-only read via Clerk's own currentUser(), since
+  // staff_members has no name column of its own, only email/gender/phone/
+  // address), then the denormalized email already on staff_members, then a
+  // plain "Staff member" fallback. Fails open to that same fallback chain
+  // (never the id) if the Clerk call itself errors - a transient Clerk API
+  // hiccup must not break the whole admin shell over a label.
+  const clerkUser = await currentUser().catch(() => null);
+  const staffFullName = clerkUser
+    ? [clerkUser.firstName, clerkUser.lastName].filter(Boolean).join(" ") || null
+    : null;
+  const staffDisplayName = staffFullName || staff.email || "Staff member";
+
   return (
     <div className={cn(ADMIN_GLASS_FONT_CLASS, "bg-background min-h-screen")}>
-      {/* Shape/border/blur only - richColors' own per-type (success/error/
-          warning) background colors are semantic and stay exactly as they
-          are, same "don't glassify a color that's carrying meaning" rule
-          as every status badge/warning box elsewhere in admin. */}
-      <Toaster
-        richColors
-        position="top-right"
-        toastOptions={{
-          classNames: { toast: "rounded-xl border border-white/40 shadow-lg backdrop-blur-xl" },
-        }}
-      />
+      {/* richColors' own per-type (success/error/warning) background colors
+          are semantic and stay exactly as they are. No blur - the
+          ConfirmDialog backdrop is the only blurred surface allowed
+          (docs/admin-design-system.md). */}
+      <AdminToaster />
       <div className="flex min-h-screen">
         <aside
           className={cn(
             GLASS_CHROME,
-            "hidden w-60 shrink-0 flex-col px-4 py-6 lg:flex",
+            "hidden w-[225px] shrink-0 flex-col gap-1 px-3 py-5 lg:flex",
           )}
         >
-          <div className="mb-6 flex items-center gap-2 px-3">
-            <span className="text-brand-violet-900 text-lg font-bold">
-              FinLamma
-            </span>
-            <span className="text-muted-foreground text-xs font-medium">
-              Admin
-            </span>
+          <div className="mb-5 flex items-center gap-2.5 px-3">
+            <AdminLogo />
+            <div className="leading-tight">
+              <p className="text-admin-fg text-base font-bold tracking-tight">FINLAMMA</p>
+              <p className="text-admin-muted-text text-[11px] font-medium">Admin Dashboard</p>
+            </div>
           </div>
           <AdminSidebar visibility={visibility} />
         </aside>
@@ -184,23 +193,34 @@ export default async function DashboardLayout({
             <header
               className={cn(
                 GLASS_CHROME,
-                "flex items-center justify-between gap-4 px-4 py-3 lg:px-6",
+                "flex h-[56px] items-center justify-between gap-4 px-4 lg:px-6",
               )}
             >
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-3">
+                {/* No logo here (step 1D Part B #4) - the sidebar already
+                    has one, and MobileNavDrawer's own trigger covers the
+                    narrow-width case the logo used to stand in for. */}
                 <MobileNavDrawer visibility={visibility} />
-                <span className="text-brand-violet-900 text-base font-bold lg:hidden">
-                  FinLamma
-                </span>
+                {/* Small purple vertical accent before the page title
+                    (docs/admin-ui-master-spec.md §4B), then the current
+                    section's name - the "page title" shown in the top
+                    header. */}
+                <span className="bg-admin-primary hidden h-5 w-1 rounded-full sm:block" aria-hidden />
+                <HeaderTitle visibility={visibility} />
               </div>
               <div className="ml-auto flex items-center gap-3">
+                {/* No notification bell: no staff-facing notification
+                    feature exists yet (docs/admin-redesign-audit.md) - a
+                    bell here would be decorative, which the founder
+                    explicitly ruled out. */}
+                <ThemeToggle />
                 <div className="hidden text-right sm:block">
-                  <p className="text-foreground font-mono text-xs">
-                    {staff.clerkUserId}
-                  </p>
-                  <p className="text-muted-foreground text-xs">
-                    {role?.name ?? "Staff"}
-                  </p>
+                  {/* The admin isn't a developer - never the raw Clerk id
+                      (step 1D Part B #1, docs/admin-design-system.md): real
+                      name first, then email, then a plain "Staff member" -
+                      staffDisplayName above already resolved that chain. */}
+                  <p className="text-admin-fg text-sm font-medium">{staffDisplayName}</p>
+                  <p className="text-admin-muted-text text-xs">{role?.name ?? "Staff"}</p>
                 </div>
                 <UserButton />
               </div>
@@ -220,7 +240,7 @@ export default async function DashboardLayout({
               </div>
             )}
           </div>
-          <main className="flex-1 p-4 lg:p-6">{children}</main>
+          <main className="flex-1 p-5 lg:p-8">{children}</main>
         </div>
       </div>
     </div>

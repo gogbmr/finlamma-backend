@@ -46,6 +46,10 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
+# python (ui-ux-pro-max skill script bytecode)
+__pycache__/
+*.pyc
+
 !.env.example
 .claude/settings.local.json
 

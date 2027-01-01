@@ -13,7 +13,7 @@ import { EmptyState } from "@/components/admin/empty-state";
 import { Forbidden } from "@/components/admin/forbidden";
 import { KpiTileGrid } from "@/components/admin/kpi-tile";
 import { PageHeader } from "@/components/admin/page-header";
-import { AdminGlassBackground, glassPanel } from "@/components/admin/glass";
+import { AdminGlassBackground } from "@/components/admin/glass";
 import { requestMeta } from "@/lib/http";
 import { requireStaff } from "@/lib/auth";
 import {
@@ -67,16 +67,14 @@ export default async function OpsConsolePage() {
   return (
     <AdminGlassBackground>
       <div className="space-y-3">
-        <div className={glassPanel("px-5 py-4")}>
-          <PageHeader
-            breadcrumbs={[
-              { label: "Admin", href: "/admin" },
-              { label: "Ops Console" },
-            ]}
-            icon={Siren}
-            title="Exchange Ops Console"
-          />
-        </div>
+        <PageHeader
+          breadcrumbs={[
+            { label: "Admin", href: "/admin" },
+            { label: "Ops Console" },
+          ]}
+          icon={Siren}
+          title="Exchange Ops Console"
+        />
 
       <KpiTileGrid
         tiles={[

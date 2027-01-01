@@ -2,7 +2,7 @@ import { HelpCircle } from "lucide-react";
 import Link from "next/link";
 import { Forbidden } from "@/components/admin/forbidden";
 import { PageHeader } from "@/components/admin/page-header";
-import { AdminGlassBackground, glassPanel } from "@/components/admin/glass";
+import { AdminGlassBackground } from "@/components/admin/glass";
 import { Button } from "@/components/ui/button";
 import { getStaffMember } from "@/lib/auth";
 import { readPageParams } from "@/lib/admin/paginate";
@@ -76,20 +76,18 @@ export default async function QuestionsPage({
   return (
     <AdminGlassBackground>
       <div className="space-y-3">
-        <div className={glassPanel("px-5 py-4")}>
-          <PageHeader
-            breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Questions" }]}
-            icon={HelpCircle}
-            title="Questions"
-            action={
-              canCreate && (
-                <Button asChild size="sm">
-                  <Link href="/admin/questions/new">+ New question</Link>
-                </Button>
-              )
-            }
-          />
-        </div>
+        <PageHeader
+          breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Questions" }]}
+          icon={HelpCircle}
+          title="Questions"
+          action={
+            canCreate && (
+              <Button asChild size="sm">
+                <Link href="/admin/questions/new">+ New question</Link>
+              </Button>
+            )
+          }
+        />
 
         <QuestionsTable
           rows={paged.rows}

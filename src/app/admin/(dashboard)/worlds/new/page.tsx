@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/admin/page-header";
 import { getStaffMember } from "@/lib/auth";
 import { roleHasPermission } from "@/server/staff/repo";
 import { getMentorEditorData } from "@/server/mentors/service";
-import { AdminGlassBackground, glassPanel } from "@/components/admin/glass";
+import { AdminGlassBackground } from "@/components/admin/glass";
 import { NewWorldForm } from "../world-editor";
 
 export default async function NewWorldPage() {
@@ -23,17 +23,15 @@ export default async function NewWorldPage() {
   return (
     <AdminGlassBackground>
       <div className="space-y-3">
-        <div className={glassPanel("px-5 py-4")}>
-          <PageHeader
-            breadcrumbs={[
-              { label: "Admin", href: "/admin" },
-              { label: "Worlds", href: "/admin/worlds" },
-              { label: "New" },
-            ]}
-            icon={Globe2}
-            title="New world"
-          />
-        </div>
+        <PageHeader
+          breadcrumbs={[
+            { label: "Admin", href: "/admin" },
+            { label: "Worlds", href: "/admin/worlds" },
+            { label: "New" },
+          ]}
+          icon={Globe2}
+          title="New world"
+        />
 
         <NewWorldForm
           mentors={mentors.map((m) => ({ id: m.id, key: m.key, name: m.name, status: m.status }))}
