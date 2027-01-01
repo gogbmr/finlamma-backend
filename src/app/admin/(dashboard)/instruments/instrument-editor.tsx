@@ -79,7 +79,7 @@ function LocalizedFields({
         </div>
       ))}
       {flagged.length > 0 && (
-        <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-xs text-amber-700 dark:text-amber-400">
+        <p className="rounded-md border border-admin-warning/40 bg-admin-warning-bg px-2 py-1.5 text-xs text-admin-warning-text">
           Sounds like it might read as advice ({flagged.join(", ")}) - double-check this is
           purely educational before saving. This is a reminder only, not a block.
         </p>

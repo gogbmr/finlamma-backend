@@ -25,7 +25,15 @@ export function ActivityLogTable({ rows }: { rows: ActivityLogRow[] }) {
         accessorKey: "createdAt",
         cell: ({ row }) => (
           <span className="text-xs whitespace-nowrap text-muted-foreground">
-            {new Date(row.original.createdAt).toLocaleString()}
+            {/* Explicit locale (step 1E Part A #3) - toLocaleString() with
+                no locale argument uses the runtime's default, which can
+                genuinely differ between Node (server) and the browser
+                (client) and is exactly the kind of mismatch React's own
+                hydration-mismatch message calls out ("Date formatting in a
+                user's locale which doesn't match the server"). Same fix
+                applied everywhere else this pattern showed up in admin
+                client components (doubt-zone, consent, rewards, legal). */}
+            {new Date(row.original.createdAt).toLocaleString("en-IN")}
           </span>
         ),
       },

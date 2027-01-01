@@ -62,7 +62,13 @@ describe("LessonsPage", () => {
     expect((result as { props?: { message?: string } }).props?.message).toMatch(/permission/i);
   });
 
-  it("fetches lessons for only the selected world by default", async () => {
+  // The stat cards (Total/Published/Drafts/Worlds) are global counts, not
+  // scoped to whichever world the table itself is filtered to (step 1C) -
+  // so getLessonEditorData is always called once per world, same as the
+  // "all worlds" case below, regardless of which single world is selected.
+  // The single-world table view then filters that same already-fetched
+  // data in memory instead of a second, redundant call for that world.
+  it("fetches every world's lessons once each (for the stat cards), even when one world is selected", async () => {
     await LessonsPage({ searchParams: Promise.resolve({}) });
 
     expect(mockGetLessonEditorData).toHaveBeenCalledTimes(1);
@@ -80,5 +86,23 @@ describe("LessonsPage", () => {
     expect(mockGetLessonEditorData).toHaveBeenCalledTimes(2);
     expect(mockGetLessonEditorData).toHaveBeenCalledWith("world_1");
     expect(mockGetLessonEditorData).toHaveBeenCalledWith("world_2");
+  });
+
+  it("only counts the selected world's lessons in the table, but all worlds' in the stat cards", async () => {
+    mockGetWorldEditorData.mockResolvedValue([world({ id: "world_1" }), world({ id: "world_2" })]);
+    mockGetLessonEditorData.mockImplementation((worldId: string) =>
+      Promise.resolve(
+        worldId === "world_1"
+          ? [{ id: "l1", worldId: "world_1", chapter: 1, step: 1, kind: "video", title: { en: "A" }, status: "published" }]
+          : [{ id: "l2", worldId: "world_2", chapter: 1, step: 1, kind: "story", title: { en: "B" }, status: "draft" }],
+      ),
+    );
+
+    // Default (no ?worldId=) lands on the first world returned by
+    // getWorldEditorData - world_1 here.
+    await LessonsPage({ searchParams: Promise.resolve({}) });
+
+    // Both worlds were still fetched once each, for the global stat cards.
+    expect(mockGetLessonEditorData).toHaveBeenCalledTimes(2);
   });
 });

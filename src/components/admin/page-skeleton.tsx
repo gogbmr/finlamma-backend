@@ -13,15 +13,15 @@ import { AdminGlassBackground, glassPanel } from "@/components/admin/glass";
 export function PageSkeleton() {
   return (
     <AdminGlassBackground>
-      <div className="space-y-3">
-        <div className={glassPanel("space-y-3 px-5 py-4")}>
+      <div className="space-y-6">
+        <div className={glassPanel("space-y-3 px-6 py-5")}>
           <Skeleton className="h-3 w-40" />
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <Skeleton className="h-6 w-48" />
-            <Skeleton className="h-9 w-28" />
+            <Skeleton className="h-7 w-48" />
+            <Skeleton className="h-10 w-28" />
           </div>
         </div>
-        <div className={glassPanel("space-y-2 p-5")}>
+        <div className={glassPanel("space-y-2 p-6")}>
           <Skeleton className="h-4 w-full" />
           <Skeleton className="h-4 w-5/6" />
           <Skeleton className="h-4 w-2/3" />
@@ -42,15 +42,15 @@ export function PageSkeleton() {
 export function AdminListSkeleton({ rows = 5 }: { rows?: number }) {
   return (
     <AdminGlassBackground>
-      <div className="space-y-3">
-        <div className={glassPanel("space-y-3 px-5 py-4")}>
+      <div className="space-y-6">
+        <div className={glassPanel("space-y-3 px-6 py-5")}>
           <Skeleton className="h-3 w-40" />
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <Skeleton className="h-6 w-48" />
-            <Skeleton className="h-9 w-28" />
+            <Skeleton className="h-7 w-48" />
+            <Skeleton className="h-10 w-28" />
           </div>
         </div>
-        <div className={glassPanel("space-y-4 p-5")}>
+        <div className={glassPanel("space-y-4 p-6")}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Skeleton className="h-5 w-40" />
             <Skeleton className="h-8 w-full sm:w-64" />

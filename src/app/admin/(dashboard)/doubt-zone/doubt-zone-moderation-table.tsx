@@ -245,7 +245,7 @@ export function DoubtZoneModerationTable({
                     {row.flaggedCategory ? CATEGORY_LABEL[row.flaggedCategory] : "—"}
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
-                    {new Date(row.createdAt).toLocaleString()}
+                    {new Date(row.createdAt).toLocaleString("en-IN")}
                   </TableCell>
                   <TableCell>
                     <RevealCell messageId={row.id} />

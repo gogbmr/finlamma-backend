@@ -132,7 +132,7 @@ export function CompetitionsTable({
               row.original.settledAt === null &&
               new Date(row.original.windowEnd) < new Date() && (
                 <span
-                  className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600"
+                  className="inline-flex items-center gap-1 rounded-full border border-admin-warning/40 bg-admin-warning-bg px-2 py-0.5 text-[11px] font-medium text-admin-warning-text"
                   title={
                     `Unsettled since ${new Date(row.original.windowEnd).toLocaleDateString("en-IN")}` +
                     (row.original.unsettledReason

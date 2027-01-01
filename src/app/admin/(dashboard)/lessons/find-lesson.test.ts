@@ -10,7 +10,21 @@ vi.mock("@/server/lessons/service", () => ({
   getLessonEditorData: (worldId: unknown) => mockGetLessonEditorData(worldId),
 }));
 
-import { findLessonById } from "./find-lesson";
+const mockGetMentorEditorData = vi.fn();
+vi.mock("@/server/mentors/service", () => ({
+  getMentorEditorData: () => mockGetMentorEditorData(),
+}));
+
+const mockGetQuestionEditorData = vi.fn();
+vi.mock("@/server/questions/service", () => ({
+  getQuestionEditorData: () => mockGetQuestionEditorData(),
+}));
+
+vi.mock("../questions/question-editor", () => ({
+  FORMAT_LABELS: { single_select: "Single select" },
+}));
+
+import { findLessonById, getLessonPickerOptions, mentorsToOptions, questionsToOptions } from "./find-lesson";
 
 function world(id: string, order: number) {
   return { id, order, title: { en: `World ${order}`, hi: "a", hx: "a" }, mentorId: "mentor_1" };
@@ -54,5 +68,45 @@ describe("findLessonById", () => {
     const result = await findLessonById("does-not-exist");
 
     expect(result).toBeNull();
+  });
+});
+
+// The Lessons editor's question/mentor pickers (docs/admin-design-system.md
+// - "the admin isn't a developer") never show a raw id - these map
+// question/mentor rows to {value, label} options by NAME.
+describe("questionsToOptions / mentorsToOptions", () => {
+  it("labels a question by its prompt, never its id, and flags a draft", () => {
+    const options = questionsToOptions([
+      { id: "q1", prompt: { en: "What is a SIP?" }, format: "single_select", status: "published" },
+      { id: "q2", prompt: { en: "" }, format: "single_select", status: "draft" },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test fixture, only the fields above matter
+    ] as any);
+
+    expect(options[0]).toEqual({ value: "q1", label: "What is a SIP?", description: "Single select" });
+    expect(options[1]?.label).toBe("(untitled question)");
+    expect(options[1]?.description).toBe("Single select · draft");
+  });
+
+  it("labels a mentor by its name, never its key", () => {
+    const options = mentorsToOptions([
+      { key: "priya", name: { en: "Priya" }, status: "published" },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test fixture, only the fields above matter
+    ] as any);
+
+    expect(options[0]).toEqual({ value: "priya", label: "Priya", description: undefined });
+  });
+});
+
+describe("getLessonPickerOptions", () => {
+  it("maps both lists without running them as a bare concurrent Promise.all (rule 15)", async () => {
+    mockGetQuestionEditorData.mockResolvedValue([
+      { id: "q1", prompt: { en: "Q1" }, format: "single_select", status: "published" },
+    ]);
+    mockGetMentorEditorData.mockResolvedValue([{ key: "priya", name: { en: "Priya" }, status: "published" }]);
+
+    const { questionOptions, mentorOptions } = await getLessonPickerOptions();
+
+    expect(questionOptions).toEqual([{ value: "q1", label: "Q1", description: "Single select" }]);
+    expect(mentorOptions).toEqual([{ value: "priya", label: "Priya", description: undefined }]);
   });
 });

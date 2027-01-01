@@ -8,7 +8,7 @@ import { getStaffMember } from "@/lib/auth";
 import { getPermissionKeysForRole } from "@/server/staff/repo";
 import { getMentorEditorData } from "@/server/mentors/service";
 import { getWorldEditorData } from "@/server/worlds/service";
-import { AdminGlassBackground, glassPanel } from "@/components/admin/glass";
+import { AdminGlassBackground } from "@/components/admin/glass";
 import { WorldView } from "../world-view";
 
 export default async function WorldViewPage({ params }: { params: Promise<{ id: string }> }) {
@@ -34,26 +34,24 @@ export default async function WorldViewPage({ params }: { params: Promise<{ id: 
   return (
     <AdminGlassBackground>
       <div className="space-y-3">
-        <div className={glassPanel("px-5 py-4")}>
-          <PageHeader
-            breadcrumbs={[
-              { label: "Admin", href: "/admin" },
-              { label: "Worlds", href: "/admin/worlds" },
-              { label: world.title.en || "(untitled)" },
-            ]}
-            icon={Globe2}
-            title={world.title.en || "(untitled)"}
-            action={
-              (canEdit || canDelete) && (
-                <Button asChild size="sm">
-                  <Link href={`/admin/worlds/${world.id}/edit`}>
-                    <Pencil className="h-4 w-4" /> Edit
-                  </Link>
-                </Button>
-              )
-            }
-          />
-        </div>
+        <PageHeader
+          breadcrumbs={[
+            { label: "Admin", href: "/admin" },
+            { label: "Worlds", href: "/admin/worlds" },
+            { label: world.title.en || "(untitled)" },
+          ]}
+          icon={Globe2}
+          title={world.title.en || "(untitled)"}
+          action={
+            (canEdit || canDelete) && (
+              <Button asChild size="sm">
+                <Link href={`/admin/worlds/${world.id}/edit`}>
+                  <Pencil className="h-4 w-4" /> Edit
+                </Link>
+              </Button>
+            )
+          }
+        />
 
         <WorldView
           world={{

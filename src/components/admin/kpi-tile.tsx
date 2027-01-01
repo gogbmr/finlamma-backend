@@ -1,64 +1,71 @@
 import type { ComponentType } from "react";
 import { cn } from "@/lib/cn";
-import { GLASS_PANEL, GLASS_PANEL_SUBTLE } from "@/components/admin/glass";
+import { GLASS_PANEL } from "@/components/admin/glass";
 
-// Shared KPI tile for every admin console that shows a grid of numbers
-// (Ops, Analytics, News Desk) - replaces each page's own copy-pasted
-// `rounded-lg border bg-card p-4` div. Two purposes: (1) one place to fix
-// "every tile looks identical regardless of importance" (the `emphasis`
-// prop gives the one headline stat per page real visual weight - bigger
-// number, a tinted background, an accented icon - while supporting stats
-// stay plain), and (2) an optional icon, since a page of bare numbers reads
-// as a spreadsheet, not a console. Admin stays light/professional - accent
-// colours here are the existing `--primary`/`--secondary` tokens already
-// used everywhere else in admin, never the homepage's gold/navy palette.
+// Shared stat card for every admin console that shows a row of numbers
+// (Ops, Analytics, News Desk, Lessons) - replaces each page's own
+// copy-pasted `rounded-lg border bg-card p-4` div. A small colored icon
+// tile to the left (tone matches the metric's meaning - purple for a
+// plain count, green/amber/blue for success/warning/info-flavored ones,
+// docs/admin-ui-master-spec.md §12) plus label+value stacked to its right,
+// compact height (72-90px).
+const TONE_CLASSES: Record<"primary" | "success" | "warning" | "info", string> = {
+  primary: "bg-admin-primary/10 text-admin-primary",
+  success: "bg-admin-success-bg text-admin-success-text",
+  warning: "bg-admin-warning-bg text-admin-warning-text",
+  info: "bg-admin-info-bg text-admin-info-text",
+};
+
 export function KpiTile({
   icon: Icon,
   label,
   value,
   hint,
-  emphasis = "default",
+  tone = "primary",
 }: {
   icon?: ComponentType<{ className?: string }>;
   label: string;
   value: string;
   hint?: string;
-  emphasis?: "primary" | "default";
+  tone?: "primary" | "success" | "warning" | "info";
 }) {
-  const isPrimary = emphasis === "primary";
   return (
-    <div className={cn(isPrimary ? GLASS_PANEL : GLASS_PANEL_SUBTLE, "p-4")}>
-      <div className="flex items-center gap-2">
-        {Icon && (
-          <Icon className={cn("h-4 w-4", isPrimary ? "text-primary" : "text-muted-foreground")} />
-        )}
-        <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{label}</p>
+    <div className={cn(GLASS_PANEL, "flex items-center gap-3 p-4")}>
+      {Icon && (
+        <span className={cn("flex h-10 w-10 shrink-0 items-center justify-center rounded-lg", TONE_CLASSES[tone])}>
+          <Icon className="h-5 w-5" />
+        </span>
+      )}
+      <div className="min-w-0">
+        <p className="text-muted-foreground text-xs font-medium">{label}</p>
+        <p className="text-foreground text-xl font-bold">{value}</p>
+        {hint && <p className="text-muted-foreground mt-0.5 text-xs">{hint}</p>}
       </div>
-      <p
-        className={cn(
-          "mt-1.5 font-mono font-bold text-foreground",
-          isPrimary ? "text-3xl" : "text-2xl",
-        )}
-      >
-        {value}
-      </p>
-      {hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }
 
-// A row of KpiTiles, first one promoted to `emphasis="primary"` by default
-// (override per-tile with an explicit `emphasis` if a different stat should
-// lead) - the mechanism that actually fixes "every tile has equal weight."
+// A row of KpiTiles - four across on a laptop-width screen, matching the
+// approved reference screenshot (docs/admin-redesign-audit.md's visual
+// reference). Every tile is equal weight here (no single "hero" stat) -
+// unlike the single most-important-number consoles (Ops/Analytics), a
+// Total/Published/Drafts/Worlds row reads as one set of related counts,
+// not one headline plus supporting detail.
 export function KpiTileGrid({
   tiles,
 }: {
-  tiles: { icon?: ComponentType<{ className?: string }>; label: string; value: string; hint?: string; emphasis?: "primary" | "default" }[];
+  tiles: {
+    icon?: ComponentType<{ className?: string }>;
+    label: string;
+    value: string;
+    hint?: string;
+    tone?: "primary" | "success" | "warning" | "info";
+  }[];
 }) {
   return (
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      {tiles.map((tile, i) => (
-        <KpiTile key={tile.label} {...tile} emphasis={tile.emphasis ?? (i === 0 ? "primary" : "default")} />
+      {tiles.map((tile) => (
+        <KpiTile key={tile.label} {...tile} />
       ))}
     </div>
   );

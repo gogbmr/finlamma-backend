@@ -1,7 +1,7 @@
 import { UserCircle } from "lucide-react";
 import { Forbidden } from "@/components/admin/forbidden";
 import { PageHeader } from "@/components/admin/page-header";
-import { AdminGlassBackground, glassPanel } from "@/components/admin/glass";
+import { AdminGlassBackground } from "@/components/admin/glass";
 import { requireStaff } from "@/lib/auth";
 import { getPermissionKeysForRole } from "@/server/staff/repo";
 import { listAvatarsForAdmin } from "@/server/avatars/service";
@@ -28,14 +28,12 @@ export default async function AvatarsPage() {
   return (
     <AdminGlassBackground>
       <div className="space-y-3">
-        <div className={glassPanel("px-5 py-4")}>
-          <PageHeader
-            breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Avatars" }]}
-            icon={UserCircle}
-            title="Avatars"
-            description="The predefined avatars learners can pick from - there is no photo upload."
-          />
-        </div>
+        <PageHeader
+          breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Avatars" }]}
+          icon={UserCircle}
+          title="Avatars"
+          description="The predefined avatars learners can pick from - there is no photo upload."
+        />
 
         <AvatarsEditor
           avatars={avatars.map((a) => ({

@@ -100,6 +100,21 @@ export async function countInProgressLearners(lessonId: string): Promise<number>
   return row?.n ?? 0;
 }
 
+// Admin-only (used by lessons/service.ts's deleteLesson, see that file's
+// comment). Unlike countInProgressLearners above, this counts EVERY status
+// (in_progress AND completed) - deleteLesson needs to know whether any
+// learner has ever touched this lesson at all, not just who's mid-lesson
+// right now, since lesson_progress.lessonId's FK (onDelete: "restrict",
+// src/db/schema/lesson_progress.ts) would otherwise surface as a raw
+// Postgres error rather than a plain-English block.
+export async function countAnyLearnerProgressForLesson(lessonId: string): Promise<number> {
+  const [row] = await db
+    .select({ n: count() })
+    .from(lessonProgress)
+    .where(eq(lessonProgress.lessonId, lessonId));
+  return row?.n ?? 0;
+}
+
 // Same as countInProgressLearners, but for every lesson in a world in one
 // grouped query - used by src/server/lessons/service.ts's
 // getLessonEditorData so rendering the admin lesson list doesn't issue one

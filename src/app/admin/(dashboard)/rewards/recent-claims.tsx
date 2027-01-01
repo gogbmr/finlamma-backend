@@ -78,7 +78,7 @@ export function RecentClaims({ claims }: { claims: ClaimRow[] }) {
               <TableCell>{c.rewardName}</TableCell>
               <TableCell className="font-mono text-xs">{c.userId}</TableCell>
               <TableCell>{c.pricePaid}</TableCell>
-              <TableCell>{new Date(c.claimedAt).toLocaleString()}</TableCell>
+              <TableCell>{new Date(c.claimedAt).toLocaleString("en-IN")}</TableCell>
               <TableCell>
                 <Input
                   value={reasons[c.id] ?? ""}

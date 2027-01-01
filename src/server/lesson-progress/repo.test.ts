@@ -16,6 +16,7 @@ vi.mock("@/db/client", async () => ({ db: await createTestDb() }));
 const {
   completeLessonProgress,
   completeUngradedLessonProgressIfEligible,
+  countAnyLearnerProgressForLesson,
   countCompletedLessonsByWorldIdForUser,
   countInProgressLearners,
   countInProgressLearnersByLessonIds,
@@ -291,6 +292,37 @@ describe("getLessonProgressStatusesForUser", () => {
   it("returns an empty map without querying for an empty lesson id list", async () => {
     const user = await makeUser();
     expect(await getLessonProgressStatusesForUser(user.id, [])).toEqual(new Map());
+  });
+});
+
+// Admin-only (lessons/service.ts's deleteLesson delete-safety check, Part
+// C #4 of the admin redesign) - unlike countInProgressLearners, this must
+// count EVERY status, since deleteLesson needs to know whether any learner
+// has ever touched this lesson at all, not just who's mid-lesson right now.
+describe("countAnyLearnerProgressForLesson", () => {
+  it("counts in_progress and completed rows together", async () => {
+    const { lesson } = await makeLesson();
+    const learnerA = await makeUser();
+    const learnerB = await makeUser();
+    await startLessonProgress(learnerA.id, lesson.id);
+    await startLessonProgress(learnerB.id, lesson.id);
+    await completeLessonProgress(learnerB.id, lesson.id);
+
+    expect(await countAnyLearnerProgressForLesson(lesson.id)).toBe(2);
+  });
+
+  it("returns 0 for a lesson no one has touched", async () => {
+    const { lesson } = await makeLesson();
+    expect(await countAnyLearnerProgressForLesson(lesson.id)).toBe(0);
+  });
+
+  it("does not count another lesson's progress", async () => {
+    const { lesson: lessonA } = await makeLesson();
+    const { lesson: lessonB } = await makeLesson();
+    const user = await makeUser();
+    await startLessonProgress(user.id, lessonA.id);
+
+    expect(await countAnyLearnerProgressForLesson(lessonB.id)).toBe(0);
   });
 });
 

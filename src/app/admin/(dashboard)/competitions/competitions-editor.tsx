@@ -298,7 +298,7 @@ function CompetitionForm({
       <TextInputs label="Name" value={name} onChange={setName} />
 
       {structuralFieldsLocked && (
-        <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-700">
+        <p className="rounded-md border border-admin-warning/40 bg-admin-warning-bg px-3 py-2 text-xs font-medium text-admin-warning-text">
           This competition&apos;s window has started - instrument, virtual capital, window and
           prizes are locked (real entries/trades already depend on them). Name and rules text stay
           editable.
@@ -551,7 +551,7 @@ export function CompetitionsEditor({
             settlement does. Entries are only accepted in the first part of the window and need a
             minimum number of trades to qualify for a prize (D59, see settings below).
           </p>
-          <p className="rounded-md border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs font-medium text-sky-700">
+          <p className="rounded-md border border-admin-info/40 bg-admin-info-bg px-3 py-2 text-xs font-medium text-admin-info-text">
             For a new admin-run contest, use the Contests page instead - it ranks on learners&apos;
             own real Trade-tab orders rather than this isolated sandbox balance.
           </p>

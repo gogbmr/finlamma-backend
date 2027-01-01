@@ -138,14 +138,14 @@ export function ContestsTable({
           <div className="flex items-center gap-2">
             <StatusBadge status={row.original.status}>{row.original.status}</StatusBadge>
             {row.original.settledAt ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600">
+              <span className="inline-flex items-center gap-1 rounded-full border border-admin-success/40 bg-admin-success-bg px-2 py-0.5 text-[11px] font-medium text-admin-success-text">
                 Settled
               </span>
             ) : (
               row.original.status === "published" &&
               new Date(row.original.windowEnd) < new Date() && (
                 <span
-                  className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600"
+                  className="inline-flex items-center gap-1 rounded-full border border-admin-warning/40 bg-admin-warning-bg px-2 py-0.5 text-[11px] font-medium text-admin-warning-text"
                   title={
                     `Window ended ${new Date(row.original.windowEnd).toLocaleDateString("en-IN")} - not yet settled` +
                     (row.original.unsettledReason ? ` - ${UNSETTLED_REASON_LABEL[row.original.unsettledReason]}` : "")

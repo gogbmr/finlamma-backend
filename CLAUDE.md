@@ -228,6 +228,21 @@ scripts/openapi-to-markdown.mjs  renders API_ENDPOINTS.md (provided — don't re
     over- and under-flag; a real finding still needs the fix, a false one gets a
     `// promise-all-db-concurrency-ok: <reason>` comment, never a silent ignore).
 
+## Admin UI redesign (branch `admin-ui-redesign`)
+This branch redesigns the staff admin dashboard (`/admin`) UI/UX and, later, adds some admin
+features. It must never change anything the mobile app depends on:
+- No change to any `/api/v1` endpoint's route, request/response shape, validation or behaviour.
+- The OpenAPI contract stays at v2.27.0 for this work — do not run `/publish-contract` or bump
+  `info.version` for admin-only changes.
+- `src/server/**` is shared with the app. You may add new admin-only functions/files, but never
+  change what an existing shared function returns or does, since the app relies on today's
+  behavior.
+- No DB migration, permission change, or money/XP/ledger change without the founder's explicit
+  approval first (this is already covered by the rules above, repeated here because it's easy to
+  forget mid-redesign).
+- Admin-only code (`src/app/admin/**`, admin-only components/styles, admin-only service
+  functions) is fair game to restructure freely.
+
 ## API endpoint documentation (required)
 `docs/API_ENDPOINTS.md` must always list **every** endpoint with method, path, summary, auth,
 parameters, request body (field table + JSON example) and every response (JSON example).

@@ -1,7 +1,7 @@
 import { Users } from "lucide-react";
 import { Forbidden } from "@/components/admin/forbidden";
 import { PageHeader } from "@/components/admin/page-header";
-import { AdminGlassBackground, glassPanel } from "@/components/admin/glass";
+import { AdminGlassBackground } from "@/components/admin/glass";
 import { requireStaff } from "@/lib/auth";
 import { paginateRows, readPageParams } from "@/lib/admin/paginate";
 import { getPermissionKeysForRole } from "@/server/staff/repo";
@@ -72,13 +72,11 @@ export default async function StaffPage({
   return (
     <AdminGlassBackground>
       <div className="space-y-3">
-        <div className={glassPanel("px-5 py-4")}>
-          <PageHeader
-            breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Staff" }]}
-            icon={Users}
-            title="Staff"
-          />
-        </div>
+        <PageHeader
+          breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Staff" }]}
+          icon={Users}
+          title="Staff"
+        />
 
         {canCreate && <AddStaffForm roles={roleOptions} />}
 

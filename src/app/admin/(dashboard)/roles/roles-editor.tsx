@@ -326,7 +326,7 @@ function RoleDetail({
           </Button>
         </div>
         {isViewerOwnRole && (
-          <p className="rounded-md bg-amber-50 p-2 text-xs text-amber-900">
+          <p className="rounded-md bg-admin-warning-bg p-2 text-xs text-admin-warning-text">
             This is your own role - removing a permission you rely on takes effect immediately
             and could lock you out of this page. A lockout guard blocks removing the last active
             staff.edit/staff.delete holder, but not every other permission.

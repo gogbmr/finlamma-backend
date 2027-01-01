@@ -2,7 +2,7 @@ import { Activity, BarChart3, BookOpen, LineChart, Newspaper, Users, Wallet } fr
 import { Forbidden } from "@/components/admin/forbidden";
 import { KpiTileGrid } from "@/components/admin/kpi-tile";
 import { PageHeader } from "@/components/admin/page-header";
-import { AdminGlassBackground, glassPanel } from "@/components/admin/glass";
+import { AdminGlassBackground } from "@/components/admin/glass";
 import { getStaffMember } from "@/lib/auth";
 import { roleHasPermission } from "@/server/staff/repo";
 import { getAdminAnalyticsSummary } from "@/server/analytics/service";
@@ -27,13 +27,11 @@ export default async function AnalyticsDashboardPage() {
   return (
     <AdminGlassBackground>
       <div className="space-y-3">
-        <div className={glassPanel("px-5 py-4")}>
-          <PageHeader
-            breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Analytics" }]}
-            icon={BarChart3}
-            title="Analytics"
-          />
-        </div>
+        <PageHeader
+          breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Analytics" }]}
+          icon={BarChart3}
+          title="Analytics"
+        />
 
       <section className="space-y-3">
         <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">

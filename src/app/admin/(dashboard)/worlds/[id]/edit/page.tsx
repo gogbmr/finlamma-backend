@@ -7,7 +7,7 @@ import { getPermissionKeysForRole } from "@/server/staff/repo";
 import { getMentorEditorData } from "@/server/mentors/service";
 import { getLessonEditorData } from "@/server/lessons/service";
 import { getWorldEditorData } from "@/server/worlds/service";
-import { AdminGlassBackground, glassPanel } from "@/components/admin/glass";
+import { AdminGlassBackground } from "@/components/admin/glass";
 import { WorldForm } from "../../world-editor";
 
 export default async function EditWorldPage({ params }: { params: Promise<{ id: string }> }) {
@@ -48,18 +48,16 @@ export default async function EditWorldPage({ params }: { params: Promise<{ id: 
   return (
     <AdminGlassBackground>
       <div className="space-y-3">
-        <div className={glassPanel("px-5 py-4")}>
-          <PageHeader
-            breadcrumbs={[
-              { label: "Admin", href: "/admin" },
-              { label: "Worlds", href: "/admin/worlds" },
-              { label: world.title.en || "(untitled)", href: `/admin/worlds/${world.id}` },
-              { label: "Edit" },
-            ]}
-            icon={Globe2}
-            title={`Edit ${world.title.en || "(untitled)"}`}
-          />
-        </div>
+        <PageHeader
+          breadcrumbs={[
+            { label: "Admin", href: "/admin" },
+            { label: "Worlds", href: "/admin/worlds" },
+            { label: world.title.en || "(untitled)", href: `/admin/worlds/${world.id}` },
+            { label: "Edit" },
+          ]}
+          icon={Globe2}
+          title={`Edit ${world.title.en || "(untitled)"}`}
+        />
 
         <WorldForm
           world={{
