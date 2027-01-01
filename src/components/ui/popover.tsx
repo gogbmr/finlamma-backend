@@ -1,5 +1,6 @@
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import type { ComponentProps } from "react";
+import { useAdminPortalContainer } from "@/components/admin/admin-portal";
 import { cn } from "@/lib/cn";
 
 const Popover = PopoverPrimitive.Root;
@@ -12,8 +13,12 @@ function PopoverContent({
   sideOffset = 4,
   ...props
 }: ComponentProps<typeof PopoverPrimitive.Content>) {
+  // See alert-dialog.tsx's AlertDialogContent for why this targets the
+  // admin portal container - same reasoning, same fallback to Radix's own
+  // document.body default outside admin.
+  const container = useAdminPortalContainer();
   return (
-    <PopoverPrimitive.Portal>
+    <PopoverPrimitive.Portal container={container ?? undefined}>
       <PopoverPrimitive.Content
         align={align}
         sideOffset={sideOffset}

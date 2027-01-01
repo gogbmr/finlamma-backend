@@ -1,6 +1,7 @@
 import * as SelectPrimitive from "@radix-ui/react-select";
 import { Check, ChevronDown } from "lucide-react";
 import type { ComponentProps } from "react";
+import { useAdminPortalContainer } from "@/components/admin/admin-portal";
 import { cn } from "@/lib/cn";
 
 const Select = SelectPrimitive.Root;
@@ -32,8 +33,15 @@ function SelectContent({
   children,
   ...props
 }: ComponentProps<typeof SelectPrimitive.Content>) {
+  // Select is shared with a couple of public pages (the legal page's
+  // language picker, src/app/legal/[type]/legal-document-client.tsx) - see
+  // ui/alert-dialog.tsx's AlertDialogContent for why this targets the
+  // admin portal container when one exists, and otherwise falls back to
+  // Radix's own document.body default, leaving those public pages
+  // completely unaffected (no .admin-shell in their tree to provide one).
+  const container = useAdminPortalContainer();
   return (
-    <SelectPrimitive.Portal>
+    <SelectPrimitive.Portal container={container ?? undefined}>
       <SelectPrimitive.Content
         className={cn(
           "z-50 min-w-[8rem] overflow-hidden rounded-md border border-border bg-popover shadow-md",

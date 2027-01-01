@@ -3,6 +3,7 @@
 import * as SheetPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import type { ComponentProps } from "react";
+import { useAdminPortalContainer } from "@/components/admin/admin-portal";
 import { cn } from "@/lib/cn";
 
 // A shadcn-style "Sheet" (slide-in panel) built directly on
@@ -49,8 +50,12 @@ function SheetContent({
   children,
   ...props
 }: ComponentProps<typeof SheetPrimitive.Content>) {
+  // This is admin-only already, but still portals to document.body by
+  // default - same fix as every other ui/* portal primitive, see
+  // ui/alert-dialog.tsx's AlertDialogContent.
+  const container = useAdminPortalContainer();
   return (
-    <SheetPortal>
+    <SheetPortal container={container ?? undefined}>
       <SheetOverlay />
       <SheetPrimitive.Content
         className={cn(

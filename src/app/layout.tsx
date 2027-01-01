@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Poppins } from "next/font/google";
+import { ThemeProvider } from "next-themes";
 import { env } from "@/lib/env";
 import "./globals.css";
 
@@ -26,8 +27,21 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${poppins.variable} h-full antialiased`}>
-      <body className="flex min-h-full flex-col">{children}</body>
+    <html lang="en" className={`${poppins.variable} h-full antialiased`} suppressHydrationWarning>
+      <body className="flex min-h-full flex-col">
+        {/* One ThemeProvider for the whole app (next-themes always targets
+            <html>, there's no "scope to a subtree" option - see
+            docs/admin-design-system.md's Part A) - attribute="class" toggles
+            .dark on <html>, matching @custom-variant dark in globals.css.
+            This is harmless to the public site/marketing pages: they never
+            reference an --admin-* token or the .admin-shell-scoped
+            indirection, so .dark being present has no visual effect there
+            at all - only admin UI (wrapped in .admin-shell,
+            src/components/admin/admin-portal.tsx) actually repaints. */}
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem storageKey="finlamma-theme">
+          {children}
+        </ThemeProvider>
+      </body>
     </html>
   );
 }
