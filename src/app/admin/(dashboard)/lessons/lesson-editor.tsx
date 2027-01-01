@@ -1017,7 +1017,7 @@ export function NewLessonForm({
 
   return (
     <FormProvider {...methods}>
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 pb-20">
+      <form onSubmit={handleSubmit(onSubmit)} className="space-y-6 pb-24">
         <BasicsSection
           worldTitle={worldTitle}
           kind={kind}
@@ -1232,7 +1232,7 @@ export function LessonForm({
     <FormProvider {...methods}>
       <form
         onSubmit={handleSubmit(editable ? onSaveDraft : onSaveHotfix)}
-        className="space-y-4 pb-20"
+        className="space-y-6 pb-24"
       >
         {mentorMismatch && (
           <div className="rounded-md border border-status-draft-fg/30 bg-status-draft-bg p-3 text-sm text-status-draft-fg">

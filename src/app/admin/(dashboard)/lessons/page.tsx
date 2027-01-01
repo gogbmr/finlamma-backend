@@ -69,8 +69,8 @@ export default async function LessonsPage({
   if (worlds.length === 0) {
     return (
       <AdminGlassBackground>
-        <div className="space-y-3">
-          <div className={glassPanel("px-5 py-4")}>
+        <div className="space-y-6">
+          <div className={glassPanel("px-6 py-5")}>
             <PageHeader
               breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Lessons" }]}
               icon={BookOpen}
@@ -131,18 +131,19 @@ export default async function LessonsPage({
 
   return (
     <AdminGlassBackground>
-      <div className="space-y-3">
-        <div className={glassPanel("px-5 py-4")}>
+      <div className="space-y-6">
+        <div className={glassPanel("px-6 py-5")}>
           <PageHeader
             breadcrumbs={[{ label: "Admin", href: "/admin" }, { label: "Lessons" }]}
             icon={BookOpen}
             title="Lessons"
+            description="Video, story, quiz and Doubt Zone steps for every world's learning path."
             action={
               // Creating a lesson needs one specific world to belong to - hidden
               // under "All worlds" rather than guessing which one you meant.
               !isAllWorlds &&
               canCreate && (
-                <Button asChild size="sm">
+                <Button asChild>
                   <Link href={`/admin/lessons/new?worldId=${selectedWorld!.id}`}>+ New lesson</Link>
                 </Button>
               )

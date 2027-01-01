@@ -43,8 +43,8 @@ export default async function EditLessonPage({ params }: { params: Promise<{ id:
 
   return (
     <AdminGlassBackground>
-      <div className="space-y-3">
-        <div className={glassPanel("px-5 py-4")}>
+      <div className="space-y-6">
+        <div className={glassPanel("px-6 py-5")}>
           <PageHeader
             breadcrumbs={[
               { label: "Admin", href: "/admin" },

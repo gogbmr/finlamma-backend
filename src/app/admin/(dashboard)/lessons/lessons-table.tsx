@@ -3,7 +3,7 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { BookOpen, Eye, Pencil, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
 import {
@@ -82,6 +82,7 @@ export function LessonsTable({
   showWorldColumn: boolean;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
   const state: AdminListUrlState = { q, sort, dir, pageSize };
   // Same "always explicit" URL scheme as lessons-filter-bar.tsx - kind/
   // status are "all" rather than omitted when unset, so every link (sort,
@@ -188,7 +189,10 @@ export function LessonsTable({
         id: "actions",
         header: () => <span className="sr-only">Actions</span>,
         cell: ({ row }) => (
-          <div className="flex items-center justify-end gap-1">
+          // Row click navigates to View (below) - stop propagation here so
+          // these icon buttons (and the Link navigations inside View/Edit)
+          // never race against that row-level navigation.
+          <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
             <Button variant="ghost" size="icon" title="View" asChild>
               <Link
                 href={`/admin/lessons/${row.original.id}`}
@@ -213,10 +217,7 @@ export function LessonsTable({
                 size="icon"
                 title="Delete"
                 aria-label={`Delete ${row.original.title.en || row.original.id}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setPendingDelete(row.original);
-                }}
+                onClick={() => setPendingDelete(row.original)}
               >
                 <Trash2 className="h-4 w-4 text-destructive" />
               </Button>
@@ -230,8 +231,8 @@ export function LessonsTable({
   );
 
   return (
-    <div className="space-y-3">
-      <div className={glassPanel("space-y-4 p-5")}>
+    <div className="space-y-4">
+      <div className={glassPanel("space-y-4 p-6")}>
         <div className="flex flex-wrap items-center justify-end gap-3">
           <DataTableSearchForm
             pathname={pathname}
@@ -253,7 +254,12 @@ export function LessonsTable({
           />
         ) : (
           <>
-            <DataTable columns={columns} data={rows} getRowId={(r) => r.id} />
+            <DataTable
+              columns={columns}
+              data={rows}
+              getRowId={(r) => r.id}
+              onRowClick={(row) => router.push(`/admin/lessons/${row.id}`)}
+            />
             <DataTablePagination
               pathname={pathname}
               state={state}
