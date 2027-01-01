@@ -6,6 +6,7 @@ import { getWorldById, listPublishedWorlds } from "@/server/worlds/repo";
 import { getQuestionsByIds } from "@/server/questions/repo";
 import { isFormatAppRenderable } from "@/server/questions/schemas";
 import {
+  countAnyLearnerProgressForLesson,
   countInProgressLearnersByLessonIds,
   getLessonProgressStatusesForUser,
 } from "@/server/lesson-progress/repo";
@@ -693,14 +694,39 @@ export async function unpublishLesson(actor: { id: string }, id: string, meta: R
 }
 
 // Draft-only, permanent removal. A published lesson must be unpublished
-// first - the same reasoning as updateDraftLesson/deleteLessonRow: a
-// lesson that was never published can never have real learner data
-// (lesson_progress/quiz_attempts/doubt_zone) attached, so there's nothing
-// else to check here, unlike worlds/service.ts's deleteWorld (which has to
-// check for child lessons first).
+// first. deleteLessonRow's own guard (status = 'draft') doesn't by itself
+// prove there's no real learner history, though: a lesson that was
+// published, picked up real lesson_progress/quiz_attempts rows, and was
+// later unpublished (status back to 'draft') is still eligible for that
+// query - and lesson_progress.lessonId's FK (onDelete: "restrict") would
+// then turn the DELETE into a raw Postgres foreign-key-violation error
+// instead of a clear message. Checked here, admin-path only (this
+// function is never called from /api/v1), only for an already-draft
+// lesson (the only branch that can actually reach that FK - a currently
+// published lesson hits the unchanged "unpublish it first" message below,
+// via deleteLessonRow's own status='draft' guard, same as before) - a
+// lesson that's never been published can never have a lesson_progress row
+// in the first place (that table is only ever written against a
+// PUBLISHED lesson's id, see assertLessonUnlocked/getPublicLesson), so
+// this adds one cheap COUNT query only for the lessons where it can
+// possibly matter, and turns a confusing crash into a plain-English block
+// for the unpublish-then-delete case.
 export async function deleteLesson(actor: { id: string }, id: string, meta: RequestMeta) {
   const lesson = await getLessonById(id);
   if (!lesson) throw new AppError("NOT_FOUND", "Lesson not found");
+
+  if (lesson.status === "draft") {
+    const learnerCount = await countAnyLearnerProgressForLesson(id);
+    if (learnerCount > 0) {
+      throw new AppError(
+        "CONFLICT",
+        `Cannot delete: ${learnerCount} learner${learnerCount > 1 ? "s have" : " has"} started or ` +
+          `completed this lesson. Its progress history has to stay, so deleting isn't possible - ` +
+          `their progress and any XP/V Money already earned stays untouched either way.`,
+        { learnerCount },
+      );
+    }
+  }
 
   const deleted = await deleteLessonRow(id);
   if (!deleted) {

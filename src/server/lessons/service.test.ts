@@ -40,9 +40,11 @@ vi.mock("@/server/questions/repo", () => ({
   getQuestionsByIds: (ids: unknown) => mockGetQuestionsByIds(ids),
 }));
 
+const mockCountAnyLearnerProgressForLesson = vi.fn();
 const mockCountInProgressLearnersByLessonIds = vi.fn();
 const mockGetLessonProgressStatusesForUser = vi.fn();
 vi.mock("@/server/lesson-progress/repo", () => ({
+  countAnyLearnerProgressForLesson: (lessonId: unknown) => mockCountAnyLearnerProgressForLesson(lessonId),
   countInProgressLearnersByLessonIds: (lessonIds: unknown) =>
     mockCountInProgressLearnersByLessonIds(lessonIds),
   getLessonProgressStatusesForUser: (userId: unknown, lessonIds: unknown) =>
@@ -141,6 +143,10 @@ beforeEach(() => {
     { id: "11111111-1111-4111-8111-111111111111", status: "published", format: "single_select" },
   ]);
   mockCountInProgressLearnersByLessonIds.mockResolvedValue(new Map());
+  // deleteLesson's delete-safety check (Part C #4, admin redesign) - no
+  // learner history by default, so the existing "deletes a draft lesson"
+  // success test below doesn't need its own override.
+  mockCountAnyLearnerProgressForLesson.mockResolvedValue(0);
   mockGetLessonFlowScoringSettings.mockResolvedValue({ bossQuizPassMarkPct: 70 });
   // WH-12 per-node state defaults: this world is the only (unlocked)
   // published world, with no progress yet - existing
@@ -1260,6 +1266,40 @@ describe("deleteLesson", () => {
       message: expect.stringMatching(/unpublish/i),
     });
     expect(mockLogActivity).not.toHaveBeenCalled();
+  });
+
+  // Part C #4 (admin redesign): a lesson that was published, picked up
+  // real learner history, and was later unpublished (status back to
+  // "draft") must not reach the DB's FK-violation crash - deleteLesson
+  // checks for that history itself and blocks with a plain-English
+  // message instead.
+  it("blocks deleting an unpublished-but-was-published draft that has learner progress", async () => {
+    mockGetLessonById.mockResolvedValueOnce(lessonRow({ status: "draft" }));
+    mockCountAnyLearnerProgressForLesson.mockResolvedValueOnce(3);
+
+    await expect(deleteLesson(ACTOR, "lesson_1", META)).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: expect.stringMatching(/3 learners have started or completed/i),
+    });
+    expect(mockDeleteLessonRow).not.toHaveBeenCalled();
+    expect(mockLogActivity).not.toHaveBeenCalled();
+  });
+
+  it("uses singular phrasing for exactly one learner", async () => {
+    mockGetLessonById.mockResolvedValueOnce(lessonRow({ status: "draft" }));
+    mockCountAnyLearnerProgressForLesson.mockResolvedValueOnce(1);
+
+    await expect(deleteLesson(ACTOR, "lesson_1", META)).rejects.toMatchObject({
+      message: expect.stringMatching(/1 learner has started or completed/i),
+    });
+  });
+
+  it("does not check learner progress at all for an already-published lesson - the existing unpublish-first message still applies unchanged", async () => {
+    mockGetLessonById.mockResolvedValueOnce(lessonRow({ status: "published" }));
+    mockDeleteLessonRow.mockResolvedValueOnce(null);
+
+    await expect(deleteLesson(ACTOR, "lesson_1", META)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(mockCountAnyLearnerProgressForLesson).not.toHaveBeenCalled();
   });
 });
 
