@@ -3,15 +3,17 @@ import { auth } from "@clerk/nextjs/server";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
-import { Toaster } from "sonner";
 import { getStaffMember } from "@/lib/auth";
 import { withTimingAndTimeout } from "@/lib/admin-diagnostics";
 import { computeAdminNavVisibility } from "@/lib/admin/nav-visibility";
 import { getRoleById } from "@/server/staff/repo";
 import { getMarketControls } from "@/server/trading/service";
+import { AdminLogo } from "@/components/admin/admin-logo";
 import { AdminSidebar, type AdminNavVisibility } from "@/components/admin/admin-nav";
+import { AdminToaster } from "@/components/admin/admin-toaster";
 import { HeaderTitle } from "@/components/admin/header-title";
 import { MobileNavDrawer } from "@/components/admin/mobile-nav-drawer";
+import { ThemeToggle } from "@/components/admin/theme-toggle";
 import { ADMIN_GLASS_FONT_CLASS, GLASS_CHROME } from "@/components/admin/glass";
 import { cn } from "@/lib/cn";
 
@@ -150,27 +152,20 @@ export default async function DashboardLayout({
           are semantic and stay exactly as they are. No blur - the
           ConfirmDialog backdrop is the only blurred surface allowed
           (docs/admin-design-system.md). */}
-      <Toaster
-        richColors
-        position="top-right"
-        toastOptions={{
-          classNames: { toast: "rounded-xl border border-border shadow-lg" },
-        }}
-      />
+      <AdminToaster />
       <div className="flex min-h-screen">
         <aside
           className={cn(
             GLASS_CHROME,
-            "hidden w-64 shrink-0 flex-col gap-1 px-3 py-5 lg:flex",
+            "hidden w-[225px] shrink-0 flex-col gap-1 px-3 py-5 lg:flex",
           )}
         >
-          <div className="mb-5 flex items-baseline gap-1.5 px-3">
-            <span className="text-brand-violet-900 text-xl font-bold tracking-tight">
-              FinLamma
-            </span>
-            <span className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
-              Admin
-            </span>
+          <div className="mb-5 flex items-center gap-2.5 px-3">
+            <AdminLogo />
+            <div className="leading-tight">
+              <p className="text-admin-fg text-base font-bold tracking-tight">FINLAMMA</p>
+              <p className="text-admin-muted-text text-[11px] font-medium">Admin Dashboard</p>
+            </div>
           </div>
           <AdminSidebar visibility={visibility} />
         </aside>
@@ -185,33 +180,36 @@ export default async function DashboardLayout({
             <header
               className={cn(
                 GLASS_CHROME,
-                "flex h-16 items-center justify-between gap-4 px-4 lg:px-6",
+                "flex h-[56px] items-center justify-between gap-4 px-4 lg:px-6",
               )}
             >
               <div className="flex items-center gap-3">
                 <MobileNavDrawer visibility={visibility} />
-                <span className="text-brand-violet-900 text-base font-bold lg:hidden">
-                  FinLamma
-                </span>
-                {/* The current section's name - the "page title" in the
-                    top header (docs/admin-design-system.md). Desktop only;
-                    the brand wordmark already covers the mobile header's
-                    limited width. */}
+                <AdminLogo />
+                {/* Small purple vertical accent before the page title
+                    (docs/admin-ui-master-spec.md §4B), then the current
+                    section's name - the "page title" shown in the top
+                    header. Desktop only past this point; the logo above
+                    covers the mobile header's limited width on its own. */}
+                <span className="bg-admin-primary hidden h-5 w-1 rounded-full sm:block" aria-hidden />
                 <HeaderTitle visibility={visibility} />
               </div>
               <div className="ml-auto flex items-center gap-3">
+                {/* No notification bell: no staff-facing notification
+                    feature exists yet (docs/admin-redesign-audit.md) - a
+                    bell here would be decorative, which the founder
+                    explicitly ruled out. */}
+                <ThemeToggle />
                 <div className="hidden text-right sm:block">
                   {/* The admin isn't a developer - show the staff member's
                       own email, never their raw Clerk id
                       (docs/admin-design-system.md). Falls back to the id
                       only for the rare staff row created before `email`
                       was collected. */}
-                  <p className="text-foreground text-sm font-medium">
+                  <p className="text-admin-fg text-sm font-medium">
                     {staff.email ?? staff.clerkUserId}
                   </p>
-                  <p className="text-muted-foreground text-xs">
-                    {role?.name ?? "Staff"}
-                  </p>
+                  <p className="text-admin-muted-text text-xs">{role?.name ?? "Staff"}</p>
                 </div>
                 <UserButton />
               </div>

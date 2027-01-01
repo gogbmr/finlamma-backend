@@ -54,6 +54,11 @@ type NavItem = {
 // roleHasPermission) - this only ever HIDES a link, it never grants access;
 // every page still independently checks permissions server-side regardless
 // of what's shown here.
+//
+// Step 1C regroups these 22 menus into the founder's exact 5 groups
+// (docs/admin-ui-master-spec.md's step 1C prompt) - every key in
+// AdminNavVisibility (src/lib/admin/nav-visibility.ts) appears in exactly
+// one group below, nothing left over needing a "best guess" placement.
 function navGroups(v: AdminNavVisibility): { label: string; items: NavItem[] }[] {
   return [
     {
@@ -68,7 +73,34 @@ function navGroups(v: AdminNavVisibility): { label: string; items: NavItem[] }[]
       ],
     },
     {
-      label: "People",
+      label: "Engagement",
+      items: [
+        // Contests (trade_tab, the current model) is listed before the
+        // legacy sandbox Competitions page - owner's explicit ask, so a new
+        // admin-run contest can't accidentally get created in the wrong
+        // place.
+        { href: "/admin/contests", label: "Contests", icon: Swords, visible: v.contests },
+        { href: "/admin/competitions", label: "Legacy sandbox competitions", icon: Trophy, visible: v.competitions },
+        { href: "/admin/badges", label: "Badges", icon: Award, visible: v.badges },
+        { href: "/admin/rewards", label: "Rewards", icon: Gift, visible: v.rewards },
+        {
+          href: "/admin/coach-notes",
+          label: "Coach Notes",
+          icon: MessageSquareText,
+          visible: v.coachNotes,
+        },
+        { href: "/admin/home-popups", label: "Home Popups", icon: PartyPopper, visible: v.homePopups },
+      ],
+    },
+    {
+      label: "Trading",
+      items: [
+        { href: "/admin/instruments", label: "Instruments", icon: TrendingUp, visible: v.instruments },
+        { href: "/admin/ops", label: "Ops Console", icon: Siren, visible: v.opsConsole },
+      ],
+    },
+    {
+      label: "People & Operations",
       items: [
         { href: "/admin/consent", label: "Consent", icon: ShieldCheck, visible: v.consent },
         {
@@ -83,48 +115,12 @@ function navGroups(v: AdminNavVisibility): { label: string; items: NavItem[] }[]
       ],
     },
     {
-      label: "Legal",
-      items: [{ href: "/admin/legal", label: "Legal", icon: FileText, visible: v.legal }],
-    },
-    {
-      label: "Economy",
+      label: "System",
       items: [
-        { href: "/admin/badges", label: "Badges", icon: Award, visible: v.badges },
-        { href: "/admin/home-popups", label: "Home Popups", icon: PartyPopper, visible: v.homePopups },
-        { href: "/admin/rewards", label: "Rewards", icon: Gift, visible: v.rewards },
-        // Contests (trade_tab, the current model) is listed before the
-        // legacy sandbox Competitions page - owner's explicit ask, so a new
-        // admin-run contest can't accidentally get created in the wrong
-        // place.
-        { href: "/admin/contests", label: "Contests", icon: Swords, visible: v.contests },
-        { href: "/admin/competitions", label: "Legacy sandbox competitions", icon: Trophy, visible: v.competitions },
+        { href: "/admin/analytics", label: "Analytics", icon: BarChart3, visible: v.analytics },
+        { href: "/admin/legal", label: "Legal", icon: FileText, visible: v.legal },
+        { href: "/admin/settings", label: "Settings", icon: Settings, visible: v.settings },
       ],
-    },
-    {
-      label: "Trading",
-      items: [
-        { href: "/admin/instruments", label: "Instruments", icon: TrendingUp, visible: v.instruments },
-        { href: "/admin/ops", label: "Ops Console", icon: Siren, visible: v.opsConsole },
-      ],
-    },
-    {
-      label: "Report Card",
-      items: [
-        {
-          href: "/admin/coach-notes",
-          label: "Coach Notes",
-          icon: MessageSquareText,
-          visible: v.coachNotes,
-        },
-      ],
-    },
-    {
-      label: "Settings",
-      items: [{ href: "/admin/settings", label: "Settings", icon: Settings, visible: v.settings }],
-    },
-    {
-      label: "Analytics",
-      items: [{ href: "/admin/analytics", label: "Analytics", icon: BarChart3, visible: v.analytics }],
     },
   ]
     .map((group) => ({ ...group, items: group.items.filter((item) => item.visible) }))
@@ -178,7 +174,7 @@ function NavLink({
         "group relative flex items-center gap-2.5 rounded-lg text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
         rail ? "justify-center px-2 py-2.5" : "px-3 py-2.5",
         active
-          ? "bg-primary text-primary-foreground shadow-sm"
+          ? "bg-admin-primary-active text-admin-primary-foreground shadow-sm"
           : "text-foreground/80 hover:bg-accent hover:text-accent-foreground",
       )}
     >
